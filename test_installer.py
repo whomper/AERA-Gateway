@@ -941,12 +941,13 @@ class ClaudeTest(Base):
                       "ExecStart=/opt/spotgate/go-librespot --config_dir /var/lib/spotgate\n")
         self.pi.write("/opt/spotgate/go-librespot", b"\x7fELF", 0o755)
         self.pi.write("/var/lib/spotgate/state.json", "signed in", 0o600)
+        self.pi.write("/run/aera/spotify.pcm", "")
         self.pi.users.add("spotgate")
         self.pi.active |= {"spotgate", "spotgate-player"}
         self.assertEqual(self.run_ag("update"), 0, self.err)
         self.assertIsNone(self.unit("spotgate"))
         self.assertIsNone(self.unit("spotgate-player"))
-        for gone in ("/opt/spotgate", "/var/lib/spotgate"):
+        for gone in ("/opt/spotgate", "/var/lib/spotgate", "/run/aera"):
             self.assertFalse(self.pi.exists(gone), gone)
         self.assertNotIn("spotgate", self.pi.active)
         self.assertIn(("userdel", "spotgate"), self.pi.cmds)
