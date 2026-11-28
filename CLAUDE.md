@@ -109,13 +109,13 @@ sessions stay as they are.)
       repository's that can be done within a few days; the candidate's
       message to the hub lists what was left out and why, and the hub
       checks it before its go. A reported fault that is waiting goes into
-      the release then being prepared, not the one after. In maintenance
-      mode this decides what a release carries, not whether there is one.
-    - Releases go out without asking the owner (decided 23 Oct 2026).
-      Then give the owner the link in one line, with anything they have
-      to do (on the Pi, `./update-pi.sh`), and send the hub the link.
-      Fix a bad release forward the same way. Decisions that are theirs
-      still go to them first.
+      the release then being prepared, not the one after.
+    - Each release waits for the owner's OK, after the hub's go
+      (decided 28 Nov 2026; it replaces 23 Oct's "without asking"
+      until the owner decides otherwise). Then give the owner the link
+      in one line, with anything they have to do (on the Pi,
+      `./update-pi.sh`), and send the hub the link. Fix a bad release
+      forward the same way.
   A change to the docs alone needs no release of its own: it goes out
   with the next one.
   - **The regression gate** (decided 17 Nov 2026: the software has users, so
@@ -171,17 +171,9 @@ sessions stay as they are.)
   `git commit --author="AERA | Erez Yaary <yaary@me.com>"`, with Claude as
   the signing committer (AERA-Atari, `standards/GITHUB-IDENTITY.md`).
 
-## Maintenance mode (decided 1 Nov 2026; 17 Nov 2026)
+## Maintenance mode ended (decided 28 Nov 2026)
 
-AERA-Gateway is in maintenance mode while EWeb, EPDF and EPlay go to 1.0 (AERA-Atari, ATARI-APP-GUIDELINES.md, section 8). Until the owner ends it:
-- No new features, clean-ups or installer work of its own.
-- Every family rule holds for it as for the focus apps (decided 17 Nov 2026: an app in maintenance is held to the same rules): 7.3, 1.2's release rules, the log rules and every other. The hub notifies this session of each new or changed rule; the session adopts it and reports to the hub, which ticks its row in section 8. Whether that needs a release of its own is reviewed with the owner through the hub; a fault fix always gets one.
-- What EWeb, EPDF or EPlay ask for (webgate, aerapens, aerajsc, pdfgate, radiogate, spotgate) goes on as before, committed and released by this session.
-- Otherwise a release only for:
-  - a security or data-loss fault;
-  - a crash or breakage;
-  - something outside that stops it working (Raspberry Pi OS, a certificate, a server).
-
-  Such a release takes only that fix, and its notes say why.
-- Nothing runs in the background; the session waits for the owner, the hub or a focus app's session.
-- Only the owner's explicit word ends this mode. The hub passes it on quoting them.
+AERA-Gateway is no longer in maintenance mode: it keeps pace with the
+apps it serves, which are not in maintenance. New work for the Gateway
+goes on under the rules above. As for every program, its new
+capabilities and its user experience are put to the owner first.
