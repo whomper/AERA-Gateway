@@ -990,7 +990,7 @@ Gateway. That file stays through an update, a reinstall and
 `/var/lib/spotgate/config.yml`, written again at each install: the API on
 127.0.0.1 only, the sound into the pipe (s16le), sign-in by a code
 (`device_auth`), the name Spotify's apps show, "Spotify Streamer"
-(decided 28 Nov 2026), the tracks' details on, and warnings only in its log.
+(decided 28 Nov 2026), no autoplay after an item, the tracks' details on, and warnings only in its log.
 At its usual level it would log what is played.
 
 ### Log, needs

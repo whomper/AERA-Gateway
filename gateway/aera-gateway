@@ -1623,6 +1623,9 @@ class Spotify(Gateway):
             "# spotgate's player (go-librespot %s); aera-gateway writes it at each install" % PLAYER_VERSION,
             "log_level: warn",
             'device_name: "Spotify Streamer"',          # what Spotify's apps call it (decided 28 Nov 2026)
+            # an item ends where it ends: nothing of Spotify's own choosing
+            # after it (EPlay goes on to its next line; 28 Nov 2026)
+            "disable_autoplay: true",
             "server:",
             "  enabled: true",
             "  address: 127.0.0.1",
