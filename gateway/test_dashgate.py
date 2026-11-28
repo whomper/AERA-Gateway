@@ -210,6 +210,10 @@ class PageTest(unittest.TestCase):
         status, r, body = self.get("/")
         self.assertEqual(status, 200)
         self.assertIn(b"AERA-Gateway", body)
+        self.assertIn(b'href="/configure">Configure</a>', body)
+        status, _, body = self.get("/configure")
+        self.assertEqual(status, 200)
+        self.assertIn(b"install dash --password", body)
         self.assertIn("script-src 'self'", r.getheader("Content-Security-Policy"))
         self.assertEqual(r.getheader("Cache-Control"), "no-store")
         for path in ("/dash.css", "/dash.js"):
@@ -373,6 +377,25 @@ class AdminTest(unittest.TestCase):
         _, _, body = self.ask("GET", path, cookie=cookie)
         return re.search(r'name="csrf" value="([^"]+)"', body).group(1)
 
+    def test_sign_in_as_a_browser_does(self):
+        """what a browser sends with the form: its page's origin, or "null"
+        when it holds it back (as every browser did under 1.63's
+        Referrer-Policy: no-referrer, and nobody could sign in)"""
+        status, r, _ = self.ask("GET", "/")
+        self.assertEqual(r.getheader("Referrer-Policy"), "same-origin")
+        for origin in ("https://127.0.0.1:%d" % self.port, "null"):
+            dashgate.AdminHandler.admin = dashgate.Admin()
+            status, r, _ = self.ask("POST", "/login", {"password": "tea at four"}, origin=origin)
+            self.assertEqual(status, 303, origin)
+            cookie = r.getheader("Set-Cookie").split(";")[0]
+            csrf = self.csrf(cookie, "/s/web")
+            del self.asked[:]
+            self.assertEqual(self.ask("POST", "/s/web", {"csrf": csrf, "do": "restart"}, cookie, origin=origin)[0],
+                             303, origin)
+            self.assertEqual([r["do"] for r in self.asked], ["restart"], origin)
+        self.assertEqual(self.ask("POST", "/login", {"password": "tea at four"},
+                                  origin="https://192.168.1.99:8889")[0], 400)
+
     def test_sign_in(self):
         status, r, body = self.ask("GET", "/")
         self.assertEqual(status, 200)
@@ -478,10 +501,15 @@ class AdminTest(unittest.TestCase):
         with self.assertRaises((ssl.SSLError, ConnectionError, http.client.HTTPException, OSError)):
             self.ask("GET", "/")
 
-    def test_the_overview_links_to_it(self):
+    def test_the_overview_has_configure(self):
+        """Configure, on the overview: the admin pages in a window of their
+        own; without them, how to turn them on"""
         d = {"gateway": {"address": "192.168.1.50", "admin_port": 8889}}
-        self.assertEqual(dashgate.part_admin(d), '<a class="btn" href="https://192.168.1.50:8889/">Admin</a>')
-        self.assertEqual(dashgate.part_admin({"gateway": {"address": "x", "admin_port": None}}), "")
+        self.assertEqual(dashgate.part_admin(d), '<a class="btn" href="https://192.168.1.50:8889/" target="_blank" '
+                                                 'rel="noopener noreferrer">Configure</a>')
+        self.assertEqual(dashgate.part_admin({"gateway": {"address": "x", "admin_port": None}}),
+                         '<a class="btn" href="/configure">Configure</a>')
+        self.assertIn("sudo aera-gateway install dash --password", dashgate.CONFIGURE)
 
 
 if __name__ == "__main__":

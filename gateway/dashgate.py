@@ -720,11 +720,38 @@ def part_meters(d):
 
 
 def part_admin(d):
+    """Configure: the admin pages, in a window of their own; how to turn
+    them on, when they aren't (decided 28 Nov 2026)"""
     g = d["gateway"]
     if not g.get("admin_port"):
-        return ""
+        return '<a class="btn" href="/configure">Configure</a>'
     host = g["address"] if ":" not in (g["address"] or "") else "[%s]" % g["address"]
-    return '<a class="btn" href="https://%s:%d/">Admin</a>' % (esc(host), g["admin_port"])
+    return ('<a class="btn" href="https://%s:%d/" target="_blank" rel="noopener noreferrer">Configure</a>'
+            % (esc(host), g["admin_port"]))
+
+
+CONFIGURE = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configure AERA-Gateway</title>
+<link rel="stylesheet" href="/dash.css">
+</head>
+<body>
+<div class="wrap">
+<section class="card"><h2>Configure</h2>
+<p>The pages where each service's settings and log are seen and changed aren't turned on yet. To turn them
+on, with a password of your own, run this on the Gateway:</p>
+<pre class="mono">sudo aera-gateway install dash --password</pre>
+<p>Then Configure opens them, at https://GATEWAY_IP:8889/. The browser asks you to trust the Gateway's own
+certificate the first time.</p>
+<p><a class="btn" href="/">Back to the dashboard</a></p>
+</section>
+</div>
+</body>
+</html>
+"""
 
 
 def page(d):
@@ -986,7 +1013,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if Config.verbose:
             path = urlsplit(getattr(self, "path", "") or "").path
             say("%s %s %s" % (self.client_address[0], getattr(self, "command", None) or "-",
-                              path if path in FILES or path in ("/", "/status.json") else "(another page)"))
+                              path if path in FILES or path in ("/", "/status.json", "/configure") else "(another page)"))
 
     def send(self, status, ctype, body):
         body = body.encode("utf-8") if isinstance(body, str) else body
@@ -1012,6 +1039,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, "text/html; charset=utf-8", page(status(self.stats, self.headers.get("Host", ""))))
         if path in FILES:
             return self.send(200, *FILES[path])
+        if path == "/configure":
+            return self.send(200, "text/html; charset=utf-8", CONFIGURE)
         if path == "/status.json":
             body = json.dumps(status(self.stats, self.headers.get("Host", "")), separators=(",", ":"))
             return self.send(200, "application/json", body)
@@ -1313,7 +1342,7 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", "same-origin")
         self.send_header("Strict-Transport-Security", "max-age=31536000")
         self.send_header("Content-Security-Policy",
                          "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; "
@@ -1386,8 +1415,13 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             return None
 
     def same_origin(self):
+        """not from another site's page. A browser sends its page's origin
+        (Referrer-Policy: same-origin), or "null" when it holds it back (a
+        privacy setting): the token in the form decides then. Refused
+        before (1.63): every browser's "null" under no-referrer, so nobody
+        could sign in"""
         origin = self.headers.get("Origin")
-        return origin is None or origin == "https://" + (self.headers.get("Host") or "")
+        return origin in (None, "null") or origin == "https://" + (self.headers.get("Host") or "")
 
     def do_POST(self):
         if not self.allowed():

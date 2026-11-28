@@ -560,7 +560,8 @@ ctx = ssl.create_default_context(cafile="/var/lib/dashgate/admin.crt")
 ctx.check_hostname = False              # (127.0.0.1 here; the Pi's own names and addresses in its certificate)
 def ask(method, path, form=None, cookie=None):
     c = http.client.HTTPSConnection("127.0.0.1", 8889, timeout=180, context=ctx)
-    h = {"Content-Type": "application/x-www-form-urlencoded"} if form is not None else {}
+    # (what a browser sends with a form: its page's origin, or "null")
+    h = {"Content-Type": "application/x-www-form-urlencoded", "Origin": "null"} if form is not None else {}
     if cookie:
         h["Cookie"] = cookie
     c.request(method, path, body=urlencode(form) if form is not None else None, headers=h)

@@ -1077,7 +1077,7 @@ terminal; a script gives it on stdin. Then the admin pages are at
 `https://GATEWAY_IP:8889/`, over HTTPS with the Pi's own certificate,
 made at install for its names and addresses (ten years). The browser asks
 you to trust it the first time. The overview stays at
-`http://GATEWAY_IP:8888/`, open to the home network, with an Admin button.
+`http://GATEWAY_IP:8888/`, open to the home network, with a Configure button that opens them in a window of their own (it says how to turn them on when they are off).
 An update keeps the password, the certificate and the port; `--password`
 again sets a new password; `--no-admin` turns the pages off and deletes
 the password.
@@ -1099,7 +1099,8 @@ How it is kept safe (guideline 7.3):
 - **The password** is kept only as a salted PBKDF2-SHA256 hash, in
   `/etc/aera-gateway/dash-admin` (root's; dashgate's group may read it).
   It is never in a unit, on a command line or in the log.
-- **Signing in:** a session cookie (`HttpOnly`, `Secure`,
+- **Signing in:** the form's origin is checked (a browser that holds it
+  back sends `null`, and the form's token decides); a session cookie (`HttpOnly`, `Secure`,
   `SameSite=Strict`) that ends after 15 minutes unused, or when it comes
   from another address. Five wrong passwords from an address make it wait
   15 minutes; twenty from all addresses together make everyone wait.
