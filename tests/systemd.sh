@@ -492,6 +492,7 @@ mkdir -p /opt/spotgate /var/lib/spotgate
 printf '#!/bin/sh\nexec sleep infinity\n' > /opt/spotgate/go-librespot
 chmod 755 /opt/spotgate/go-librespot
 echo "signed in" > /var/lib/spotgate/state.json
+mkdir -p /run/aera && mkfifo /run/aera/spotify.pcm
 printf '[Service]\nUser=spotgate\nExecStart=/opt/spotgate/go-librespot --config_dir /var/lib/spotgate\n[Install]\nWantedBy=multi-user.target\n' \
   > /etc/systemd/system/spotgate-player.service
 printf '[Service]\nUser=spotgate\nExecStart=/usr/bin/python3 /opt/aera-gateway/spotgate.py --port 8581\n[Install]\nWantedBy=multi-user.target\n' \
@@ -504,7 +505,8 @@ for u in spotgate spotgate-player; do
   [ ! -e /etc/systemd/system/$u.service ] || fail "$u's unit is still there"
   ! systemctl is-active --quiet $u || fail "$u still runs"
 done
-[ ! -e /opt/spotgate ] && [ ! -e /var/lib/spotgate ] || fail "Spotify's player or sign-in is still there"
+[ ! -e /opt/spotgate ] && [ ! -e /var/lib/spotgate ] && [ ! -e /run/aera ] || \
+  fail "Spotify's player, pipe or sign-in is still there"
 ! id spotgate 2>/dev/null || fail "the user spotgate is still there"
 ok "Spotify from 1.61 and 1.62 removed by an update"
 

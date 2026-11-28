@@ -1694,8 +1694,8 @@ def need_packages(pi, gw):
 
 # Spotify (spotgate and its player, go-librespot), in 1.61 and 1.62, was
 # removed (decided 28 Nov 2026): a Pi that has it loses it at its next
-# install or update, with its player, its Spotify sign-in, its user and
-# its firewall rules
+# install or update, with its player, its pipe, its Spotify sign-in, its
+# user and its firewall rules
 RETIRED_UNITS = ("spotgate", "spotgate-player")
 RETIRED_PORT = "8581"
 
@@ -1712,7 +1712,8 @@ def retire_spotify(pi):
         pi.run("systemctl", "disable", "--now", n + ".service", check=False, out="hide", errors=False)
         pi.remove(unit_path(n))
     pi.run("systemctl", "daemon-reload")
-    for d in ("/opt/spotgate", "/var/lib/spotgate", "/var/lib/private/spotgate"):
+    # (/run/aera: the player's pipe, kept by its unit until a reboot; only it used the folder)
+    for d in ("/opt/spotgate", "/var/lib/spotgate", "/var/lib/private/spotgate", "/run/aera"):
         pi.rmtree(d)
     if pi.ok("id", "spotgate"):
         pi.run("userdel", "spotgate", check=False, out="hide", errors=False)

@@ -933,7 +933,8 @@ only ends it.
 
 Spotify (`spotify`, spotgate, port 8581, in 1.61 and 1.62) was removed
 (decided 28 Nov 2026). An install or update takes it off a Pi that has
-it: its two units, its player in /opt/spotgate, its Spotify sign-in in
+it: its two units, its player in /opt/spotgate, its pipe in /run/aera, its
+Spotify sign-in in
 /var/lib/spotgate, the user spotgate and its firewall rules for 8581.
 
 ---
