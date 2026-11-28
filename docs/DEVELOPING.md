@@ -23,6 +23,8 @@ gateway/      what runs on the Gateway; the apps carry a copy of this folder
   translate-languages.tsv the languages that can be installed, with their sizes
   radiogate.py    radio: web radio (MP3, AAC, Ogg, HLS) as MP3 for EPlay (EPlay's radio/, tools/sync-radio.sh; ffmpeg)
   EPLAY           the EPlay commit radiogate.py is from
+  dashgate.py     dash: the dashboard (8888), and its admin pages over HTTPS (8889, --password)
+  dashadmin.py    what the admin pages ask, done as root through aera-gateway (dashgate-admin.path)
   claude-st/      claude: ClaudeST's bridge (bridge/, its unit; CLAUDEST: the ClaudeST commit it came from)
   install.sh      the apps' old way in, handed on to aera-gateway
   test_*.py       their tests

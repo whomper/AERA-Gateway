@@ -1018,7 +1018,7 @@ every 4 s, picks out one service's activity, and has a light/dark button.
 ### Install
 
 ```
-sudo aera-gateway install dash [--allow IP] [--port N] [-v]
+sudo aera-gateway install dash [--allow IP] [--port N] [-v] [--password [--admin-port N] | --no-admin]
 ```
 
 `install all` includes it, for the home network: `--allow` there names the
@@ -1060,12 +1060,80 @@ that lets the page run only its own script and ask only the Gateway.
 | 403 | `dashgate: not from this computer` | the browser's computer isn't allowed |
 | 404 | `dashgate: no such page` | another address |
 
+### The admin pages
+
+Decided 28 Nov 2026: for each service, its statistics, its settings and
+its log, and its settings changed or the service restarted, from the
+browser, behind a password.
+
+```
+sudo aera-gateway install dash --password [--admin-port N]
+sudo aera-gateway install dash --no-admin
+```
+
+`--password` asks for the password (8 characters or more), twice at a
+terminal; a script gives it on stdin. Then the admin pages are at
+`https://GATEWAY_IP:8889/`, over HTTPS with the Pi's own certificate,
+made at install for its names and addresses (ten years). The browser asks
+you to trust it the first time. The overview stays at
+`http://GATEWAY_IP:8888/`, open to the home network, with an Admin button.
+An update keeps the password, the certificate and the port; `--password`
+again sets a new password; `--no-admin` turns the pages off and deletes
+the password.
+
+| Page | What it has |
+|---|---|
+| `/` | sign in; then every service, its state, ports and today's connections |
+| `/s/SERVICE` | its state and since when, connections today, this run and now, its memory, processor time and restarts; its settings (the unit's command line, and only the names of its `Environment=` settings, never their values); its log, the last 200 lines; Restart; and a form to change it |
+
+The form changes who may connect (addresses, or `any`), and, where the
+service has them, servers at home (`--allow-local`) and every request
+logged (`-v`). Ports aren't in it: each Atari app has its port in its own
+settings. ClaudeST's bridge has Restart and its log only; its settings are
+its own recipe's. Saving the dashboard's own settings restarts it, so you
+sign in again.
+
+How it is kept safe (guideline 7.3):
+
+- **The password** is kept only as a salted PBKDF2-SHA256 hash, in
+  `/etc/aera-gateway/dash-admin` (root's; dashgate's group may read it).
+  It is never in a unit, on a command line or in the log.
+- **Signing in:** a session cookie (`HttpOnly`, `Secure`,
+  `SameSite=Strict`) that ends after 15 minutes unused, or when it comes
+  from another address. Five wrong passwords from an address make it wait
+  15 minutes; twenty from all addresses together make everyone wait.
+- **Every form that changes something** carries the session's token, and
+  a request from another site's page (its `Origin`) is refused.
+- **Who may open them:** the home network, or `--allow`'s addresses, as
+  the overview; TLS 1.2 or newer.
+- **Changes** are never made by dashgate, which doesn't run as root. It
+  writes one request, `/var/lib/dashgate/admin/request.json`. systemd
+  runs `dashadmin.py` as root for it (`dashgate-admin.path`), which checks
+  it again and runs one command: `journalctl -u UNIT -n 200` for the log,
+  `systemctl restart UNIT`, or `aera-gateway install SERVICE --allow ...`
+  for a change. So a change passes the installer's own checks, keeps what
+  an update keeps, and puts the settings before back if the service
+  doesn't answer. The answer is `/var/lib/dashgate-admin/result.json`
+  (root's; dashgate's group may read it).
+- **The log** is shown as the service keeps it (who connected where,
+  never contents or passwords), so the page shows nothing the log doesn't
+  hold.
+- **In a container** there are no admin pages: the container's
+  environment holds its settings.
+
+dashgate's log gains: `IP signed in to the admin pages`, `IP: a wrong
+admin password`, `IP changed the settings of SERVICE: done` (or `it
+didn't work`), `IP restarted SERVICE: done`.
+
 ### Limits, log, needs
 
 - The last 200 connections are kept in memory, the last 50 shown.
 - **Who may see it:** the home network, or only `--allow`'s addresses. It
   shows the Ataris' addresses and the servers they went to, as the log does.
-- **Log:** that it listens; with `-v`, every request.
-- **Needs:** standard Python 3. Its own user, `dashgate`; its socket in
-  `/run/aera-dash`, gone when it stops.
-- **State:** none on disk.
+- **Log:** that it listens; with `-v`, every request; the admin pages'
+  sign-ins and changes.
+- **Needs:** standard Python 3; for the admin pages, openssl (Raspberry Pi
+  OS has it) to make their certificate. Its own user, `dashgate`; its
+  socket in `/run/aera-dash`, gone when it stops.
+- **State:** with the admin pages, their certificate in `/var/lib/dashgate`
+  and their password's hash; nothing else on disk.

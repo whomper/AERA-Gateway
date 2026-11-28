@@ -535,11 +535,69 @@ page = urllib.request.urlopen("http://127.0.0.1:8888/", timeout=30)
 assert b"AERA-Gateway" in page.read() and "script-src 'self'" in page.headers["Content-Security-Policy"]
 print("ok: the page, each service's state from systemd, a dav connection counted")
 PY
-"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with dash"; }
-unit_has dashgate "dashgate.py --port 8888$"
+# the admin pages (decided 28 Nov 2026): a password from a script's stdin,
+# HTTPS with the Pi's own certificate, a service's log and a change of its
+# settings done as root by dashadmin, through the installer at the place
+# update-pi.sh links it to
+ln -sfn "$GW/aera-gateway" /usr/local/bin/aera-gateway
+echo "tea at four" | "$GW/aera-gateway" install dash --password > "$W/dash.out" 2>&1 || \
+  { cat "$W/dash.out"; fail "install dash --password"; }
+grep -q "tea at four" "$W/dash.out" /etc/systemd/system/dashgate.service /etc/aera-gateway/dash-admin && \
+  fail "the admin password is in the clear"
+unit_has dashgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py --port 8888 --admin-port 8889$"
 running dashgate
+listens 8889
+[ "$(stat -c '%a %U %G' /etc/aera-gateway/dash-admin)" = "640 root dashgate" ] || fail "the password's hash isn't root's"
+[ "$(stat -c '%a %U' /var/lib/dashgate/admin.key)" = "600 dashgate" ] || fail "the certificate's key is open"
+[ "$(stat -c '%a %U %G' /var/lib/dashgate-admin)" = "750 root dashgate" ] || fail "dashadmin's answers are open"
+systemctl is-active --quiet dashgate-admin.path || fail "dashgate-admin.path isn't watching"
+python3 - <<'PY'
+import http.client, re, ssl, subprocess, time
+from urllib.parse import urlencode
+ctx = ssl.create_default_context(cafile="/var/lib/dashgate/admin.crt")
+ctx.check_hostname = False              # (127.0.0.1 here; the Pi's own names and addresses in its certificate)
+def ask(method, path, form=None, cookie=None):
+    c = http.client.HTTPSConnection("127.0.0.1", 8889, timeout=180, context=ctx)
+    h = {"Content-Type": "application/x-www-form-urlencoded"} if form is not None else {}
+    if cookie:
+        h["Cookie"] = cookie
+    c.request(method, path, body=urlencode(form) if form is not None else None, headers=h)
+    r = c.getresponse()
+    return r.status, r, r.read().decode()
+st, r, body = ask("GET", "/")
+assert st == 200 and 'type="password"' in body, (st, body[:200])
+assert ask("POST", "/login", {"password": "wrong"})[0] == 403
+st, r, _ = ask("POST", "/login", {"password": "tea at four"})
+assert st == 303, st
+cookie = r.getheader("Set-Cookie").split(";")[0]
+st, _, body = ask("GET", "/s/dav", cookie=cookie)
+assert st == 200 and "Statistics" in body and "ecalgate" in body, (st, body[:300])
+assert "Started" in body or "ecalgate" in body.split("Log", 1)[1], "no log lines"
+csrf = re.search(r'name="csrf" value="([^"]+)"', body).group(1)
+st, _, _ = ask("POST", "/s/dav", {"csrf": csrf, "do": "set", "allow": "127.0.0.1", "has_allow_local": "1",
+                                  "has_verbose": "1", "verbose": "1"}, cookie)
+assert st == 303, st
+st, _, body = ask("GET", "/s/dav", cookie=cookie)
+assert "Done" in body, body[:2000]
+unit = open("/etc/systemd/system/ecalgate.service").read()
+assert "--allow 127.0.0.1" in unit and " -v" in unit, unit
+assert subprocess.run(["systemctl", "is-active", "--quiet", "ecalgate"]).returncode == 0
+st, _, _ = ask("POST", "/s/dav", {"csrf": "not it", "do": "restart"}, cookie)
+assert st == 403, st
+print("ok: the admin pages over HTTPS: signed in, a log, a change done by the installer as root, a bad token refused")
+PY
+! journalctl -u dashgate --no-pager | grep -q "tea at four" || fail "the admin password is in the journal"
+"$GW/aera-gateway" install dav --allow any --no-verbose > /dev/null
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with dash"; }
+unit_has dashgate "dashgate.py --port 8888 --admin-port 8889$"
+running dashgate
+"$GW/aera-gateway" install dash --no-admin > /dev/null
+unit_has dashgate "dashgate.py --port 8888$"
+[ ! -e /etc/aera-gateway/dash-admin ] || fail "--no-admin left the password"
 "$GW/aera-gateway" remove dash
 [ ! -e /etc/systemd/system/dashgate.service ] || fail "remove dash left its unit"
+[ ! -e /etc/systemd/system/dashgate-admin.path ] || fail "remove dash left dashadmin's job"
+rm -f /usr/local/bin/aera-gateway
 ok "dash"
 
 echo "== claude: the recipe leaves what ClaudeST's pi/install.sh left, then takes AERA-Gateway's own bridge"

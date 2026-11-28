@@ -20,7 +20,9 @@ installer (`gateway/aera-gateway`), which also sets up ClaudeST's bridge
   review.
 - **A port never moves without the owning app's OK**: the Ataris have
   them in their settings (143/587/110, 8180, 2121 and 30000-30099, 8280,
-  8580, 2323; 8281 is webgate's extension's, on 127.0.0.1 only).
+  8580, 2323; 8281 is webgate's extension's, on 127.0.0.1 only). The
+  dashboard's are the Gateway's own: 8888, and 8889 for its admin pages
+  (decided 28 Nov 2026).
 - ClaudeST's bridge stays in ClaudeST; the `claude` recipe sets it up as
   ClaudeST's `pi/install.sh` did, and `tests/systemd.sh` checks that.
   - **The Gateway session owns the gateway as one unit** (decided 7 Nov
