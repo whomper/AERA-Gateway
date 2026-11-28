@@ -35,7 +35,7 @@ of them.
 | `translate` | EMail, EWeb, EPDF | `translategate.py`        | 8480                                     |
 | `radio`  | EPlay               | `radiogate.py`             | 8580                                     |
 | `claude` | ClaudeST            | ClaudeST's bridge          | 2323                                     |
-| `dash`   | a browser at home   | `dashgate.py`              | 8888                                     |
+| `dash`   | a browser at home   | `dashgate.py`, `dashadmin.py` | 8888, and 8889 for its admin pages    |
 
 What each one speaks (requests, answers, refusals, limits) is in
 [docs/SERVICES.md](../docs/SERVICES.md).
@@ -475,7 +475,18 @@ a password or a key) and the Pi's memory, disk, load and temperature. It
 refreshes itself. The gateways tell it who connected through aeragate;
 the counts start again when it starts. The home network may see it, or
 only the computers named with `--allow`. `install all` includes it, for
-the home network. Details: [docs/SERVICES.md](../docs/SERVICES.md#dash-the-dashboard).
+the home network.
+
+```
+sudo aera-gateway install dash --password
+```
+
+adds its admin pages, at `https://GATEWAY_IP:8889/` behind that password:
+each service's statistics, settings and log, its settings changed (who may
+connect, servers at home, every request logged) and a Restart button. The
+changes go through `aera-gateway` itself, so a service that doesn't answer
+afterwards gets its settings before back; ports aren't changed there. The
+browser asks you to trust the Pi's own certificate the first time. Details: [docs/SERVICES.md](../docs/SERVICES.md#dash-the-dashboard).
 
 ## claude: ClaudeST's bridge
 
