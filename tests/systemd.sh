@@ -494,6 +494,40 @@ running radiogate
 [ ! -e /etc/systemd/system/radiogate.service ] || fail "remove radio left its unit"
 ok "radio"
 
+echo "== update: updategate (EUpdate's way to GitHub on an ST)"
+"$GW/aera-gateway" install update --allow 127.0.0.1 > "$W/update-svc.out" 2>&1 || \
+  { cat "$W/update-svc.out"; fail "install update"; }
+running updategate
+listens 8680
+unit_has updategate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/updategate.py --port 8680 --allow 127.0.0.1$"
+unit_has updategate "^User=updategate"
+python3 - <<'PY'
+import socket
+def ask(line):
+    s = socket.create_connection(("127.0.0.1", 8680), timeout=60)
+    s.sendall(line + b"\r\nConnection: close\r\n\r\n")
+    out = b""
+    while True:
+        b = s.recv(65536)
+        if not b:
+            return out
+        out += b
+r = ask(b"GET / HTTP/1.1")
+assert r.startswith(b"HTTP/1.1 200") and b"updategate 1.0 is running" in r, r
+r = ask(b"GET https://example.org/ HTTP/1.1\r\nHost: example.org")
+assert r.startswith(b"HTTP/1.1 403") and b"updategate: goes to GitHub only" in r, r
+r = ask(b"GET https://api.github.com/repos/whomper/EUpdate/releases/latest HTTP/1.1\r\nHost: api.github.com\r\nUser-Agent: EUpdate test")
+assert r.split(b" ")[1] in (b"200", b"403"), r[:200]       # GitHub's answer (403: its hour's limit)
+print("ok: the banner, a host that isn't GitHub refused, GitHub's API answered")
+PY
+! journalctl -u updategate --no-pager | grep -q "/repos/" || fail "a path is in updategate's journal"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with update"; }
+unit_has updategate "updategate.py --port 8680 --allow 127.0.0.1$"
+running updategate
+"$GW/aera-gateway" remove update
+[ ! -e /etc/systemd/system/updategate.service ] || fail "remove update left its unit"
+ok "update"
+
 echo "== Spotify, as 1.61 and 1.62 left it: an update removes it (decided 28 Nov 2026)"
 useradd --system --no-create-home --shell /usr/sbin/nologin spotgate
 mkdir -p /opt/spotgate /var/lib/spotgate

@@ -17,6 +17,7 @@ sets them up, keeps them up to date and says how they are.
 | `pdf`       | EConvert and EPDF   | 8380                             | PDFs converted (and translated) on the Gateway     |
 | `translate` | EMail, EWeb, EPDF   | 8480                             | text translated on the Gateway by a local engine   |
 | `radio`     | EPlay               | 8580                             | web radio (MP3, AAC, Ogg, HLS) sent to the Atari as MP3, with titles, covers, logos and a station search |
+| `update`    | EUpdate             | 8680                             | GitHub's releases and their files for an ST: HTTPS to GitHub alone |
 | `claude`    | ClaudeST            | 2323                             | HTTPS to claude.ai or the Anthropic API            |
 | `dash`      | your Mac or PC      | 8888, and 8889 for its admin pages | a dashboard: services, connections, settings; with `--password`, each service's log and settings, changed from the browser |
 

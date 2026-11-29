@@ -61,7 +61,7 @@ TR_VENV = "/opt/translategate/venv/bin/python3"
 CLAUDE_VENV = "/opt/claude-st/venv/bin/python"
 CLAUDE_CONF = "/etc/claude-st/claude-st.env"
 TR_GROUP = "aera-translate"
-ALL = ("mail", "dav", "ftp", "web", "pdf", "translate", "radio", "claude", "dash")
+ALL = ("mail", "dav", "ftp", "web", "pdf", "translate", "radio", "update", "claude", "dash")
 RUN_STATUS = "/run/aera-gateway/services.json"      # for the dashboard (dashgate --container)
 RESTART = 5
 STOP = threading.Event()
@@ -129,6 +129,8 @@ def command(key):
                                  "--local", "/run/translategate/local.sock"] + allow_args() + v + more, {}, False
     if key == "radio":
         return "radiogate", [PY, OPT + "/radiogate.py", "--port", "8580"] + allow_args() + local + v + more, {}, False
+    if key == "update":
+        return "updategate", [PY, OPT + "/updategate.py", "--port", "8680"] + allow_args() + v + more, {}, False
     if key == "dash":
         who = []
         for a in env("AERA_DASH_ALLOW").replace(",", " ").split():

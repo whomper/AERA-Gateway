@@ -26,6 +26,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 - [pdf: EConvert and EPDF](#pdf-econvert-and-epdf)
 - [translate: translation for the apps](#translate-translation-for-the-apps)
 - [radio: EPlay](#radio-eplay)
+- [update: EUpdate](#update-eupdate)
 - [claude: ClaudeST](#claude-claudest)
 - [dash: the dashboard](#dash-the-dashboard)
 
@@ -38,6 +39,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `pdf`       | EConvert, EPDF            | 8380                             | nothing: converts on the Gateway                |
 | `translate` | EMail, EWeb, EPDF         | 8480; a local socket             | nothing: a local engine translates              |
 | `radio`     | EPlay                     | 8580                             | HTTP and HTTPS to radio stations; radio-browser.info for logos |
+| `update`    | EUpdate                   | 8680                             | HTTPS to GitHub alone                           |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
@@ -942,6 +944,65 @@ Spotify sign-in in
 /var/lib/spotgate, the user spotgate and its firewall rules for 8581.
 
 ---
+
+## update: EUpdate
+
+GitHub for EUpdate on an Atari without a Direct connection (an ST): its
+releases, their notes and their files. The Atari asks in plain HTTP on the
+home network; updategate makes the HTTPS request to GitHub and hands the
+answer back as it came.
+
+- **Program:** `gateway/updategate.py`, EUpdate's own (its `gate/`), copied by
+  `tools/sync-update.sh` at the EUpdate commit in `gateway/EUPDATE`. EUpdate
+  owns the protocol.
+- **Port:** 8680 (decided 29 Nov 2026).
+
+### Install
+
+```
+sudo aera-gateway install update [--allow ATARI_IP]
+```
+
+| Option | What it does |
+|---|---|
+| `--port N` | another port (8680 by default) |
+| `--host H` | also go to this host: a GitHub Enterprise server (may repeat) |
+| `--allow-local` / `--no-allow-local` | a `--host` may be on the home network |
+| `-v` / `--no-verbose` | log every request (the host, never the path) |
+
+Standard Python only; nothing else is installed.
+
+Command line: `updategate.py [--port 8680] [--bind 0.0.0.0] [--allow IP] [--host H] [--allow-local] [--cafile F] [-v]`.
+
+### How the Atari talks to it
+
+HTTP/1.1, kept open, in proxy form (GET and HEAD only):
+
+```
+GET https://api.github.com/repos/whomper/ECal/releases/latest HTTP/1.1
+Host: api.github.com
+User-Agent: EUpdate/2.17 (Atari)
+Accept-Encoding: gzip
+```
+
+- It goes only to `api.github.com`, `github.com`, `codeload.github.com`,
+  `objects.githubusercontent.com` and `release-assets.githubusercontent.com`
+  (and `--host`), over HTTPS; anything else answers `403` with
+  `updategate: goes to GitHub only, not to HOST`.
+- The answer comes as it came: status, headers (the rate limit's too),
+  redirects not followed (EUpdate follows them itself, so its token goes no
+  further than the API), compression as the server sent it. The body comes
+  a piece at a time, with its `Content-Length`, or chunked when the server
+  gave none: a release file of many megabytes is never held whole.
+- The Atari's headers go on (`Authorization` to the API), less the hop's own
+  (`Proxy-Authorization`, `Connection`...).
+- Its own answers are `text/plain`, one line starting `updategate: `, which
+  EUpdate shows as "The Gateway: ...": `403` (this address may not use it, not
+  GitHub, the home network), `405` (not GET or HEAD), `400` (not proxy form),
+  `502` (an untrusted certificate, a name not found, a connection lost), `504`
+  (no answer in 60 s).
+- `GET / HTTP/1.1` (not proxy form) answers
+  `updategate 1.0 is running. Put this address in EUpdate's Gateway setting.`
 
 ## claude: ClaudeST
 
