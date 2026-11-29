@@ -17,6 +17,7 @@
 #include <stdarg.h>
 #include "conv.h"
 #include "cvio.h"
+#include "picpdf.h"
 #include "deflate.h"
 #include "quant.h"
 #include "jpegenc.h"
@@ -772,6 +773,61 @@ static long translate_page(CV *c, const char *txt, long len, char from[8])
 	return obj;
 }
 
+static void flip_px(uint16_t *px, int w, int h, int flip);
+
+/* a picture turned a quarter (PIMG_T): its rows made its columns, the
+   first row the leftmost column; 0, -1 no memory */
+static int turn_pic(PIC *p)
+{
+	long n = (long)p->w * p->h, x, y;
+	unsigned short *q = malloc((size_t)n * sizeof *q);
+	unsigned char *a = p->alpha ? malloc((size_t)n) : NULL;
+	int t;
+
+	if (!q || (p->alpha && !a)) {
+		free(q);
+		free(a);
+		return -1;
+	}
+	for (y = 0; y < p->h; y++)
+		for (x = 0; x < p->w; x++) {
+			q[x * p->h + y] = p->px[y * p->w + x];
+			if (a)
+				a[x * p->h + y] = p->alpha[y * p->w + x];
+		}
+	free(p->px);
+	p->px = q;
+	if (a) {
+		free(p->alpha);
+		p->alpha = a;
+	}
+	t = p->w;
+	p->w = p->h;
+	p->h = t;
+	return 0;
+}
+
+/* image src as the page shows it, w x h: made the other way round and
+   turned where it is placed a quarter turned (PIMG_T), then flipped */
+static PIC *image_shown(CV *c, long src, int w, int h, int flip, int *why)
+{
+	PIC *p;
+
+	if (!(flip & PIMG_T))
+		p = cv_image(&c->d, src, w, h, why);
+	else {
+		p = cv_image(&c->d, src, h, w, why);
+		if (p && p->w == h && p->h == w && turn_pic(p)) {
+			pic_free(p);
+			*why = PIC_MEMORY;
+			return NULL;
+		}
+	}
+	if (p && p->w == w && p->h == h)
+		flip_px(p->px, w, h, flip);
+	return p;
+}
+
 /* Faster display: a picture's copy at the size EPDF's text view shows it
    (docview.c's pic_rows: its width in points up to the column, its height
    by the pixels' shape), dithered once in the screen's pens (w_pens); the
@@ -792,12 +848,11 @@ static long w_shown(CV *c, PW *w, long src, PIC *p, long wpt, long hpt, int flip
 	if (y < 1)
 		y = 1;
 	if (x != p->w || y != p->h) {
-		q = cv_image(&c->d, src, (int)x, (int)y, &why);
+		q = image_shown(c, src, (int)x, (int)y, flip, &why);
 		if (!q || q->w != x || q->h != y) {
 			pic_free(q);
 			return -1;
 		}
-		flip_px(q->px, (int)x, (int)y, flip);
 	}
 	obj = w_new(w);
 	r = w_pens(w, obj, q->px, (int)x, (int)y, c->o);
@@ -1150,6 +1205,7 @@ static int convert_page(CV *c, long n)
 	ptext_init(&t);
 	t.soft = 1;
 	t.pics = 1;
+	t.turns = 1;
 	t.cut = cut;
 	t.cut_obj = cut_obj;
 	t.ncut = nd;
@@ -1187,7 +1243,7 @@ static int convert_page(CV *c, long n)
 			while (q < at + e && *q >= '0' && *q <= '9')
 				q++;
 			for (; q < at + e; q++)
-				flip |= *q == 'v' ? PIMG_V : *q == 'h' ? PIMG_H : 0;
+				flip |= *q == 'v' ? PIMG_V : *q == 'h' ? PIMG_H : *q == 't' ? PIMG_T : 0;
 			stored_size(wpt, hpt, c->page_w, &pw, &ph);
 			if (c->o->pic_size == CV_PIC_SCREEN && wpt > 0 && hpt > 0) {
 				/* more pixels than its size on the page has, up to the
@@ -1201,6 +1257,8 @@ static int convert_page(CV *c, long n)
 				else {
 					POBJ *io = pdf_get(&c->d, src), *wo = io && io->t == PO_DICT ? pd_get(&c->d, io, "Width") : NULL;
 
+					if (flip & PIMG_T)	/* (its height the columns shown) */
+						wo = io && io->t == PO_DICT ? pd_get(&c->d, io, "Height") : NULL;
 					sw = wo && wo->t == PO_INT ? (long)wo->a : 0;
 				}
 				if (sw > pw) {
@@ -1236,7 +1294,7 @@ static int convert_page(CV *c, long n)
 				PIC *p;
 
 				cv_phase = "picture";
-				p = cv_image(&c->d, src, pw, ph, &why);
+				p = image_shown(c, src, pw, ph, flip, &why);
 				if (!p && why == PIC_MEMORY)
 					c->short_mem = 1;
 
@@ -1244,7 +1302,6 @@ static int convert_page(CV *c, long n)
 					char extra[40] = "";
 					long sobj;
 
-					flip_px(p->px, pw, ph, flip);
 					sobj = c->o->pen_n >= 2 ? w_shown(c, w, src, p, wpt, hpt, flip) : -1;
 					if (sobj >= 0)
 						snprintf(extra, sizeof extra, "/AERAShown %ld 0 R", sobj);
@@ -1518,7 +1575,7 @@ static const char *base_name(const char *p)
 	return b;
 }
 
-int cv_convert(const char *in, const char *out, const CVOPT *o, CVSTAT *st, char *err, int errlen)
+static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *st, char *err, int errlen, int picture)
 {
 	CV *c;
 	long t0 = pdf_ms(), n, xref;
@@ -1684,13 +1741,17 @@ int cv_convert(const char *in, const char *out, const CVOPT *o, CVSTAT *st, char
 		 o->translate_to && o->translate ? " /Translation" : "", o->photos == CV_PHOTOS_JPEG ? "JPEG" : "Indexed");
 	if (o->translate_to && o->translate)
 		w_printf(&c->w, "/Translate << /To /%s >>\n", o->translate_to);
-	w_printf(&c->w, "/Source << /Name ");
-	w_str(&c->w, base_name(in));
-	if (o->source_path && o->source_path[0]) {
-		w_printf(&c->w, " /Path ");
-		w_str(&c->w, o->source_path);
+	if (picture)	/* (a photo's: no PDF to draw a page from) */
+		w_printf(&c->w, ">> >>\nendobj\n");
+	else {
+		w_printf(&c->w, "/Source << /Name ");
+		w_str(&c->w, base_name(in));
+		if (o->source_path && o->source_path[0]) {
+			w_printf(&c->w, " /Path ");
+			w_str(&c->w, o->source_path);
+		}
+		w_printf(&c->w, " /Bytes %ld /Pages %ld >> >> >>\nendobj\n", c->d.size, c->npages);
 	}
-	w_printf(&c->w, " /Bytes %ld /Pages %ld >> >> >>\nendobj\n", c->d.size, c->npages);
 	xref = c->w.pos;
 	w_printf(&c->w, "xref\n0 %ld\n0000000000 65535 f \n", c->w.next);
 	for (n = 1; n < c->w.next; n++)
@@ -1730,5 +1791,30 @@ done:
 	free(c->pm);
 	free(c);
 	st->ms = pdf_ms() - t0;
+	return rc;
+}
+
+/* a PDF, or a picture file (decided 29 Nov 2026: a JPEG) made a one-page
+   PDF beside out first (its name's last letter '$'), converted, and that
+   removed */
+int cv_convert(const char *in, const char *out, const CVOPT *o, CVSTAT *st, char *err, int errlen)
+{
+	int kind = cv_picture_kind(in), rc;
+	char tmp[256];
+	size_t n = strlen(out);
+
+	if (kind == PIC_NONE)
+		return convert_pdf(in, out, o, st, err, errlen, 0);
+	if (n < 2 || n >= sizeof tmp) {
+		snprintf(err, (size_t)errlen, "can't be written");
+		return -1;
+	}
+	memcpy(tmp, out, n + 1);
+	tmp[n - 1] = '$';
+	memset(st, 0, sizeof *st);
+	if (cv_picture_pdf(kind, in, tmp, err, errlen))
+		return -1;
+	rc = convert_pdf(tmp, out, o, st, err, errlen, 1);
+	cv_remove(tmp);
 	return rc;
 }

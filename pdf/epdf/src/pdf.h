@@ -220,6 +220,13 @@ PCSRC *pdf_stream_open_coded(PDOC *d, POBJ *o, long onum);
    time between the reader's stop hook; *whole: 1 if that is all of it */
 int pdf_stream_head(PDOC *d, POBJ *o, long onum, long want, SBUF *out, int *whole);
 
+/* for a copy of an object's bytes as they are (pdfcopy.c): where its text
+   is, 1 in the file at *off ("N G obj"), 2 in its object stream at *p (*n
+   bytes to that stream's end), 0 none; and where a stream's stored bytes
+   are, its /Length checked (0, or -1) */
+int pdf_obj_where(PDOC *d, long num, long *off, const unsigned char **p, long *n);
+int pdf_stream_span(PDOC *d, POBJ *o, long *off, long *len);
+
 /* ------------------------------------------------------------------ pages */
 long pdf_pages(PDOC *d);			/* page count; -1 if the tree is broken */
 /* page n (0-based): its dict with Resources, MediaBox, Rotate inherited
@@ -277,6 +284,9 @@ typedef struct {
 
 #define PIMG_V 1
 #define PIMG_H 2
+/* turned a quarter (PTEXT.turns only): its rows are the columns shown, the
+   picture's first row the leftmost; V and H then as shown */
+#define PIMG_T 4
 
 /* a renderer's hooks (EConvert's page pictures): with PTEXT.draw set, the
    interpreter reads every operator's operands and hands over what the
@@ -329,6 +339,10 @@ typedef struct {
 	int ncut;
 	int soft;			/* set by the caller: a line that goes on in the next ends
 					   in '\v' (a paragraph's soft break), else in '\n' */
+	/* set by the caller: a picture placed a quarter turned is followed
+	   (PIMG_T, its size as shown, "t" in its line: EConvert, a photo's
+	   page; decided 29 Nov 2026). EPDF's text view shows it as before */
+	int turns;
 } PTEXT;
 void ptext_init(PTEXT *t);
 void ptext_free(PTEXT *t);

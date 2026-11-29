@@ -127,6 +127,21 @@ static int rv_page(void *doc, long n, int width, int y0, ROVL_PAGE *out)
 		x->r.canvas_max = was / 2;
 		rc = render_page_from(&x->r, n, width, y0);
 	}
+	/* a picture refused memory beside the whole page's canvas: the page
+	   again in bands, the canvas given back for the picture
+	   (a 4 MB Falcon without the DSP lost a photo the whole page had no
+	   room left for, 27 Nov 2026; drawn so, as in 2.46) */
+	if (!rc && y0 == 0 && x->r.images_memory > 0 && x->r.c.rows >= x->r.c.h && x->r.c.h > 64 && !stopped &&
+	    !x->d.stopping) {
+		/* bands as tall as leave the picture its pixels and as much
+		   again for its decoder, 64 rows at least: each band reads the
+		   page again */
+		long whole = (long)width * 2 * x->r.c.h, room = whole - 2 * x->r.images_need - 65536L;
+
+		x->r.canvas_max = room > (long)width * 2 * 64 ? room : (long)width * 2 * 64;
+		rc_free(&x->r.c);	/* (the whole page's canvas given back first) */
+		rc = render_page_from(&x->r, n, width, y0);
+	}
 	x->r.canvas_max = keep;		/* (the next page tries whole again; this one's bands go on in its canvas) */
 	memset(out, 0, sizeof *out);
 	if (stopped || x->d.stopping)
@@ -145,6 +160,22 @@ static int rv_page(void *doc, long n, int width, int y0, ROVL_PAGE *out)
 	out->images_missed = x->r.images_missed;
 	out->image_ms = x->r.image_ms;
 	return 0;
+}
+
+static int rv_band(void *doc, long n, int width, int y0, int rows, ROVL_PAGE *out)
+{
+	RDOC *x = doc;
+	long keep = x->r.canvas_max;
+	int rc;
+
+	rows = (rows + 7) & ~7;
+	if (rows < 8)
+		rows = 8;
+	x->r.canvas_max = (long)width * 2 * rows;
+	rc_free(&x->r.c);		/* (a canvas of these rows: the page's whole one given back) */
+	rc = rv_page(doc, n, width, y0 & ~7, out);
+	x->r.canvas_max = keep;
+	return rc;
 }
 
 static void rv_close(void *doc)
@@ -184,5 +215,5 @@ static void use_dsp(int on)
 __attribute__((section(".tlsovl"), used))
 const ROVL rovl = {
 	ROVL_MAGIC, ROVL_MAJOR, sizeof(ROVL), ROVL_VERSION,
-	init, rv_open, rv_pages, rv_page, rv_close, use_dsp, pic_dsp_state, rv_progress, rv_pens
+	init, rv_open, rv_pages, rv_page, rv_close, use_dsp, pic_dsp_state, rv_progress, rv_pens, rv_band
 };

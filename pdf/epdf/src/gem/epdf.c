@@ -1055,6 +1055,7 @@ static void command(int c)
 	switch (c) {
 	case CMD_ABOUT:
 		about_box();
+		font_touch();
 		break;
 	case CMD_OPEN:
 		open_dialog();
@@ -1113,6 +1114,7 @@ static void command(int c)
 		break;
 	case CMD_SETTINGS:
 		settings_dialog();
+		font_touch();
 		break;
 	case CMD_CLOSE:
 	case CMD_QUIT:
@@ -1120,10 +1122,12 @@ static void command(int c)
 		break;
 	case CMD_KEYS:
 		keys_dialog();
+		font_touch();
 		break;
 	case CMD_GUIDE:
 		if (help_key(start_dir, "epdf.hyp", NULL, "About"))
 			about_box();
+		font_touch();
 		break;
 	case CMD_PREV:
 		page_step(-1);
@@ -1147,6 +1151,7 @@ static void command(int c)
 	case CMD_FIND:
 		if (doc_view() && find_dialog(find_text))
 			find_start(1);
+		font_touch();
 		menu_states();
 		break;
 	case CMD_FINDNEXT:
@@ -1771,6 +1776,7 @@ int main(void)
 		log_set(1, start_dir);
 		log_begin();
 	}
+	doc_view_rows = win_pic_view;	/* (a page's part in the window drawn first) */
 	font_init(inf_get(&inf, "FONT"), start_dir);
 	if ((v = inf_get(&inf, "WINDOW")) != NULL) {
 		short *f[4];
@@ -2022,6 +2028,16 @@ int main(void)
 	/* each step of the way out into the log at once (the hub, 10 Nov 2026:
 	   bombs as EFTP and EMail quit, no CRASH.LOG; the next ones show where) */
 	log_event("quit", NULL, NULL);
+	if (prjob_on()) {
+		/* a job still printing: stopped at its next band and the printer's
+		   workstation closed (v_clswk), which sends what the driver holds;
+		   left open, the driver kept EPDF's memory after it was given back
+		   (2.43-2.46: bombs after a quit while printing, the pages lost) */
+		prjob_stop();
+		while (prjob_on())
+			prjob_slice(50);
+		log_event("quit", "printing stopped", NULL);
+	}
 	window_place_save();
 	log_event("quit", "settings saved", NULL);
 	win_close();

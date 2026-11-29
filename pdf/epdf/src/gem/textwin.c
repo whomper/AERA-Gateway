@@ -543,6 +543,8 @@ static void draw_pic(const GRECT *c, short y, const DVPIC *pr)
 	   from the top down */
 	long made = e && e->bm.fd_addr ? (e->state == PICS_READY ? pr->h : e->ready) : 0, m1 = made < y1 ? made : y1;
 
+	if (e && e->bm.fd_addr && e->vb1 > e->vb0 && y0 >= e->vb0 && y1 <= e->vb1)
+		m1 = y1;		/* (the window's part, made first: sharp) */
 	if (e)
 		e->page = pr->page;
 	blank(c, tx, x, y, ch);
@@ -849,6 +851,7 @@ static void draw_rows(const GRECT *c, long r0, long r1)
 		blank(c, tx, right, y, (short)(c->y + c->h - y));
 	T_MARK("rows");
 	text_noclip(vdi_h);
+	EPAD(EPAD_DR);		/* (as EPAD_ZD) */
 }
 
 static int overlap(const GRECT *a, const GRECT *b, GRECT *o)
@@ -1103,12 +1106,17 @@ void win_progress(int kind, const char *what, long done, long total)
 	eta[0] = 0;
 	if (eta_s >= 0)
 		eta_words(eta_s, eta, sizeof eta);
-	if (p >= 0)
+	if (p >= 0 && kind == 9)
+		/* printing: "Printing page 1 of 4 \xFA 3 min left", the whole job's
+		   time, no percentage (decided 26 Nov 2026: a page takes minutes) */
+		snprintf(bar_job, sizeof bar_job, "%s%s%s", what, eta[0] ? " \xFA " : "", eta);
+	else if (p >= 0)
 		snprintf(bar_job, sizeof bar_job, "%s \xFA %ld%%%s%s", what, p / 10, eta[0] ? " \xFA " : "", eta);
 	else
 		snprintf(bar_job, sizeof bar_job, "%s", what);
 	bar_p = p;
 	bar_compose();
+	EPAD(EPAD_WP);		/* (as EPAD_ZD) */
 }
 
 int win_progress_due(void)
@@ -1330,12 +1338,16 @@ static void draw_zoom(const GRECT *c)
 		zoom_pre_free();	/* (the sharp one is here) */
 		log_event("zoom-sharp", NULL, NULL);
 	}
-	if (zoom.pre.fd_addr && (!e || e->state != PICS_READY)) {
+	long y1 = zoom.top + work.h < zoom.p.h ? zoom.top + work.h : zoom.p.h;
+
+	if (e && e->bm.fd_addr && e->state != PICS_READY && e->vb1 > e->vb0 && e->vb0 <= zoom.top && e->vb1 >= y1) {
+		from = &e->bm;		/* the window's part, made first (decided 27 Nov 2026) */
+		made = y1;
+	} else if (zoom.pre.fd_addr && (!e || e->state != PICS_READY)) {
 		from = &zoom.pre;	/* the enlarged one till the sharp one is made */
 		made = zoom.p.h;
 	} else
 		from = e ? &e->bm : NULL;
-	long y1 = zoom.top + work.h < zoom.p.h ? zoom.top + work.h : zoom.p.h;
 	short vw = (short)(zoom.p.w - zoom.left < work.w ? zoom.p.w - zoom.left : work.w);	/* its columns in view */
 	long m1 = made < y1 ? made : y1;
 
@@ -1388,6 +1400,7 @@ static void draw_zoom(const GRECT *c)
 		sharper_band(c, x, work.y, vw, zoom.p.obj);	/* (the sharp page on its way) */
 	vswr_mode(vdi_h, MD_REPLACE);
 	vst_color(vdi_h, 1);
+	EPAD(EPAD_ZD);		/* (the code after it at 2.46's places in a 68030's cache) */
 }
 
 /* w x h at the screen's depth fits in memory, with room to spare */
@@ -2155,6 +2168,38 @@ void win_pic_ready(long obj)
 	if (first >= 0)
 		win_draw_rows(first, last + 1);
 	ahead_again();			/* (room for the next one ahead) */
+}
+
+/* the rows of picture obj (w x h) in the window, y0 .. y1: a page's part
+   in view drawn first (decided 27 Nov 2026); 0 when none shows */
+int win_pic_view(long obj, int w, int h, long *y0, long *y1)
+{
+	DOCVIEW *v = doc_view();
+	long r, n, page, off, a = -1, b = -1;
+	int kind;
+	const char *s;
+
+	if (!v || win < 0 || iconified)
+		return 0;
+	if (zoom.on) {
+		if (obj != zoom.p.obj || w != zoom.p.w || h != zoom.p.h)
+			return 0;
+		*y0 = zoom.top;
+		*y1 = zoom.top + work.h < h ? zoom.top + work.h : h;
+		return *y1 > *y0;
+	}
+	for (r = 0; r <= rows && dv_row(v, r, &kind, &s, &n, &page, &off); r++)
+		if (kind == DV_PIC && v->pic.obj == obj && v->pic.w == w && v->pic.h == h) {
+			if (a < 0)
+				a = v->pic.row * ch;
+			b = (v->pic.row + 1) * ch;
+		}
+	if (a < 0)
+		return 0;
+	EPAD(EPAD_PV);		/* (as EPAD_ZD) */
+	*y0 = a;
+	*y1 = b < h ? b : h;
+	return *y1 > *y0;
 }
 
 /* pixel rows from, to of picture obj made (it is made from the top

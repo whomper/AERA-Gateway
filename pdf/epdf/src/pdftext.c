@@ -20,6 +20,17 @@ static void pause_point(PDOC *d);
 static void pd_sort(PDOC *d, void *base, long n, long size, int (*cmp)(const void *, const void *));
 
 /* ------------------------------------------------------------------ fonts */
+/* padding in a branch a page never takes (the Makefile's PT_PAD_A..E, for
+   EPDF.PRG and the 68030's reader): what follows code that grew back at its 2.46 places
+   in a 68030's cache (addresses mod 256), n bytes with the branch over them */
+#define PT_S2(n) #n
+#define PT_S(n) PT_S2(n)
+#if defined(PT_PAD_A) && (defined(__m68k__) || defined(__mc68000__))
+#define PTPAD(n) __asm__ volatile("bra.w 1f\n\t.fill (" PT_S(n) "-4)/2,2,0x4e71\n1:")
+#else
+#define PTPAD(n) ((void)0)
+#endif
+
 typedef struct { uint32_t lo, hi, dst; } TUR;	/* dst: index into the pool (a length, then UTF-16 units) */
 typedef struct { uint32_t lo, hi; int16_t w; } WR;
 
@@ -44,6 +55,10 @@ typedef struct {
 	char base[40];		/* BaseFont */
 	long mem;
 	long serial;			/* this font's number, never reused (show_simple's table) */
+#ifdef PDF_DRAW
+	uint8_t *c2g;			/* composite: its CIDToGIDMap stream (2 bytes a CID), NULL: Identity */
+	long nc2g;			/* its CIDs */
+#endif
 } PFONT;
 
 #define FC_MAX 24
@@ -62,6 +77,14 @@ static void font_free(PDOC *d, PFONT *f)
 	pdf_free(d, f->tu, f->captu * (long)sizeof(TUR));
 	pdf_free(d, f->pool, f->cappool * 2);
 	pdf_free(d, f->wr, f->nwr * (long)sizeof(WR));
+#ifdef PDF_DRAW
+	if (f->c2g)
+		pdf_free(d, f->c2g, f->nc2g * 2);
+#ifdef PT_PAD_E
+	else if (f->nc2g < 0)
+		PTPAD(PT_PAD_E);	/* (as PT_PAD_A, for the 68030's reader) */
+#endif
+#endif
 	pdf_free(d, f, (long)sizeof *f);
 }
 
@@ -127,10 +150,17 @@ static int hexn(const char *s, int n)
 
 static int glyph_unicode(const char *n)
 {
-	int u = agl_find(n);
+	int u;
 	const char *dot;
 	char base[64];
 
+#ifdef PT_PAD_F
+	if (!n) {
+		PTPAD(PT_PAD_F);	/* (as PT_PAD_A, for the 68030's reader) */
+		return 0;
+	}
+#endif
+	u = agl_find(n);
 	if (u)
 		return u;
 	if (n[0] == 'u' && n[1] == 'n' && n[2] == 'i' && strlen(n) >= 7) {
@@ -1108,6 +1138,31 @@ static PFONT *font_load_in(PDOC *d, POBJ *fd, long objnum, PTEXT *t)
 		f->dw = df ? (int)pd_int(d, df, "DW", 1000) : 1000;
 		f->dwfx = w2fx(f->dw);
 		desc = df ? pd_get(d, df, "FontDescriptor") : NULL;
+#ifdef PDF_DRAW
+		{
+			/* a CIDFontType2's CIDs to its program's glyphs: a stream
+			   of 2 bytes a CID where it isn't /Identity (a web page
+			   generator's PDFs: its CIDs the Unicode values, its subset's
+			   glyphs numbered anew; drawn by the CID, Hebrew came out as
+			   Latin letters, 27 Nov 2026) */
+			POBJ *cg = df ? pd_get(d, df, "CIDToGIDMap") : NULL;
+
+			if (cg && cg->t == PO_DICT && cg->flag) {
+				POBJ *raw = pd_getraw(df, "CIDToGIDMap");
+				long onum = raw && raw->t == PO_REF ? raw->a : -1;
+				SBUF b;
+				int whole;
+
+				if (pdf_stream_head(d, cg, onum, 1L << 18, &b, &whole) == 0) {
+					if (b.len >= 2 && (f->c2g = pdf_malloc(d, b.len & ~1L)) != NULL) {
+						memcpy(f->c2g, b.s, (size_t)(b.len & ~1L));
+						f->nc2g = b.len / 2;
+					}
+					sb_free(&b);
+				}
+			}
+		}
+#endif
 		w = df ? pd_get(d, df, "W") : NULL;
 		for (i = 0; w && w->t == PO_ARR && i < w->a;) {
 			long c1 = w_of(d, &w->u.v[i]);
@@ -1249,6 +1304,12 @@ static PFONT *font_get(PDOC *d, POBJ *fref, PTEXT *t)
 	long obj = fref && fref->t == PO_REF ? fref->a : -1, i, victim = 0;
 	PFONT *f;
 
+#ifdef PT_PAD_G
+	if (!t && !fref) {
+		PTPAD(PT_PAD_G);	/* (as PT_PAD_F) */
+		return NULL;
+	}
+#endif
 	if (!fc) {
 		fc = d->fc = pdf_malloc(d, (long)sizeof *fc);
 		if (!fc)
@@ -1628,8 +1689,12 @@ static fx show_run(IX *x, const unsigned char *s, long n, long *glyphs)
 			gmx[3] = x->gm[3];
 			gmx[4] = x->rm[0] + fxmul(x->run0 + adv, x->rm[2]);
 			gmx[5] = x->rm[1] + fxmul(x->run0 + adv, x->rm[3]);
+			uint32_t gc = code;
+
+			if (f && f->composite && f->c2g)	/* (a CID past the map has no glyph: 0) */
+				gc = code < (uint32_t)f->nc2g ? (uint32_t)f->c2g[2 * code] << 8 | f->c2g[2 * code + 1] : 0;
 			x->t->draw->glyph(x->t->draw->u, f ? f->prog : -1, f ? f->pkind : 4, f ? f->base : NULL,
-					  f ? f->composite : 0, code, m ? u[0] : 0, gmx, g->mode);
+					  f ? f->composite : 0, gc, m ? u[0] : 0, gmx, g->mode);
 		}
 #endif
 		if (x->t->rec && m && f) {
@@ -1710,8 +1775,12 @@ static void show_text(IX *x, int from, int to)
 		from = 0;
 	if (to > x->nops)
 		to = (int)x->nops;
-	if (!ch_room(x))
+	if (!ch_room(x)) {
+#ifdef PT_PAD_I
+		PTPAD(PT_PAD_I);	/* (as PT_PAD_F) */
+#endif
 		return;
+	}
 	mat_mul(x->tm, g->ctm, m);
 	org_x = m[4] + fxmul(g->rise, m[2]);
 	org_y = m[5] + fxmul(g->rise, m[3]);
@@ -1878,6 +1947,10 @@ static void do_xobject(IX *x, const char *name)
 						im->flip |= PIMG_V;
 					if (c[0] < 0)
 						im->flip |= PIMG_H;
+				} else if (x->t->turns && !c[0] && !c[3]) {
+					im->flip = PIMG_T | (c[2] > 0 ? PIMG_H : 0) | (c[1] > 0 ? PIMG_V : 0);
+					im->dw = fxabs(c[2]);
+					im->dh = fxabs(c[1]);
 				}
 				{
 					fx x0 = c[4], x1 = c[4] + c[0], x2 = c[4] + c[2], x3 = c[4] + c[0] + c[2];
@@ -2481,6 +2554,12 @@ static int run_content_in(IX *x, const unsigned char *s0, long n0, const unsigne
 	int more = x->src && !x->src_end;	/* a window to top up (x->src_end changes only in refill) */
 	unsigned tick = 0;
 
+#ifdef PT_PAD_H
+	if (n0 < 0) {
+		PTPAD(PT_PAD_H);	/* (as PT_PAD_F) */
+		return 0;
+	}
+#endif
 	(void)s0;
 	(void)n0;
 	if (!ccls[' '])
@@ -3148,6 +3227,180 @@ static int is_rtl_text(const char *s, int len)
 	return rtl > ltr;
 }
 
+/* in a right-to-left piece: a character of a left-to-right run (a digit,
+   a Latin letter), one that joins two of them, a bracket's mirror */
+static int ltr_ch(char c)
+{
+	return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+}
+
+static int ltr_mid(char c)
+{
+	return c == '.' || c == ',' || c == ':' || c == '/' || c == '-' || c == '@' || c == '_' || c == '+' || c == '%';
+}
+
+static char mirror_ch(char c)
+{
+	switch (c) {
+	case '(': return ')';
+	case ')': return '(';
+	case '[': return ']';
+	case ']': return '[';
+	case '{': return '}';
+	case '}': return '{';
+	case '<': return '>';
+	case '>': return '<';
+	}
+	return 0;
+}
+
+/* Hebrew or Arabic letters and Latin ones in a UTF-8 text, added to *r, *l */
+static void rtl_count(const char *s, int len, long *r, long *l)
+{
+	int i;
+
+	for (i = 0; i < len;) {
+		unsigned c = (unsigned char)s[i];
+		unsigned u;
+		int n;
+
+		if (c < 0x80) { u = c; n = 1; }
+		else if ((c & 0xE0) == 0xC0 && i + 1 < len) { u = (c & 31) << 6 | (s[i + 1] & 63); n = 2; }
+		else if ((c & 0xF0) == 0xE0 && i + 2 < len) { u = (c & 15) << 12 | (s[i + 1] & 63) << 6 | (s[i + 2] & 63); n = 3; }
+		else { u = 0xFFFD; n = 1; }
+		i += n;
+		if ((u >= 0x590 && u <= 0x8FF) || (u >= 0xFB1D && u <= 0xFDFF) || (u >= 0xFE70 && u <= 0xFEFF))
+			(*r)++;
+		else if ((u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z') || (u >= 0xC0 && u < 0x590))
+			(*l)++;
+	}
+}
+
+/* in a right-to-left line, a piece read from its right: one with any
+   Hebrew or Arabic letter (its Latin and digits are runs inside it:
+   "name@example.com :Email"), or with no letter or digit at all (a
+   bracket, a full stop: turned and placed as the line reads) */
+static int rtl_side(const char *s, int len)
+{
+	long r = 0, l = 0;
+	int i;
+
+	rtl_count(s, len, &r, &l);
+	if (r > 0)
+		return 1;
+	if (len < 0) {
+#ifdef PT_PAD_A
+		PTPAD(PT_PAD_A);
+#endif
+		return 0;
+	}
+	for (i = 0; i < len; i++)
+		if (ltr_ch(s[i]) || (unsigned char)s[i] >= 0x80)
+			return 0;
+	return 1;
+}
+
+/* a right-to-left piece in logical order: its characters last to first,
+   but a run of digits or Latin letters (with the . , : / - @ _ + %
+   between them) kept as it reads, and a bracket turned (27 Nov 2026:
+   "12345" came out "54321" and "01/02/03" as "30/20/10") */
+static __attribute__((noinline, noclone)) void rtl_piece(SBUF *o, const char *s, int len)
+{
+	int j;
+
+	if (len < 0) {
+#ifdef PT_PAD_B
+		PTPAD(PT_PAD_B);	/* (as PT_PAD_A: what follows at its 2.46 places) */
+#endif
+		return;
+	}
+
+	for (j = len; j > 0;) {
+		int st = j - 1;
+
+		while (st > 0 && ((unsigned char)s[st] & 0xC0) == 0x80)
+			st--;
+		if (ltr_ch(s[st])) {
+			int r0 = st;	/* the run's start */
+
+			while (r0 > 0 && (ltr_ch(s[r0 - 1]) || (ltr_mid(s[r0 - 1]) && r0 > 1 && ltr_ch(s[r0 - 2]))))
+				r0--;
+			sb_add(o, s + r0, j - r0);
+			j = r0;
+			continue;
+		}
+		if (j - st == 1 && mirror_ch(s[st]))
+			sb_addc(o, mirror_ch(s[st]));
+		else
+			sb_add(o, s + st, j - st);
+		j = st;
+	}
+}
+
+/* left-to-right pieces [a, b) as they stand, a space where there is a gap */
+static __attribute__((noinline, noclone)) void ltr_pieces(IX *x, CH *c, long a, long b, fx gapmin, SBUF *o)
+{
+	long i;
+
+	if (b < a) {
+#ifdef PT_PAD_C
+		PTPAD(PT_PAD_C);	/* (as PT_PAD_A) */
+#endif
+		return;
+	}
+
+	for (i = a; i < b; i++) {
+		/* the same piece again where it stood (printed twice, a bold
+		   made by a small offset: a Calamus SL PDF's running title) once */
+		if (i > a && c[i].len == c[i - 1].len && fxabs(c[i].x - c[i - 1].x) < (c[i].fs >> 3) &&
+		    fxabs(c[i].y - c[i - 1].y) < (c[i].fs >> 3) &&
+		    !memcmp(x->txt.s + c[i].off, x->txt.s + c[i - 1].off, (size_t)c[i].len))
+			continue;
+		if (i > a) {
+			fx gap = c[i].x - (c[i - 1].x + c[i - 1].dx);
+			fx fs = c[i].fs > c[i - 1].fs ? c[i].fs : c[i - 1].fs;
+
+			if (gap > fxmul(fs, gapmin) && o->len && o->s[o->len - 1] != ' ' && !c[i].sp)
+				sb_addc(o, ' ');
+		}
+		sb_add(o, x->txt.s + c[i].off, c[i].len);
+	}
+}
+
+/* the line's rightmost letter is Hebrew or Arabic (a right-to-left
+   line ends there, as "name@example.com :Email" does) */
+static int rtl_last(IX *x, CH *c, long a, long b)
+{
+	long i;
+
+	for (i = b - 1; i >= a; i--) {
+		const char *s = x->txt.s + c[i].off;
+		int j = c[i].len;
+
+		while (j > 0) {
+			int st = j - 1;
+			unsigned char u;
+
+			while (st > 0 && ((unsigned char)s[st] & 0xC0) == 0x80)
+				st--;
+			u = (unsigned char)s[st];
+			if (ltr_ch(s[st]))
+				return 0;
+			if (u >= 0x80) {
+				long r = 0, l = 0;
+
+				rtl_count(s + st, j - st, &r, &l);
+				if (r)
+					return 1;
+				if (l)
+					return 0;
+			}
+			j = st;
+		}
+	}
+	return 0;
+}
+
 /* emit chunks [a, b) of one line, in visual order left to right */
 static void emit_line(IX *x, CH *c, long a, long b, PTEXT *t)
 {
@@ -3172,28 +3425,71 @@ static void emit_line(IX *x, CH *c, long a, long b, PTEXT *t)
 	   page's tell) */
 	if ((spaces || x->glyphwise) && chars < 3 * (b - a))
 		gapmin = 52429;
+	/* a line mostly right to left (more Hebrew or Arabic letters than
+	   Latin ones) reads from its right end: its pieces right to left, a
+	   run of left-to-right pieces (a number, an address) kept as it reads
+	   (a line "Email: name@example.com" came out with the address
+	   first, 27 Nov 2026); else left to right, a run of right-to-left
+	   pieces from its right */
+	{
+		long r = 0, l = 0;
+
+		for (i = a; i < b; i++)
+			rtl_count(x->txt.s + c[i].off, c[i].len, &r, &l);
+		if (r > l || (r > 0 && rtl_last(x, c, a, b))) {
+			long from = o->len;
+
+			for (i = b - 1; i >= a;) {
+				long j = i;
+
+				if (rtl_side(x->txt.s + c[i].off, c[i].len)) {
+					if (o->len > from && o->s[o->len - 1] != ' ' && !c[i].sp)
+						sb_addc(o, ' ');
+					rtl_piece(o, x->txt.s + c[i].off, c[i].len);
+					i--;
+					continue;
+				}
+				while (j > a && !rtl_side(x->txt.s + c[j - 1].off, c[j - 1].len))
+					j--;
+				if (o->len > from && o->s[o->len - 1] != ' ' && !c[j].sp)
+					sb_addc(o, ' ');
+				ltr_pieces(x, c, j, i + 1, gapmin, o);
+				i = j - 1;
+			}
+			/* (its spaces at the ends: a piece of spaces came first or last) */
+			while (o->len > from && o->s[o->len - 1] == ' ')
+				o->len--;
+			{
+				long k = from;
+
+				while (k < o->len && o->s[k] == ' ')
+					k++;
+				if (k > from) {
+					memmove(o->s + from, o->s + k, (size_t)(o->len - k));
+					o->len -= k - from;
+				}
+			}
+			return;
+		}
+	}
 	for (i = a; i < b;) {
 		int rtl = is_rtl_text(x->txt.s + c[i].off, c[i].len);
 
 		if (!rtl) {
-			/* the same piece again where it stood (printed twice, a bold
-			   made by a small offset: a Calamus SL PDF's running title) once */
-			if (i > a && c[i].len == c[i - 1].len && fxabs(c[i].x - c[i - 1].x) < (c[i].fs >> 3) &&
-			    fxabs(c[i].y - c[i - 1].y) < (c[i].fs >> 3) &&
-			    !memcmp(x->txt.s + c[i].off, x->txt.s + c[i - 1].off, (size_t)c[i].len)) {
-				i++;
-				continue;
-			}
-			/* a space between pieces when there is a gap */
+			long j = i;
+
+			while (j < b && !is_rtl_text(x->txt.s + c[j].off, c[j].len))
+				j++;
 			if (i > a) {
+				/* a space between pieces when there is a gap */
 				fx gap = c[i].x - (c[i - 1].x + c[i - 1].dx);
 				fx fs = c[i].fs > c[i - 1].fs ? c[i].fs : c[i - 1].fs;
 
 				if (gap > fxmul(fs, gapmin) && o->len && o->s[o->len - 1] != ' ' && !c[i].sp)
 					sb_addc(o, ' ');
 			}
-			sb_add(o, x->txt.s + c[i].off, c[i].len);
-			i++;
+			ltr_pieces(x, c, i, j, gapmin, o);
+			i = j;
 			continue;
 		}
 		/* a run of RTL pieces: in logical order they come from the right */
@@ -3205,27 +3501,12 @@ static void emit_line(IX *x, CH *c, long a, long b, PTEXT *t)
 			int first = 1;
 
 			for (k = i - 1; k >= runstart; k--) {
-				SBUF tmp;
-				const char *s = x->txt.s + c[k].off;
-				int len = c[k].len, j;
-
 				if (!first || runstart > a) {
 					if (o->len && o->s[o->len - 1] != ' ' && !c[k].sp)
 						sb_addc(o, ' ');
 				}
 				first = 0;
-				/* characters of the piece, last to first (by code point) */
-				sb_init(&tmp);
-				for (j = len; j > 0;) {
-					int st = j - 1;
-
-					while (st > 0 && ((unsigned char)s[st] & 0xC0) == 0x80)
-						st--;
-					sb_add(&tmp, s + st, j - st);
-					j = st;
-				}
-				sb_add(o, tmp.s, tmp.len);
-				sb_free(&tmp);
+				rtl_piece(o, x->txt.s + c[k].off, c[k].len);
 			}
 		}
 	}
@@ -3276,8 +3557,8 @@ static void pic_line(PTEXT *t, const PIMG *im)
 		return;			/* an inline image, or a speck */
 	if (o->len && o->s[o->len - 1] != '\n')
 		sb_addc(o, '\n');
-	snprintf(b, sizeof b, "\x7F%ld %ldx%ld%s%s\n", im->obj, (long)(im->dw >> 16), (long)(im->dh >> 16),
-		 im->flip & PIMG_V ? "v" : "", im->flip & PIMG_H ? "h" : "");
+	snprintf(b, sizeof b, "\x7F%ld %ldx%ld%s%s%s\n", im->obj, (long)(im->dw >> 16), (long)(im->dh >> 16),
+		 im->flip & PIMG_T ? "t" : "", im->flip & PIMG_V ? "v" : "", im->flip & PIMG_H ? "h" : "");
 	sb_adds(o, b);
 	t->piclines++;
 }
@@ -3873,6 +4154,12 @@ int pdf_page_text(PDOC *d, long n, PTEXT *t)
 	POBJ *pg, *res, *box, *cont;
 	long rot;
 
+#ifdef PT_PAD_D
+	if (n < 0) {
+		PTPAD(PT_PAD_D);	/* (as PT_PAD_A: emit_line's growth, inlined here) */
+		return -1;
+	}
+#endif
 	memset(&x, 0, sizeof x);
 #ifdef PDF_DRAW
 	x.all_ops = t->draw != NULL;

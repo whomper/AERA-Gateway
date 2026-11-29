@@ -1095,3 +1095,10 @@ int pdf_stream_head(PDOC *d, POBJ *o, long onum, long want, SBUF *out, int *whol
 	out->s[out->len] = 0;
 	return 0;
 }
+
+/* where a stream's stored bytes are (stream_span's: its /Length checked
+   against "endstream"), for a copy of them as they are (pdfcopy.c); 0 or -1 */
+int pdf_stream_span(PDOC *d, POBJ *o, long *off, long *len)
+{
+	return stream_span(d, o, off, len);
+}

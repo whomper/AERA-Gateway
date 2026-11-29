@@ -1028,7 +1028,9 @@ static int objstm_load(PDOC *d, long snum)
 	d->os_off = pdf_malloc(d, n * 2 * (long)sizeof(long));
 	if (!d->os_off)
 		return 0;
-	lex_init(&x, d, d->cur, d->os_buf, b.len, 1);
+	/* (its length from os_len: b was freed above, its len 0, and no
+	   object of an object stream could be found, 29 Nov 2026) */
+	lex_init(&x, d, d->cur, d->os_buf, d->os_len - 1, 1);
 	for (i = 0; i < n; i++) {
 		TOK a, o;
 
@@ -1242,4 +1244,40 @@ int objstm_register(PDOC *d, long snum)
 			xe_put(d, num, 2, (uint32_t)snum, (uint16_t)i);
 	}
 	return 1;
+}
+
+/* where object num's text is, for a copy that keeps its bytes as they are
+   (pdfcopy.c): 1 in the file, *off at its "N G obj"; 2 in its object
+   stream, decoded, *p at its value and *n the bytes to the stream's end;
+   0 none. (Last in the file: the reader's code before it at its places) */
+int pdf_obj_where(PDOC *d, long num, long *off, const unsigned char **p, long *n)
+{
+	uint32_t ea;
+	uint16_t eb;
+	int et;
+	long idx, i;
+
+	if (num < 0 || num >= d->nxe)
+		return 0;
+	et = xe_get(d, num, &ea, &eb);
+	if (et == 1) {
+		*off = (long)ea;
+		return 1;
+	}
+	if (et != 2 || !objstm_load(d, ea))
+		return 0;
+	idx = eb;
+	if (idx >= d->os_n || d->os_off[2 * idx] != num) {
+		for (idx = 0; idx < d->os_n; idx++)
+			if (d->os_off[2 * idx] == num)
+				break;
+		if (idx >= d->os_n)
+			return 0;
+	}
+	i = d->os_off[2 * idx + 1];
+	if (i < 0 || i >= d->os_len - 1)
+		return 0;
+	*p = d->os_buf + i;
+	*n = d->os_len - 1 - i;
+	return 2;
 }

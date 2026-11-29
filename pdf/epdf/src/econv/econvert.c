@@ -32,6 +32,8 @@
 #include "dd.h"
 #include "progbar.h"
 #include "fsel.h"
+#include "picpdf.h"
+#include "pic.h"
 #include "scrsize.h"
 #include "text.h"
 #include "crash.h"
@@ -396,12 +398,20 @@ static int add_tree(const char *dir, int rel, int depth)
 	if (depth > 8 || strlen(dir) + 14 >= sizeof files[0].path)
 		return 0;
 	Fsetdta(&dta);
-	snprintf(pat, sizeof pat, "%s\\*.PDF", dir);
-	if (Fsfirst(pat, 0) == 0)
-		do {
-			snprintf(p, sizeof p, "%s\\%s", dir, dta.d_fname);
-			n += counting ? strlen(p) < sizeof files[0].path && !listed(p) : add_file_under(p, rel);
-		} while (Fsnext() == 0);
+	{
+		/* PDFs and photos (decided 29 Nov 2026: a JPEG converted too) */
+		static const char *const kinds[] = { "PDF", "JPG", "JPEG" };
+		int k;
+
+		for (k = 0; k < 3; k++) {
+			snprintf(pat, sizeof pat, "%s\\*.%s", dir, kinds[k]);
+			if (Fsfirst(pat, 0) == 0)
+				do {
+					snprintf(p, sizeof p, "%s\\%s", dir, dta.d_fname);
+					n += counting ? strlen(p) < sizeof files[0].path && !listed(p) : add_file_under(p, rel);
+				} while (Fsnext() == 0);
+		}
+	}
 	snprintf(pat, sizeof pat, "%s\\*.*", dir);
 	if (Fsfirst(pat, 0x10) == 0)
 		do {
@@ -754,6 +764,17 @@ static const char *rel_of(int i)
 static void out_path_of(int i, char *out, long n)
 {
 	snprintf(out, (size_t)n, "%s\\%s", out_dir, rel_of(i));
+	if (cv_picture_kind(files[i].path) != PIC_NONE) {
+		/* a photo's copy a PDF of its name (decided 29 Nov 2026):
+		   PHOTO.JPG as PHOTO.PDF, photo.jpeg as photo.pdf */
+		char *b = strrchr(out, '\\'), *d = strrchr(b ? b : out, '.');
+		int lower = d && d[1] >= 'a' && d[1] <= 'z';
+
+		if (!d)
+			d = out + strlen(out);
+		if ((long)(d - out) + 5 <= n)
+			strcpy(d, lower ? ".pdf" : ".PDF");
+	}
 }
 
 /* the subfolders of out (a file's path under out_dir) made where missing */
@@ -804,6 +825,8 @@ static int gate_progress(void *u, int phase, long done, long total)
 static int gate_off;			/* the Gateway didn't answer: the batch stops */
 static char gate_why[80];
 
+static char gate_wrap[200];		/* a photo's one-page PDF while it is sent */
+
 static int on_the_gateway(const char *in, const char *out, char *err, int errlen)
 {
 	PGOPT po;
@@ -836,10 +859,32 @@ static int on_the_gateway(const char *in, const char *out, char *err, int errlen
 		snprintf(q, sizeof q, "%d %d", pw, iw);	/* (the rigs' direct conversion takes the same) */
 		log_event("gateway-sizes", q, NULL);
 	}
+	{
+		/* a photo: made a one-page PDF here and that sent (any Gateway
+		   takes it; decided 29 Nov 2026), its own name's last letter '$' */
+		int kind = cv_picture_kind(in);
+
+		if (kind != PIC_NONE) {
+			size_t k = strlen(out);
+
+			if (k < 2 || k >= sizeof gate_wrap) {
+				snprintf(err, (size_t)errlen, "can't be written");
+				return -1;
+			}
+			memcpy(gate_wrap, out, k + 1);
+			gate_wrap[k - 1] = '$';
+			if (cv_picture_pdf(kind, in, gate_wrap, err, errlen))
+				return -1;
+			in = gate_wrap;
+			po.source_path = NULL;	/* (no PDF to draw a page from) */
+		}
+	}
 	conn_stop = 0;
 	pf_idle = gate_idle;
 	r = pg_convert(gate_host, gate_port, &po, in, out, gate_progress, NULL, err, errlen);
 	pf_idle = NULL;
+	if (in == gate_wrap)
+		Fdelete(gate_wrap);
 	gate_waiting = 0;
 	gate_phase = -1;
 	if (r == -3) {
@@ -1760,7 +1805,7 @@ static int pick(const char *title, char *dir, long ndir, char *name, long nname)
 	char path[200];
 	short button;
 
-	snprintf(path, sizeof path, "%s\\*.PDF", dir[0] ? dir : "C:");
+	snprintf(path, sizeof path, "%s\\*.*", dir[0] ? dir : "C:");	/* (PDFs and photos) */
 	if (!fsel_exinput(path, name, &button, title) || (fsel_settle(), !button))	/* (its clicks left: fsel.h) */
 		return 0;
 	{
@@ -1781,7 +1826,7 @@ static void cmd_add(void)
 	static char name[16];
 	char p[200];
 
-	if (working || !pick("Add a PDF to the batch", in_dir, sizeof in_dir, name, sizeof name) || !name[0])
+	if (working || !pick("Add a PDF or JPEG to the batch", in_dir, sizeof in_dir, name, sizeof name) || !name[0])
 		return;
 	setting("FOLDER", in_dir, "the folder the file selector shows first");
 	snprintf(p, sizeof p, "%s\\%s", in_dir, name);
@@ -1797,7 +1842,7 @@ static void cmd_folder(void)
 {
 	char name[16] = "";
 
-	if (working || !pick("Add every PDF in a folder", in_dir, sizeof in_dir, name, sizeof name))
+	if (working || !pick("Add every PDF and JPEG in a folder", in_dir, sizeof in_dir, name, sizeof name))
 		return;
 	setting("FOLDER", in_dir, "the folder the file selector shows first");
 	if (!add_folder(in_dir))	/* (-1: too many, said) */
@@ -2311,8 +2356,8 @@ static int win_tip(short x, short y, char *out, int size)
 		return 0;
 	o = objc_find(tree, BOX, 8, x, y);
 	switch (o) {
-	case B_ADD: t = "Add PDFs to the list (^O)"; break;
-	case B_FOLDER: t = "Add every PDF in a folder"; break;
+	case B_ADD: t = "Add PDFs and JPEGs to the list (^O)"; break;
+	case B_FOLDER: t = "Add every PDF and JPEG in a folder"; break;
 	case B_REMOVE: t = "Take the file chosen out of the list (Delete)"; break;
 	case B_CLEAR: t = "Empty the list"; break;
 	case B_OUT: t = "The folder the converted PDFs are written to"; break;
