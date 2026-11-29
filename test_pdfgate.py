@@ -266,6 +266,10 @@ class Gate(unittest.TestCase):
     def test_not_a_pdf(self):
         status, _, body = final(post(self.port, "", b"GIF89a" + b"x" * 100))
         self.assertEqual((status, body), (415, b"pdfgate: not a PDF\n"))
+        # a JPEG too: aerapdf would make one a PDF (EPDF 57bccda2), but
+        # pdfgate takes PDFs only until EPDF asks for it (1.65)
+        status, _, body = final(post(self.port, "", b"\xff\xd8\xff\xe0\x00\x10JFIF\x00" + b"x" * 100))
+        self.assertEqual((status, body), (415, b"pdfgate: not a PDF\n"))
 
     def test_too_big(self):
         old = pdfgate.Config.max_bytes
