@@ -49,8 +49,9 @@ long pcopy_page_num(PCOPY *c, long n);
    page's /Source, CONVERTED-PDF.md). 0, or -1 */
 int pcopy_page(PCOPY *c, long n, long parent, const char *aera);
 /* page n as a form XObject (its content one stream, its resources, its
-   box as /BBox): the form's number in the copy, or -1 */
-long pcopy_form(PCOPY *c, long n);
+   box as /BBox), written as the copy's object num (0: a new one): its
+   number, or -1 */
+long pcopy_form(PCOPY *c, long n, long num);
 /* the copy's number for d's object num (written by pcopy_flush) */
 long pcopy_ref(PCOPY *c, long num);
 /* every object asked for so far written: 0, -1 failed (pcopy_err), -2

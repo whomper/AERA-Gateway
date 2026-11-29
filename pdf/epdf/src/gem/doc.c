@@ -155,7 +155,7 @@ static int sharp_pages(void)
 {
 	if (sharp < 0)
 		sharp = doc && doc->prepared && planes >= 4 && rdraw_machine() && pf_size(rdraw_path) > 0 &&
-			orig[0] && pf_size(orig) > 0;
+			((orig[0] && pf_size(orig) > 0) || doc->has_original);
 	return sharp;
 }
 
@@ -874,7 +874,15 @@ static int page_rows(long n, int w, int h, void (*row)(void *u, long y, const un
 		/* a converted copy's pages drawn bigger from its original
 		   (decided 8 Nov 2026: zoomed in colour), where it is still there;
 		   else from the copy itself */
+		/* (else from the original pages it keeps: "*PATH", rovl's
+		   head.c; decided 29 Nov 2026) */
+		static char kept[200];
 		const char *from = orig[0] && pf_size(orig) > 0 ? orig : opath;
+
+		if (from == opath && doc->prepared && doc->has_original) {
+			snprintf(kept, sizeof kept, "*%s", opath);
+			from = kept;
+		}
 
 		rdoc = o->open(from, doc_font_dir, fr / 8, fr * 2 / 3, err, sizeof err);
 		if (!rdoc) {
@@ -1599,7 +1607,7 @@ static void find_original(void)
 			}
 		}
 	}
-	log_event("original", how ? how : "none", how ? orig : doc->src_name);
+	log_event("original", how ? how : doc->has_original ? "kept" : "none", how ? orig : doc->src_name);
 }
 
 void doc_set_original(const char *path)
@@ -2012,5 +2020,15 @@ static void note_start(const PICE *e)
 
 		snprintf(a, sizeof a, "%ld%s", e->page, e->ahead ? " ahead" : "");
 		log_event("page-start", a, NULL);
+	}
+}
+
+/* the name shown for the document (page editing: the edit file open under
+   the document's own name; decided 29 Nov 2026) */
+void doc_set_name(const char *n)
+{
+	if (n && n[0]) {
+		strncpy(name, n, sizeof name - 1);
+		name[sizeof name - 1] = '\0';
 	}
 }

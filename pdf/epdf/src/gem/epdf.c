@@ -50,6 +50,7 @@
 #include "popup.h"
 #include "gatedlg.h"
 #include "filepick.h"
+#include "edjob.h"
 #include "conn.h"
 #include "prjob.h"
 
@@ -72,7 +73,7 @@ static unsigned short tr_port = TR_PORT;	/* translategate's */
 static char gate_host[64];
 static unsigned short gate_port = GATE_PORT;
 /* Settings' Gateway page (decided 20 Nov 2026: by default as before it) */
-static GWCONV gwc = { GWP_AUTO, 0, 1, GWV_STRIP };
+static GWCONV gwc = { GWP_AUTO, 0, 1, GWV_STRIP, 0 };
 static char open_dir[160] = "";		/* where Open looks first (FOLDER=) */
 static int find_dir;			/* a search runs: 1 forwards, -1 back; 0 none */
 static void menu_states(void);
@@ -186,6 +187,8 @@ static void settings_read(void)
 		gwc.optimise = strcmp(v, "size") != 0;
 	if ((v = inf_get(&inf, "GWPREVIEWS")) != NULL)
 		gwc.previews = !strcmp(v, "on") ? GWV_ON : !strcmp(v, "off") ? GWV_OFF : GWV_STRIP;
+	if ((v = inf_get(&inf, "GWKEEPORIG")) != NULL)
+		gwc.keep = v[0] == '1';	/* (Settings' Gateway: the original pages kept) */
 	{
 		/* View > Translate and the language (decided 8 Nov 2026) */
 		int t = (v = inf_get(&inf, "TRANSLATE")) != NULL && v[0] == '1';
@@ -276,8 +279,19 @@ static void open_failed(void)
 
 /* the open begun: it goes on in the reader's slices (doc_slice), the
    window saying so, and opened() follows when it is done */
+static int ed_may_close(void);
+static void ed_forget(int all);
+static void ed_reset(void);
+static int ed_quiet;
+
 static void open_doc(const char *p)
 {
+	if (!ed_may_close())
+		return;
+	if (!ed_quiet) {
+		ed_reset();
+		ed_forget(0);
+	}
 	gw_stop();			/* (another document's conversion: given up) */
 	win_zoom_end();
 	win_zoom_forget();
@@ -310,6 +324,7 @@ static void gateway_begin(void)
 	gw_set_translate(tr_on() ? tr_to() : "");	/* (Translate on: the Gateway translates with the conversion) */
 	gw_set_thumbs(strip_on());	/* (the page strip on: the pages' previews come with it) */
 	gw_set_conv(gwc.pages, gwc.photos, gwc.optimise, gwc.previews);
+	gw_set_keep(gwc.keep);
 	r = gw_start(doc_path(), doc_path(), gate_host, gate_port);
 	if (r == GW_NO_ADDRESS && settings_dialog())
 		r = gw_start(doc_path(), doc_path(), gate_host, gate_port);
@@ -455,6 +470,362 @@ static void save_optimised(void)
 		alert(1, "[1][%.30s couldn't be written: the disk may be full.][ OK ]", name);
 }
 
+/* ---------------------------------------------------------------- page editing */
+/* (decided 29 Nov 2026) Insert PDF... puts another PDF's pages after the
+   page in view; Delete page takes the page in view, or the pages selected
+   in the strip; each edit writes the document so far to an edit file
+   beside EPDF.PRG (edit1.pdf, edit2.pdf by turns: edjob.c) and opens that,
+   under the document's own name. Save writes it over the document, Save
+   as... where the user says (a copy to NAME.PD$ there, renamed over it once
+   nothing has it open); closing or quitting with changes asks first */
+static char ed_origin[200];		/* the document's own path while an edit file is open */
+static char ed_title[64];
+static int ed_changed, ed_next;
+static int ed_after;			/* what the job's end does (ED_THEN_*) */
+static long ed_page;			/* the page shown after an edit */
+static char ed_file[200], ed_target[200], ed_tmp[200];
+enum { ED_THEN_OPEN = 1, ED_THEN_SAVED };
+
+static void open_doc(const char *p);
+
+static int ed_busy(void)
+{
+	return edjob_on();
+}
+
+static void ed_reset(void)
+{
+	ed_changed = 0;
+	ed_origin[0] = 0;
+	ed_title[0] = 0;
+}
+
+/* the next edit file's path: beside the program, the one not open */
+static void ed_path(char *p, size_t n)
+{
+	ed_next = ed_next == 1 ? 2 : 1;
+	snprintf(p, n, "%s%sedit%d.pdf", start_dir, start_dir[0] ? "\\" : "", ed_next);
+}
+
+static void ed_forget(int all)
+{
+	char p[200];
+	int k;
+
+	for (k = 1; k <= 2; k++) {
+		snprintf(p, sizeof p, "%s%sedit%d.pdf", start_dir, start_dir[0] ? "\\" : "", k);
+		if (all || strcasecmp(p, doc_is_open() ? doc_path() : ""))
+			pf_remove(p);
+	}
+}
+
+/* the document's own path and name (the edit file's are EPDF's) */
+static const char *ed_own_path(void)
+{
+	return ed_origin[0] ? ed_origin : doc_path();
+}
+
+static void ed_begin_edit(const char *const *srcs, int n, const PSPAGE *pg, long np, long show, const char *what)
+{
+	ed_path(ed_file, sizeof ed_file);
+	if (!edjob_edit(srcs, n, pg, np, ed_file)) {
+		alert(1, "[1][Not enough memory to change the pages.][ OK ]");
+		return;
+	}
+	if (!ed_origin[0]) {
+		snprintf(ed_origin, sizeof ed_origin, "%s", doc_path());
+		snprintf(ed_title, sizeof ed_title, "%s", doc_name());
+	}
+	ed_after = ED_THEN_OPEN;
+	ed_page = show;
+	log_event("edit", what, ed_file);
+	menus_due = 1;
+	win_status(NULL);
+}
+
+static void delete_pages(void)
+{
+	long n = doc_pages(), i, k = 0, top, *sel;
+	PSPAGE *pg;
+	const char *src[1];
+	int nsel;
+
+	if (!doc_is_open() || n < 2 || job_running() || ed_busy())
+		return;
+	sel = calloc((size_t)n, sizeof *sel);
+	pg = malloc((size_t)n * sizeof *pg);
+	if (!sel || !pg) {
+		free(sel);
+		free(pg);
+		return;
+	}
+	nsel = strip_selected(sel, n);
+	top = doc_view() ? dv_page_at_top(doc_view()) : 0;
+	if (nsel <= 0) {
+		sel[0] = top;
+		nsel = 1;
+	}
+	{
+		char *gone = calloc((size_t)n, 1);
+
+		if (!gone) {
+			free(sel);
+			free(pg);
+			return;
+		}
+		for (i = 0; i < nsel; i++)
+			if (sel[i] >= 0 && sel[i] < n)
+				gone[sel[i]] = 1;
+		for (i = 0; i < n; i++)
+			if (!gone[i]) {
+				pg[k].doc = 0;
+				pg[k++].page = i;
+			}
+		/* the page shown after: the first kept at or after the first gone */
+		for (i = 0; i < n && !gone[i]; i++)
+			;
+		top = i;
+		for (i = 0; i < top; i++)
+			if (gone[i])
+				top--;
+		free(gone);
+	}
+	if (k == 0) {			/* (every page: greyed, but a key) */
+		free(sel);
+		free(pg);
+		return;
+	}
+	src[0] = doc_path();
+	ed_begin_edit(src, 1, pg, k, top < k ? top : k - 1, nsel > 1 ? "delete pages" : "delete page");
+	free(sel);
+	free(pg);
+}
+
+static void insert_pdf(void)
+{
+	static char name[16];
+	char dir[200], full[256], *sl;
+	short button;
+	PSPAGE *pg;
+	PDOC *d;
+	long n = doc_pages(), m, i, k = 0, at;
+	const char *src[2];
+	int r;
+
+	if (!doc_is_open() || job_running() || ed_busy())
+		return;
+	/* the AES's selector, as File > Open... */
+	if (open_dir[0])
+		snprintf(dir, sizeof dir, "%s\\*.PDF", open_dir);
+	else
+		snprintf(dir, sizeof dir, "%c:\\*.PDF", (char)('A' + Dgetdrv()));
+	if (!fsel_exinput(dir, name, &button, "Insert a PDF") || !button || !name[0])
+		return;
+	strcpy(full, dir);
+	sl = strrchr(full, '\\');
+	if (!sl)
+		return;
+	strcpy(sl + 1, name);
+	log_event("insert-dialog", "ok", NULL);
+	/* its pages counted (an open of its own: a broken or encrypted one said so now) */
+	if (!(d = calloc(1, sizeof *d)))
+		return;
+	graf_mouse(BUSYBEE, NULL);
+	r = pdf_open(d, full);
+	m = r == 0 ? pdf_pages(d) : -1;
+	if (r == 0 && d->encrypted)
+		m = -2;
+	pdf_close(d);
+	free(d);
+	graf_mouse(ARROW, NULL);
+	if (m == -2) {
+		alert(1, "[1][An encrypted PDF can't be inserted.][ OK ]");
+		return;
+	}
+	if (m <= 0) {
+		alert(1, "[1][That PDF can't be read.][ OK ]");
+		return;
+	}
+	if (!(pg = malloc((size_t)(n + m) * sizeof *pg)))
+		return;
+	at = doc_view() ? dv_page_at_top(doc_view()) : n - 1;
+	for (i = 0; i <= at && i < n; i++) {
+		pg[k].doc = 0;
+		pg[k++].page = i;
+	}
+	for (i = 0; i < m; i++) {
+		pg[k].doc = 1;
+		pg[k++].page = i;
+	}
+	for (i = at + 1; i < n; i++) {
+		pg[k].doc = 0;
+		pg[k++].page = i;
+	}
+	src[0] = doc_path();
+	src[1] = full;
+	ed_begin_edit(src, 2, pg, k, at + 1, "insert");
+	free(pg);
+}
+
+/* Save (as... with ask): the edited document written over its own file,
+   or where the user says */
+static const DL_TYPE sv_types[] = { { "PDF files", "PDF" }, { "All files", "" } };
+static const FP_SPEC sv_spec = { "Save the PDF as", "Save", "No folder saved to yet", "EPDF", sv_types, 2 };
+
+static int save_doc(int ask)
+{
+	static char name[FP_NAMEW];
+	char dir[FP_PATH], full[256], *s, (*recent)[FP_PATH];
+	const char *own = ed_own_path();
+	size_t k;
+
+	if (!doc_is_open() || job_running() || ed_busy())
+		return 0;
+	if (!ask && !ed_changed)
+		return 1;
+	if (ask) {
+		snprintf(name, sizeof name, "%s", ed_title[0] ? ed_title : doc_name());
+		s = strrchr(own, '\\');
+		if (s && s - own < FP_PATH - 1)
+			snprintf(dir, sizeof dir, "%.*s", (int)(s - own + 1), own);
+		else
+			dir[0] = 0;
+		if (!(recent = calloc(FP_RECENT, FP_PATH))) {
+			alert(1, "[1][Not enough memory for the dialog.][ OK ]");
+			return 0;
+		}
+		k = (size_t)filepick_save(&sv_spec, dir, recent, name, (int)sizeof name, full, (int)sizeof full, NULL);
+		free(recent);
+		log_event("saveas-dialog", k ? "ok" : "cancel", NULL);
+		if (!k)
+			return 0;
+	} else
+		snprintf(full, sizeof full, "%s", own);
+	snprintf(ed_target, sizeof ed_target, "%s", full);
+	snprintf(ed_tmp, sizeof ed_tmp, "%s", full);
+	k = strlen(ed_tmp);
+	if (k < 2)
+		return 0;
+	ed_tmp[k - 1] = '$';
+	if (!edjob_copy(doc_path(), ed_tmp)) {
+		alert(1, "[1][Not enough memory to save.][ OK ]");
+		return 0;
+	}
+	ed_after = ED_THEN_SAVED;
+	ed_page = doc_view() ? dv_page_at_top(doc_view()) : 0;
+	log_event("save", ask ? "as" : "over", full);
+	menus_due = 1;
+	return 1;
+}
+
+/* the job's end: the edit file opened under the document's name, or the
+   copy renamed over its target and that opened */
+static void ed_ended(int r, const char *why)
+{
+	char a[300];
+
+	if (r == ED_FAILED || r == ED_STOPPED) {
+		log_event(r == ED_FAILED ? "edit-failed" : "edit-stopped", why, NULL);
+		if (ed_after == ED_THEN_OPEN) {
+			pf_remove(ed_file);
+			if (!ed_changed)
+				ed_origin[0] = 0;
+		} else
+			pf_remove(ed_tmp);
+		if (r == ED_FAILED) {
+			snprintf(a, sizeof a, "[1][%s couldn't be %s:|%.60s][ OK ]", ed_title[0] ? ed_title : doc_name(),
+				 ed_after == ED_THEN_OPEN ? "changed" : "saved", why);
+			alert(1, a);
+		}
+		ed_after = 0;
+		menus_due = 1;
+		return;
+	}
+	if (ed_after == ED_THEN_OPEN) {
+		char was[200];
+
+		snprintf(was, sizeof was, "%s", doc_path());
+		ed_quiet = 1;
+		open_doc(ed_file);
+		ed_quiet = 0;
+		doc_set_name(ed_title);
+		ed_changed = 1;
+		if (strcasecmp(was, ed_origin))
+			pf_remove(was);	/* (the edit file before) */
+		doc_want(ed_page);
+		win_goto_page(ed_page);
+		win_title();
+		win_status(NULL);
+	} else if (ed_after == ED_THEN_SAVED) {
+		/* every handle on the target closed first: the view's document */
+		char cur[200];
+
+		snprintf(cur, sizeof cur, "%s", doc_path());
+		doc_close();
+		if (pf_size(ed_target) >= 0 && pf_remove(ed_target) != 0) {
+			pf_remove(ed_tmp);
+			snprintf(a, sizeof a, "[1][%.40s can't be replaced.][ OK ]", ed_target);
+			alert(1, a);
+			ed_quiet = 1;
+			open_doc(cur);
+			ed_quiet = 0;
+			if (ed_title[0])
+				doc_set_name(ed_title);
+			ed_after = 0;
+			return;
+		}
+		pf_rename(ed_tmp, ed_target);
+		if (strcasecmp(cur, ed_target) && strcasecmp(cur, ed_origin))
+			pf_remove(cur);	/* (the edit file) */
+		ed_origin[0] = 0;
+		ed_title[0] = 0;
+		ed_changed = 0;
+		ed_quiet = 1;
+		open_doc(ed_target);
+		ed_quiet = 0;
+		doc_want(ed_page);
+		win_goto_page(ed_page);
+		win_status("Saved.");
+		log_event("saved", ed_target, NULL);
+	}
+	ed_after = 0;
+	menus_due = 1;
+}
+
+/* closing the document (a quit, another opened) with changes: asked
+   first. 1 go on (saved, or not wanted), 0 stay */
+static int ed_may_close(void)
+{
+	char a[160];
+	int b;
+
+	if (ed_quiet || !doc_is_open() || !ed_changed)
+		return 1;
+	snprintf(a, sizeof a, "[2][Save the changes to %.40s?][Save|Don't save|Cancel]", ed_title[0] ? ed_title : doc_name());
+	b = alert(1, a);
+	log_event("save-ask", b == 1 ? "save" : b == 2 ? "don't" : "cancel", NULL);
+	if (b == 3)
+		return 0;
+	if (b == 1) {
+		char why[96];
+		int r = 0;
+
+		if (!save_doc(0))
+			return 0;
+		graf_mouse(BUSYBEE, NULL);
+		while (edjob_on() && !(r = edjob_slice(100, why, (int)sizeof why)))
+			;
+		graf_mouse(ARROW, NULL);
+		ed_ended(r, why);
+		if (r != ED_DONE)
+			return 0;
+	}
+	ed_changed = 0;
+	ed_origin[0] = 0;
+	ed_title[0] = 0;
+	return 1;
+}
+
 /* ---------------------------------------------------------------- the selection, Find, Copy */
 
 static char find_text[65];
@@ -466,12 +837,13 @@ static long find_left;			/* pages it may still look at */
    every step of a selection dragged) */
 static void menu_states(void)
 {
-	static const short cmd[10] = { CMD_COPY, CMD_SELALL, CMD_FIND, CMD_FINDNEXT, CMD_FINDPREV, CMD_PAGES,
-				       CMD_SAVEOPT, CMD_ZOOMTOGGLE, CMD_OPEN, CMD_PRINT };
-	static signed char was[10] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+	static const short cmd[14] = { CMD_COPY, CMD_SELALL, CMD_FIND, CMD_FINDNEXT, CMD_FINDPREV, CMD_PAGES,
+				       CMD_SAVEOPT, CMD_ZOOMTOGGLE, CMD_OPEN, CMD_PRINT,
+				       CMD_INSERT, CMD_SAVE, CMD_SAVEAS, CMD_DELPAGE };
+	static signed char was[14] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 	static signed char tick = -1, ztick = -1;
 	DOCVIEW *v = doc_view();
-	signed char now[10], z;
+	signed char now[14], z;
 	/* a job the user started (a copy, a search, the Gateway's conversion):
 	   the commands that would start another are greyed till it ends (D19,
 	   decided 9 Nov 2026) */
@@ -491,7 +863,30 @@ static void menu_states(void)
 	now[7] = z || (v && doc_pages_mode() && win_zoom_can(1));
 	now[8] = !job;
 	now[9] = v && !job;			/* Print...: a document open, no job (D19) */
-	for (i = 0; i < 10; i++)
+	now[10] = v && !job;			/* Insert PDF... */
+	now[11] = v && !job && ed_changed;	/* Save: with changes */
+	now[12] = v && !job;			/* Save as... */
+	{
+		/* Delete page: not the only page, nor every page selected */
+		long np = doc_pages(), sel = strip_selected(NULL, np);
+
+		now[13] = v && !job && np > 1 && sel < np;
+		{
+			/* "Delete pages" with several selected: the item's own
+			   text, the s in the padding after "page" (the key stays) */
+			static signed char plural = -1;
+			signed char want = sel >= 2;
+
+			if (want != plural) {
+				char *t = (char *)menu.tree[mbar_object(&menu, CMD_DELPAGE)].ob_spec, *q = t ? strstr(t, "Delete page") : NULL;
+
+				if (q && (q[11] == ' ' || q[11] == 's') && q[12] == ' ')
+					q[11] = want ? 's' : ' ';
+				plural = want;
+			}
+		}
+	}
+	for (i = 0; i < 14; i++)
 		if (now[i] != was[i]) {
 			menu_ienable(menu.tree, mbar_object(&menu, cmd[i]), now[i]);
 			was[i] = now[i];
@@ -635,7 +1030,7 @@ static struct {
 /* a job the user started runs: a copy, a search, the Gateway's conversion */
 static int job_running(void)
 {
-	return cp.on || find_dir || gw_busy() || prjob_on();
+	return cp.on || find_dir || gw_busy() || prjob_on() || edjob_on();
 }
 
 static void copy_end(const char *say)
@@ -776,6 +1171,8 @@ static void held_msg(short *m)
    cell at once; let go where it was, nothing (or, the second press of a
    double click, the word); moved while held, the selection follows the
    mouse until it is let go */
+static int shift(short kstate);
+
 static void click(short mx, short my, short kstate, int dbl)
 {
 	DOCVIEW *v = doc_view();
@@ -788,7 +1185,16 @@ static void click(short mx, short my, short kstate, int dbl)
 		/* the page strip: its page at the view's top (a zoom ended first) */
 		long sp;
 
+		if (strip_in(mx, my))
+			strip_focus(1);	/* (the keys the strip's: Del, ^A, Tab back) */
+		else
+			strip_focus(0);
 		if (strip_in(mx, my) && (sp = strip_press(mx, my, held_msg)) >= 0) {
+			/* the family's lists (5.8, WINDOWS.md 2.2; decided 29 Nov
+			   2026): Shift+click adds or takes a page, Control+click
+			   the pages from the last clicked */
+			int sh = shift(kstate), ct = (kstate & 4) != 0;
+
 			if (win_zoomed()) {
 				win_zoom_end();
 				menu_states();
@@ -797,13 +1203,43 @@ static void click(short mx, short my, short kstate, int dbl)
 				char a[16];
 
 				snprintf(a, sizeof a, "%ld", sp + 1);
-				log_event("strip-click", a, NULL);
+				log_event(sh ? "strip-shift-click" : ct ? "strip-ctrl-click" : "strip-click", a, NULL);
 			}
-			win_goto_page(sp);
+			{
+				int grid = strip_grid_on();
+
+				strip_select_click(sp, sh, ct);
+				menus_due = 1;
+				win_status(NULL);
+				if (!sh && !ct)
+					win_goto_page(sp);
+				if (grid || strip_grid_on())
+					win_draw_all();	/* (the grid of the pages selected, or the text again) */
+				if (strip_selected(NULL, 0) >= 2) {
+					char w[32];
+
+					snprintf(w, sizeof w, "%d pages selected", strip_selected(NULL, 0));
+					win_status(w);
+				}
+			}
 			return;
 		}
 		if (strip_in(mx, my))
 			return;		/* (its bar, or a press let go elsewhere) */
+	}
+	if (strip_grid_on()) {
+		/* the grid: a page clicked opened, the grid left */
+		long gp = win_grid_page(mx, my);
+
+		if (gp >= 0) {
+			log_event("grid-click", NULL, NULL);
+			strip_select_none();
+			win_goto_page(gp);
+			menus_due = 1;
+			win_draw_all();
+			strip_refresh();
+		}
+		return;
 	}
 	if (win_zoomed()) {
 		/* held and moved: the page dragged under the mouse (decided 8 Nov
@@ -1048,7 +1484,8 @@ static void command(int c)
 	/* a job running: its keys do what the greyed menu says, nothing (D19) */
 	if (job_running() &&
 	    (c == CMD_COPY || c == CMD_FIND || c == CMD_FINDNEXT || c == CMD_FINDPREV || c == CMD_OPEN ||
-	     c == CMD_SAVEOPT || c == CMD_PRINT))
+	     c == CMD_SAVEOPT || c == CMD_PRINT || c == CMD_INSERT || c == CMD_SAVE || c == CMD_SAVEAS ||
+	     c == CMD_DELPAGE))
 		return;
 	if (c != CMD_ABOUT && c != CMD_ZOOMIN && c != CMD_ZOOMOUT && c != CMD_ZOOMACTUAL && c != CMD_ZOOMTOGGLE)
 		win_zoom_end();		/* (a picture shown whole: the text back first) */
@@ -1062,6 +1499,18 @@ static void command(int c)
 		break;
 	case CMD_SAVEOPT:
 		save_optimised();
+		break;
+	case CMD_INSERT:			/* page editing (decided 29 Nov 2026) */
+		insert_pdf();
+		break;
+	case CMD_SAVE:
+		save_doc(0);
+		break;
+	case CMD_SAVEAS:
+		save_doc(1);
+		break;
+	case CMD_DELPAGE:
+		delete_pages();
 		break;
 	case CMD_PRINT:				/* File > Print... (decided 21 Nov 2026) */
 		if (prjob_begin())
@@ -1118,7 +1567,8 @@ static void command(int c)
 		break;
 	case CMD_CLOSE:
 	case CMD_QUIT:
-		quit_now = 1;
+		if (ed_may_close())	/* (changes: asked first) */
+			quit_now = 1;
 		break;
 	case CMD_KEYS:
 		keys_dialog();
@@ -1413,6 +1863,7 @@ static int settings_dialog(void)
 		GW_SET("GWOPTIMISE", gwc.optimise ? "display" : "size", "display", "Open on the Gateway: display (pictures made for this "
 			"screen) or size");
 		GW_SET("GWPREVIEWS", pv[gwc.previews], "strip", "Open on the Gateway's page previews: strip (with the page strip), on, off");
+		GW_SET("GWKEEPORIG", gwc.keep ? "1" : "0", "0", "1: Open on the Gateway's copies keep each original page (sharp zoom without the original)");
 #undef GW_SET
 	}
 	if (settings_log != log_on)
@@ -1460,6 +1911,11 @@ static void key(short kstate, short k)
 		log_event("gateway-stopped", NULL, NULL);
 		return;
 	}
+	if (edjob_on() && (scan == 0x01 || scan == 0x61)) {
+		edjob_stop();		/* Esc or Undo: the change or the save given up */
+		log_event("edit-stop", NULL, NULL);
+		return;
+	}
 	if (prjob_on() && (scan == 0x01 || scan == 0x61)) {
 		prjob_stop();		/* Esc or Undo: the printing stopped at the next band */
 		log_event("print-stop", NULL, NULL);
@@ -1502,8 +1958,16 @@ static void key(short kstate, short k)
 		case 0x16: command(CMD_CLOSE); return;		/* ^U: one window, so quit (3.2) */
 		case 0x11: return;				/* ^W: one window, so nothing */
 		case 0x10: command(CMD_QUIT); return;		/* ^Q */
+		case 0x1f: command(shift(kstate) ? CMD_SAVEAS : CMD_SAVE); return;	/* ^S, Shift+^S */
 		case 0x2e: command(CMD_COPY); return;		/* ^C */
-		case 0x1e: command(CMD_SELALL); return;		/* ^A */
+		case 0x1e:					/* ^A: the strip's pages while it has the keys */
+			if (strip_focused()) {
+				strip_select_all();
+				menus_due = 1;
+				win_draw_all();	/* (the grid) */
+			} else
+				command(CMD_SELALL);
+			return;
 		case 0x21:			/* ^F (Font... has no key: decided 9 Nov 2026) */
 			if (!shift(kstate))
 				command(CMD_FIND);
@@ -1519,6 +1983,16 @@ static void key(short kstate, short k)
 	}
 	win_status(NULL);		/* a key: the last message has been read */
 	switch (scan) {
+	case 0x53:			/* Del: the strip's pages while it has the keys (decided 29 Nov 2026) */
+		if (strip_focused())
+			command(CMD_DELPAGE);
+		return;
+	case 0x0f:			/* Tab: the keys between the strip and the page */
+		if (strip_on()) {
+			strip_focus(!strip_focused());
+			return;
+		}
+		break;
 	case 0x62:			/* Help: EPDF.HYP in the viewer that runs (4.3) */
 		command(CMD_GUIDE);
 		return;
@@ -1575,7 +2049,7 @@ static void message(const short *msg)
 		}
 	}
 	if (win_message(msg)) {
-		if (msg[0] == WM_CLOSED)
+		if (msg[0] == WM_CLOSED && ed_may_close())
 			quit_now = 1;
 		return;
 	}
@@ -1585,7 +2059,8 @@ static void message(const short *msg)
 		menu_tnormal(menu.tree, msg[3], 1);
 		break;
 	case WM_CLOSED:
-		quit_now = 1;
+		if (ed_may_close())
+			quit_now = 1;
 		break;
 	case AP_TERM:
 		quit_now = 1;
@@ -1610,6 +2085,12 @@ static void progress(void)
 		long d, t;
 
 		prjob_progress(w, (int)sizeof w, &d, &t);	/* "Printing page 3 of 12" (decided 21 Nov 2026) */
+		win_progress(9, w, d, t);
+	} else if (edjob_on()) {
+		long d, t;
+		int k = edjob_progress(&d, &t);
+
+		snprintf(w, sizeof w, "%s %.30s", k == 2 ? "Saving" : "Changing", ed_title[0] ? ed_title : doc_name());
 		win_progress(9, w, d, t);
 	} else if (cp.on) {
 		snprintf(w, sizeof w, "Copying page %ld of %ld", cp.p - cp.p0 + 1 > cp.p1 - cp.p0 + 1 ? cp.p1 - cp.p0 + 1 : cp.p - cp.p0 + 1,
@@ -1861,7 +2342,7 @@ int main(void)
 		pics_focus = doc_view() ? dv_page_at_top(doc_view()) : -1;
 		int strip_now;
 		int pending = doc_pending() || find_dir || doc_pic_busy() || pics_waiting() || cp.on || gw_busy() ||
-			      tr_busy() || ljob_on || prjob_on();
+			      tr_busy() || ljob_on || prjob_on() || edjob_on();
 
 		progress();
 
@@ -1925,6 +2406,15 @@ int main(void)
 			} else if (about_due) {
 				about_due = 0;
 				about_ready();
+			} else if (edjob_on()) {
+				/* page editing's file work: the turn's whole */
+				char why[96];
+				int r;
+
+				bg_begin();
+				r = edjob_slice(bg_room(BG_SLICE_030 + 10) ? BG_SLICE_000 : BG_SLICE_030, why, (int)sizeof why);
+				if (r)
+					ed_ended(r, why);
 			} else if (prjob_on()) {
 				/* File > Print...: a band (or some lines) a turn, the
 				   turn's whole; its end closes the printer's job */
@@ -2028,6 +2518,21 @@ int main(void)
 	/* each step of the way out into the log at once (the hub, 10 Nov 2026:
 	   bombs as EFTP and EMail quit, no CRASH.LOG; the next ones show where) */
 	log_event("quit", NULL, NULL);
+	if (edjob_on()) {
+		edjob_stop();	/* (a change or a save under way: given up, its file removed) */
+		{
+			char why[96];
+			int r = 0;
+
+			while (edjob_on() && !(r = edjob_slice(50, why, (int)sizeof why)))
+				;
+			ed_after = ED_THEN_OPEN;	/* (only its file removed) */
+			ed_ended(r ? r : ED_STOPPED, why);
+		}
+	}
+	if (ed_origin[0])
+		doc_close();	/* (the edit file open: closed before it is removed) */
+	ed_forget(1);			/* the edit files: never kept */
 	if (prjob_on()) {
 		/* a job still printing: stopped at its next band and the printer's
 		   workstation closed (v_clswk), which sends what the driver holds;

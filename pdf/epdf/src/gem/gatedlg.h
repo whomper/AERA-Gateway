@@ -9,7 +9,7 @@
 /* EConvert's: the Gateway's address (host, hostcap bytes) and port, as they
    are shown and as the user leaves them, and its General page's "Page
    previews" (*previews, 0 or 1); all the caller's only on OK, then 1 */
-int gate_dialog_conv(char *host, int hostcap, unsigned short *port, short *previews, short *optimise);
+int gate_dialog_conv(char *host, int hostcap, unsigned short *port, short *previews, short *optimise, short *keep);
 /* EPDF's: the same with "Translate into" (to, a language code; its button
    shows to_name and calls pick with its place, x and y: the popup over
    it; pick may change to and the name) and
@@ -25,6 +25,7 @@ typedef struct {
 	short photos;		/* 0 256 colours, 1 JPEG */
 	short optimise;		/* 0 Smaller files, 1 Faster display */
 	short previews;		/* GWV_* */
+	short keep;		/* 1: the original pages kept (decided 29 Nov 2026) */
 } GWCONV;
 int gate_dialog_tr(char *host, int hostcap, unsigned short *port, char *to, int tocap, const char *to_name,
 		   int (*pick)(char *to, int tocap, char *name, int namecap, short x, short y),

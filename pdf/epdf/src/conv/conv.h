@@ -75,6 +75,11 @@ typedef struct {
 	   their files the same byte for byte wherever the original was) */
 	const char *source_path;
 	int (*translate)(void *u, const char *to, const char *utf8, long len, char **out, long *outlen, char from[8]);
+	/* 1: each page keeps its original as a form XObject, /AERA /Original
+	   (decided 29 Nov 2026: "Keep the original pages", off by default),
+	   copied as stored (src/pdfcopy.c): EPDF draws it sharp and zoomed
+	   with the original gone; the file about the original's size bigger */
+	int keep_original;
 } CVOPT;
 
 /* the turn the long loops (dithers, deflate, fills) ask for; set by

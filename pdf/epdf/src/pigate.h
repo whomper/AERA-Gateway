@@ -37,6 +37,10 @@ typedef struct {
 	   EConvert's own conversion writes it, docs/CONVERTED-PDF.md), so EPDF
 	   draws its pages from the original; never sent. NULL: none */
 	const char *source_path;
+	/* 1: each page keeps its original (keep=1, decided 29 Nov 2026: "Keep
+	   the original pages"; AERA-Gateway with it only: an older one refuses
+	   it, "no option keep", and is asked again without); 0 not asked */
+	int keep;
 } PGOPT;
 
 /* where the job is, for the progress bar (PG_SEND, PG_WORK, PG_RECV), and

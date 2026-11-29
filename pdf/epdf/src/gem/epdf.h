@@ -34,6 +34,7 @@ void doc_close(void);
 int doc_is_open(void);
 const char *doc_path(void);
 const char *doc_name(void);
+void doc_set_name(const char *n);	/* the name shown (an edit file's: the document's own) */
 /* View > Translate: each page's translation (doc.c keeps them, in memory
    only), the page's state */
 enum { TR_NONE, TR_DONE, TR_SAME, TR_FAILED, TR_NOTHING, TR_PARTIAL };
@@ -160,6 +161,7 @@ void win_info(void);
 void win_layout(void);
 void win_redraw(const GRECT *area);
 void win_draw_all(void);
+long win_grid_page(short mx, short my);	/* the strip's grid's page there, -1 */
 void win_draw_rows(long r0, long r1);
 void win_scroll(long d);
 void win_scroll_to_abs(long r);

@@ -36,6 +36,7 @@ void gw_set_translate(const char *to);
 void gw_set_thumbs(int on);
 /* Settings' Gateway page (gatedlg.h's GWCONV): the next conversions' whole
    pages, photos, optimisation and previews */
+void gw_set_keep(int on);	/* Settings' Gateway: the original pages kept (keep=1) */
 void gw_set_conv(int pages, int photos, int optimise, int previews);
 
 #endif

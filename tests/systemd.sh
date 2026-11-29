@@ -267,6 +267,7 @@ unit_has pdfgate "^User=pdfgate"
 [ -z "$(git -C "$GW/.." status --porcelain --ignored pdf)" ] || fail "the build left files in the copy"
 python3 "$GW/../tests/pdf/small-pdf.py" "$W/Wilhelmina.pdf" 3
 /opt/aera-gateway-pdf/aerapdf --fonts /opt/aera-gateway-pdf/fonts "$W/Wilhelmina.pdf" "$W/direct.pdf" > /dev/null
+/opt/aera-gateway-pdf/aerapdf --fonts /opt/aera-gateway-pdf/fonts --keep-original "$W/Wilhelmina.pdf" "$W/kept.pdf" > /dev/null
 python3 - "$W" <<'PY'
 import socket, sys
 w = sys.argv[1]
@@ -287,9 +288,16 @@ at = r.rfind(b"HTTP/1.1 200")
 assert at >= 0, r[:300]
 head, _, body = r[at:].partition(b"\r\n\r\n")
 assert body == open(w + "/direct.pdf", "rb").read(), (head, len(body))
+r = ask(b"POST /convert?keep=1&name=Wilhelmina.pdf HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(pdf) + pdf)
+at = r.rfind(b"HTTP/1.1 200")
+assert at >= 0, r[:300]
+head, _, body = r[at:].partition(b"\r\n\r\n")
+assert b"/Original" in body and body == open(w + "/kept.pdf", "rb").read(), (head, len(body))
+r = ask(b"POST /convert?keep=2 HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(pdf) + pdf)
+assert r.startswith(b"HTTP/1.1 400"), r[:200]
 r = ask(b"POST /convert HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nnope")
 assert r.startswith(b"HTTP/1.1 415") and r.endswith(b"pdfgate: not a PDF\n"), r
-print("ok: /version, a PDF converted byte for byte as aerapdf does directly, a refusal")
+print("ok: /version, a PDF converted byte for byte as aerapdf does directly, keep=1 with its original pages, a refusal")
 PY
 sleep 1
 ! journalctl -u pdfgate --no-pager | grep -qi "wilhelmina" || fail "the PDF's name is in the journal"

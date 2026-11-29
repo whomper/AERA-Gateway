@@ -123,6 +123,9 @@ static int pages_set = CV_PAGES_MONO, photos_set = CV_PHOTOS_INDEXED;
    PREVIEWS= in the INF; off by default (decided 15 Nov 2026: 1.9 s a page on a
    4 MB Falcon: a setting, off by default) */
 static short previews_set;
+/* each page's original kept in the copy (decided 29 Nov 2026: Settings'
+   "Keep the original pages", KEEPORIG=, off by default) */
+static short keep_set;
 /* Optimise for: Smaller files (0) or Faster display (1, the default: decided
    17 Nov 2026), OPTIMISE= in the INF ("size", "display"): with Faster
    display each picture also gets a copy in this screen's pens at the size
@@ -216,6 +219,8 @@ static void settings_read(void)
 		photos_set = !strcmp(v, "jpeg") ? CV_PHOTOS_JPEG : CV_PHOTOS_INDEXED;
 	if ((v = inf_get(&inf, "PREVIEWS")) != NULL)
 		previews_set = v[0] == '1';
+	if ((v = inf_get(&inf, "KEEPORIG")) != NULL)
+		keep_set = v[0] == '1';
 	if ((v = inf_get(&inf, "OPTIMISE")) != NULL)
 		optimise_set = strcmp(v, "size") != 0;
 	if ((v = inf_get(&inf, "WRITETO")) != NULL && strlen(v) < sizeof out_dir)
@@ -843,6 +848,7 @@ static int on_the_gateway(const char *in, const char *out, char *err, int errlen
 	po.pic_w = iw;
 	po.page_double = -1;
 	po.thumbs = previews_set;		/* (thumbs=1: AERA-Gateway 1.48 on) */
+	po.keep = keep_set;			/* (keep=1: a Gateway without it asked again without) */
 	po.translate = tr_code[0] ? tr_code : NULL;
 	po.source_path = in;	/* (added to the copy as it comes: EPDF draws its pages from the original) */
 	if (optimise_set && scr_pen_n >= 2) {
@@ -952,6 +958,7 @@ static void worker(void)
 			o.pages = pages_set;
 			o.photos = photos_set;
 			o.thumbs = previews_set;
+			o.keep_original = keep_set;
 			o.source_path = files[i].path;
 			if (tr_code[0]) {
 				o.translate_to = tr_code;
@@ -2110,11 +2117,12 @@ static int settings_dialog(void)
 	if (working)
 		return 0;
 	settings_log = (short)log_on;
-	if (!gate_dialog_conv(gate_host, (int)sizeof gate_host, &gate_port, &previews_set, &optimise_set))
+	if (!gate_dialog_conv(gate_host, (int)sizeof gate_host, &gate_port, &previews_set, &optimise_set, &keep_set))
 		return 0;
 	if (settings_log != log_on)
 		log_tick(settings_log);
 	setting("PREVIEWS", previews_set ? "1" : "0", "1: each page carries a small picture of itself, for EPDF's page strip");
+	setting("KEEPORIG", keep_set ? "1" : "0", "1: each page keeps its original: EPDF zooms it sharp without the original; bigger files");
 	setting("OPTIMISE", optimise_set ? "display" : "size", "display: pictures made for this screen's colours too (bigger files); size: as small as can be");
 	setting("GATE", gate_host, "the Gateway's address (Through the Gateway)");
 	snprintf(port, sizeof port, "%u", (unsigned)gate_port);

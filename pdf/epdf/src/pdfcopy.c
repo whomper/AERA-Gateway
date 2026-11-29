@@ -720,7 +720,7 @@ int pcopy_page(PCOPY *c, long n, long parent, const char *aera)
 	return ob_flush(c, num, 0, -1) ? -1 : 0;
 }
 
-long pcopy_form(PCOPY *c, long n)
+long pcopy_form(PCOPY *c, long n, long want)
 {
 	PDOC *d = c->d;
 	POBJ *pg, *res, *box, *cont;
@@ -732,10 +732,19 @@ long pcopy_form(PCOPY *c, long n)
 	pg = pdf_page(d, n, &res, &box, &rot);
 	if (!pg)
 		return -1;
-	num = c->out.new_obj(c->out.u);
+	num = want > 0 ? want : c->out.new_obj(c->out.u);
 	sb_reset(&c->ob);
 	ob_str(c, "<< /Type /XObject /Subtype /Form /BBox ");
 	w_val(c, box);
+	rot = ((rot % 360) + 360) % 360;
+	if (rot) {
+		/* the page's turn, for a reader that draws the form as the page
+		   (EPDF: /AERARotate, CONVERTED-PDF.md); another viewer ignores it */
+		char rb[24];
+
+		snprintf(rb, sizeof rb, " /AERARotate %ld", rot);
+		ob_str(c, rb);
+	}
 	ob_str(c, " /Resources ");
 	{
 		POBJ *rr;

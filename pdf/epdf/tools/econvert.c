@@ -167,6 +167,7 @@ int main(int argc, char **argv)
 	CVOPT o;
 
 	cv_defaults(&o);
+	int original_too = 0;
 	/* (before the options: past them "--store" was taken for IN.pdf and the
 	   page number refused, so the store's text came out empty, 29 Nov 2026) */
 	if (argc == 4 && !strcmp(argv[1], "--store")) {
@@ -215,6 +216,8 @@ int main(int argc, char **argv)
 			o.font_budget = atol(argv[++i]) * 1024L;	/* (as EConvert's quarter of what is free) */
 		} else if (!strcmp(argv[i], "--source-path") && i + 1 < argc) {
 			o.source_path = argv[++i];	/* (/Source's /Path, as EConvert writes the original's: the rigs) */
+		} else if (!strcmp(argv[i], "--keep-original")) {
+			o.keep_original = 1;	/* each page's original kept, /AERA /Original */
 		} else if (!strcmp(argv[i], "--thumbs")) {
 			o.thumbs = 1;	/* each page's /Thumb (EPDF's page strip; pdfgate's thumbs=1) */
 		} else if (!strcmp(argv[i], "--jpeg-pic")) {
@@ -306,10 +309,17 @@ int main(int argc, char **argv)
 		int n, k;
 		long t0;
 
+		if (in && in[0] == '*') {
+			original_too = 1;
+			in++;
+		}
 		if (!in || pdf_open(&d, in)) {
 			fprintf(stderr, "econvert: %s: %s\n", in ? in : "no file", in ? d.err : "");
 			return 1;
 		}
+		/* "*IN.pdf": a converted copy drawn as its original, from the
+		   original pages it keeps (render.ovl's way: rovl's head.c) */
+		d.use_original = original_too && d.has_original;
 		if (render_init(&r, &d, fonts)) {
 			fprintf(stderr, "econvert: no FreeType\n");
 			return 1;

@@ -18,6 +18,7 @@
 #include "conv.h"
 #include "cvio.h"
 #include "picpdf.h"
+#include "pdfcopy.h"
 #include "deflate.h"
 #include "quant.h"
 #include "jpegenc.h"
@@ -718,6 +719,10 @@ typedef struct {
 	char tr_code[8][8];
 	long tr_count[8];
 	long tr_pages, tr_same;
+	/* the original pages kept (CVOPT.keep_original): the copier, and the
+	   page being made's /Original object (-1 none) */
+	PCOPY *cp;
+	long orig_obj;
 } CV;
 
 /* page n's text translated (CVOPT's translate): its /Translation stream's
@@ -1529,6 +1534,8 @@ whole_done:
 		w_printf(w, " /Double %ld 0 R", dbl);
 	if (trobj >= 0)
 		w_printf(w, " /Translation %ld 0 R", trobj);
+	if (c->orig_obj > 0)
+		w_printf(w, " /Original %ld 0 R", c->orig_obj);
 	if (trfrom[0] && !strcmp(trfrom, "same"))
 		w_printf(w, " /From /Same");
 	else if (trfrom[0] && strspn(trfrom, "abcdefghijklmnopqrstuvwxyz") == strlen(trfrom))
@@ -1573,6 +1580,34 @@ static const char *base_name(const char *p)
 		if (*s == '/' || *s == '\\' || *s == ':')
 			b = s + 1;
 	return b;
+}
+
+/* the copier's way into this file (the original pages kept) */
+static long po_new(void *u)
+{
+	return w_new(u);
+}
+
+static void po_begin(void *u, long num)
+{
+	w_obj(u, num);
+}
+
+static void po_bytes(void *u, const void *b, long n)
+{
+	w_bytes(u, b, n);
+}
+
+static int po_turn(void *u)
+{
+	(void)u;
+	return turn_now();
+}
+
+static int po_deflate(void *u, const unsigned char *b, long n, SBUF *z)
+{
+	(void)u;
+	return zdeflate(b, n, z);
 }
 
 static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *st, char *err, int errlen, int picture)
@@ -1639,6 +1674,23 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 		return -1;
 	}
 	c->r.canvas_max = o->canvas_max;
+	c->orig_obj = -1;
+	if (o->keep_original) {
+		static PCOUT po;
+
+		po.u = &c->w;
+		po.new_obj = po_new;
+		po.begin = po_begin;
+		po.bytes = po_bytes;
+		po.turn = po_turn;
+		po.deflate = po_deflate;
+		if (!(c->cp = pcopy_new(&c->d, &po, err, errlen))) {
+			render_done(&c->r);
+			pdf_close(&c->d);
+			free(c);
+			return -1;
+		}
+	}
 	c->w.h = cv_create(out);
 	c->pages = malloc((size_t)c->npages * sizeof *c->pages);
 	if (!c->w.h || !c->pages) {
@@ -1671,6 +1723,9 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 
 			memcpy(trc, c->tr_count, sizeof trc);
 
+			/* its original's object numbered before the page is held (a
+			   page made again keeps it), written once the page is done */
+			c->orig_obj = c->cp ? w_new(&c->w) : -1;
 			w_hold(&c->w, &hb, &m);
 			c->short_mem = 0;
 			rc = convert_page(c, n);
@@ -1696,6 +1751,30 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 				w_undo(&c->w, &m);
 			else
 				w_commit(&c->w);
+			if (c->orig_obj > 0 && rc == 0) {
+				/* the original page, as stored (src/pdfcopy.c) */
+				const char *was = cv_phase;
+				int k;
+
+				cv_phase = "original";
+				pdf_page_reset(&c->d);
+				if (pcopy_form(c->cp, n, c->orig_obj) < 0) {
+					w_obj(&c->w, c->orig_obj);
+					w_printf(&c->w, "null\nendobj\n");
+				}
+				k = pcopy_flush(c->cp);
+				if (k == -2)
+					rc = -2;
+				else if (k == -1) {
+					snprintf(err, (size_t)errlen, "page %ld: its original: %s", n + 1, pcopy_err(c->cp));
+					rc = -1;
+				}
+				pdf_page_reset(&c->d);
+				cv_phase = was;
+			} else if (c->orig_obj > 0 && rc != -2) {
+				w_obj(&c->w, c->orig_obj);
+				w_printf(&c->w, "null\nendobj\n");
+			}
 		}
 		if (!rc && stopped)
 			rc = -2;
@@ -1735,10 +1814,11 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 	w_printf(&c->w, " >>\nendobj\n");
 	w_obj(&c->w, 1);
 	w_printf(&c->w, "<< /Type /Catalog /Pages 2 0 R\n/AERA << /Type /AERAPrepared /Version 1 /Creator (EConvert 1.1)\n"
-		 "/Prepared [/Text /Pictures /Drawings%s%s%s] /Photos /%s\n",
+		 "/Prepared [/Text /Pictures /Drawings%s%s%s%s] /Photos /%s\n",
 		 o->pages == CV_PAGES_MONO || o->pages == CV_PAGES_COLOUR ? " /PageMono" : "",
 		 o->pages == CV_PAGES_COLOUR || o->pages == CV_PAGES_COLOUR_ONLY ? " /PageColour" : "",
-		 o->translate_to && o->translate ? " /Translation" : "", o->photos == CV_PHOTOS_JPEG ? "JPEG" : "Indexed");
+		 o->translate_to && o->translate ? " /Translation" : "", c->cp ? " /Original" : "",
+		 o->photos == CV_PHOTOS_JPEG ? "JPEG" : "Indexed");
 	if (o->translate_to && o->translate)
 		w_printf(&c->w, "/Translate << /To /%s >>\n", o->translate_to);
 	if (picture)	/* (a photo's: no PDF to draw a page from) */
@@ -1779,6 +1859,7 @@ done:
 	}
 	if (rc == -2)
 		snprintf(err, (size_t)errlen, "stopped");
+	pcopy_free(c->cp);
 	render_done(&c->r);
 	turn_now();
 	pdf_close(&c->d);

@@ -169,6 +169,10 @@ typedef struct pdoc {
 	   "" and -1 when not given */
 	char src_name[64], src_path[160];
 	long src_bytes;
+	/* a converted copy that keeps its original pages (/AERA /Prepared has
+	   /Original; decided 29 Nov 2026), and set by whoever draws it as its
+	   original: a page's content and resources its /AERA /Original form's */
+	int has_original, use_original;
 	char err[96];
 } PDOC;
 

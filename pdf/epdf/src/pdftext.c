@@ -4148,6 +4148,8 @@ static void missed_pics(IX *x, PTEXT *t)
 	}
 }
 
+static void original_of(PDOC *d, POBJ *pg, POBJ **cont, POBJ **raw, POBJ **res);
+
 int pdf_page_text(PDOC *d, long n, PTEXT *t)
 {
 	IX x;
@@ -4198,10 +4200,16 @@ int pdf_page_text(PDOC *d, long n, PTEXT *t)
 	memcpy(x.tlm, IDENT, sizeof x.tlm);
 	pause_point(d);			/* the page found: its content next */
 	cont = pd_get(d, pg, "Contents");
-	if (cont && (cont->t == PO_DICT || cont->t == PO_ARR))
-		/* a stream, or the pieces of one (an operator doesn't straddle two),
-		   read a piece at a time */
-		run_content_pieces(&x, cont, pd_getraw(pg, "Contents"));
+	{
+		POBJ *raw = pd_getraw(pg, "Contents");
+
+		if (d->use_original)
+			original_of(d, pg, &cont, &raw, &x.res);
+		if (cont && (cont->t == PO_DICT || cont->t == PO_ARR))
+			/* a stream, or the pieces of one (an operator doesn't straddle two),
+			   read a piece at a time */
+			run_content_pieces(&x, cont, raw);
+	}
 	if (d->stopping) {
 		t->stopped = 1;
 		d->stopping = 0;
@@ -4223,4 +4231,21 @@ int pdf_page_text(PDOC *d, long n, PTEXT *t)
 	pdf_free(d, x.ops, x.opcap * (long)sizeof(OP));
 	sb_free(&x.txt);
 	return 0;
+}
+
+/* a converted copy drawn as its original (PDOC.use_original): the page's
+   /AERA /Original form, its content and resources for the page's (decided
+   29 Nov 2026: the original pages kept in the copy). Left as they are when
+   the page has none */
+static void __attribute__((noinline)) original_of(PDOC *d, POBJ *pg, POBJ **cont, POBJ **raw, POBJ **res)
+{
+	POBJ *a = pd_get(d, pg, "AERA"), *f, *fr;
+
+	if (!a || a->t != PO_DICT || !(f = pd_get(d, a, "Original")) || f->t != PO_DICT || !f->flag)
+		return;
+	*cont = f;
+	*raw = pd_getraw(a, "Original");
+	fr = pd_get(d, f, "Resources");
+	if (fr && fr->t == PO_DICT)
+		*res = fr;
 }

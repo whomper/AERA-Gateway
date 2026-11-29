@@ -17,6 +17,10 @@ static const MBAR_ITEM desk_items[] = {
 
 static const MBAR_ITEM file_items[] = {
 	{ "Open...", "^O", CMD_OPEN },
+	{ "Insert PDF...", NULL, CMD_INSERT },	/* its pages after the page in view (decided 29 Nov 2026) */
+	{ "-", NULL, CMD_NONE },
+	{ "Save", "^S", CMD_SAVE },		/* greyed with no changes */
+	{ "Save as...", "\x01^S", CMD_SAVEAS },
 	{ "Save Optimised...", NULL, CMD_SAVEOPT },	/* greyed but for a converted PDF (decided 8 Nov 2026) */
 	{ "-", NULL, CMD_NONE },
 	{ "Print...", "^P", CMD_PRINT },	/* through NVDI (decided 21 Nov 2026); ^P the family's */
@@ -56,6 +60,10 @@ static const MBAR_ITEM page_items[] = {
 	{ "-", NULL, CMD_NONE },
 	{ "First page", "^Home", CMD_FIRST },
 	{ "Last page", "\x01^Home", CMD_LAST },
+	{ "-", NULL, CMD_NONE },
+	/* the page in view, or the pages selected in the strip ("Delete pages"
+	   then); Del while the strip has the keys (decided 29 Nov 2026) */
+	{ "Delete page", "Del", CMD_DELPAGE },
 	{ NULL, NULL, CMD_NONE }
 };
 

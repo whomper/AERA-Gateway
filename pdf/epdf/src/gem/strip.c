@@ -80,6 +80,11 @@ typedef struct {
 #define C_ALL		(C_GROUND | C_FRAME | C_INSIDE)
 
 static COLUMN col;
+/* the pages selected: a byte each while any is (page editing) */
+static unsigned char *sel;
+static long sel_n, sel_count, anchor = -1;
+static int focus;
+static void col_all_due(void);
 static int col_parts = C_ALL;		/* what col_draw draws (the redraw callback's) */
 static int col_line = -1;		/* C_INSIDE: the line of words to draw (-1 all); */
 static int col_more;			/* set: more lines after it */
@@ -192,6 +197,17 @@ static void col_draw(const GRECT *c)
 	vs_clip(vdi_h, 1, p);
 	if (col_parts & C_GROUND)
 		fill_rect(x1, col.area.y, x1, (short)(col.area.y + col.area.h - 1), 1);	/* the line before the bar */
+	if ((col_parts & C_GROUND) && focus) {
+		/* the keys the strip's (Del, ^A): a frame round its cells */
+		short q[10];
+
+		q[0] = q[6] = q[8] = col.area.x;
+		q[1] = q[3] = q[9] = col.area.y;
+		q[2] = q[4] = (short)(x1 - 1);
+		q[5] = q[7] = (short)(col.area.y + col.area.h - 1);
+		vsl_color(vdi_h, 1);
+		v_pline(vdi_h, 5, q);
+	}
 	vs_clip(vdi_h, 0, p);
 	if (col_parts == C_ALL)
 		pb_draw(&col.bar, c);
@@ -395,6 +411,12 @@ static void box_line(short x0, short y0, short x1, short y1, short pen)
 	v_pline(vdi_h, 5, p);
 }
 
+
+static int is_selected(long page)
+{
+	return sel && page >= 0 && page < sel_n && sel[page];
+}
+
 static void page_cell(long page, const GRECT *r, int marked, int parts)
 {
 	short bx = (short)(r->x + PAD), by = (short)(r->y + TOPGAP);
@@ -431,6 +453,21 @@ static void page_cell(long page, const GRECT *r, int marked, int parts)
 		box_line(bx, by, bx1, by1, 1);
 		snprintf(num, sizeof num, "%ld", page + 1);
 		say((short)(bx + (PIC_W - (short)strlen(num) * fw) / 2), (short)(by1 + 3), num);
+		if (is_selected(page)) {
+			/* selected: its number's line inverted, as a list's row */
+			short q[4];
+
+			q[0] = bx;
+			q[1] = (short)(by1 + 2);
+			q[2] = bx1;
+			q[3] = (short)(by1 + 3 + fh);
+			vswr_mode(vdi_h, 3);
+			vsf_interior(vdi_h, 1);
+			vsf_color(vdi_h, 1);
+			vr_recfl(vdi_h, q);
+			vswr_mode(vdi_h, 1);
+			fill_pen = -1;
+		}
 	}
 	font_back();
 }
@@ -696,7 +733,168 @@ void strip_page_ready(long page)
 
 void strip_forget(void)
 {
+	strip_select_none();
+	focus = 0;
 	col.top = 0;
 	col.mark = -1;
 	col.count = -1;			/* (the next document's laid out anew, the same pages or not) */
+}
+
+/* ---- the selection (decided 29 Nov 2026: page editing) */
+static int sel_room(void)
+{
+	long n = doc_is_open() ? doc_pages() : 0;
+
+	if (sel && sel_n == n)
+		return 1;
+	free(sel);
+	sel = n > 0 ? calloc((size_t)n, 1) : NULL;
+	sel_n = sel ? n : 0;
+	sel_count = 0;
+	return sel != NULL;
+}
+
+static void sel_set(long page, int v)
+{
+	if (page < 0 || page >= sel_n || !!sel[page] == !!v)
+		return;
+	sel[page] = (unsigned char)(v != 0);
+	sel_count += v ? 1 : -1;
+}
+
+void strip_select_click(long page, int shift, int ctrl)
+{
+	long i;
+
+	if (!sel_room() || page < 0 || page >= sel_n)
+		return;
+	if (shift) {
+		sel_set(page, !sel[page]);
+		anchor = page;
+	} else if (ctrl && anchor >= 0) {
+		long a = anchor < page ? anchor : page, b = anchor < page ? page : anchor;
+
+		for (i = a; i <= b; i++)
+			sel_set(i, 1);
+	} else {
+		for (i = 0; i < sel_n; i++)
+			sel_set(i, 0);
+		anchor = page;
+	}
+	col_all_due();
+}
+
+void strip_select_all(void)
+{
+	long i;
+
+	if (!sel_room())
+		return;
+	for (i = 0; i < sel_n; i++)
+		sel_set(i, 1);
+	col_all_due();
+}
+
+void strip_select_none(void)
+{
+	free(sel);
+	sel = NULL;
+	sel_n = sel_count = 0;
+	anchor = -1;
+}
+
+int strip_selected(long *out, long n)
+{
+	long i, k = 0;
+
+	if (!sel || sel_n != (doc_is_open() ? doc_pages() : 0))
+		return 0;
+	if (out)
+		for (i = 0; i < sel_n && k < n; i++)
+			if (sel[i])
+				out[k++] = i;
+	return (int)(out ? k : sel_count);
+}
+
+void strip_focus(int o)
+{
+	if (!on)
+		o = 0;
+	if (focus == o)
+		return;
+	focus = o;
+	col_all_due();		/* (its frame drawn with the cells: col_draw) */
+}
+
+int strip_focused(void)
+{
+	return focus && on;
+}
+
+/* ---- the grid (decided 29 Nov 2026): two pages or more selected, the
+   window's middle shows them as the strip does, cell after cell in rows */
+int strip_grid_on(void)
+{
+	return on && strip_selected(NULL, 0) >= 2;
+}
+
+/* the k'th selected page's cell in area */
+static int grid_rect(const GRECT *area, long k, GRECT *r)
+{
+	short cw = (short)(PIC_W + 2 * PAD + 8), cols;
+
+	if (col.cell_h <= 0)
+		return 0;
+	cols = (short)(area->w / cw);
+	if (cols < 1)
+		cols = 1;
+	r->x = (short)(area->x + 4 + (k % cols) * cw);
+	r->y = (short)(area->y + 4 + (k / cols) * (col.cell_h + 4));
+	r->w = (short)(cw - 8);
+	r->h = col.cell_h;
+	return r->y < area->y + area->h;
+}
+
+void strip_grid_draw(const GRECT *area, const GRECT *c)
+{
+	short p[4];
+	long i, k = 0;
+
+	p[0] = c->x;
+	p[1] = c->y;
+	p[2] = (short)(c->x + c->w - 1);
+	p[3] = (short)(c->y + c->h - 1);
+	vs_clip(vdi_h, 1, p);
+	fill_pen = -1;
+	fill_rect(c->x, c->y, p[2], p[3], 0);
+	vsl_color(vdi_h, 1);
+	for (i = 0; sel && i < sel_n; i++) {
+		GRECT r;
+
+		if (!sel[i])
+			continue;
+		if (!grid_rect(area, k++, &r))
+			break;
+		if (r.y + r.h <= c->y || r.y >= c->y + c->h || r.x + r.w <= c->x || r.x >= c->x + c->w)
+			continue;
+		page_cell(i, &r, 0, C_FRAME | C_INSIDE);
+	}
+	vs_clip(vdi_h, 0, p);
+}
+
+long strip_grid_hit(const GRECT *area, short mx, short my)
+{
+	long i, k = 0;
+
+	for (i = 0; sel && i < sel_n; i++) {
+		GRECT r;
+
+		if (!sel[i])
+			continue;
+		if (!grid_rect(area, k++, &r))
+			break;
+		if (mx >= r.x && mx < r.x + r.w && my >= r.y && my < r.y + r.h)
+			return i;
+	}
+	return -1;
 }

@@ -118,6 +118,14 @@ ok:
 			POBJ *so = pd_get(d, a, "Source"), *sn, *sp;
 
 			d->prepared = 1;
+			{
+				POBJ *pr = pd_get(d, a, "Prepared");
+				long k;
+
+				for (k = 0; pr && pr->t == PO_ARR && k < pr->a; k++)
+					if (pdf_is_name(pdf_res(d, &pr->u.v[k]), "Original"))
+						d->has_original = 1;
+			}
 			if (nm && strlen(nm) < sizeof d->tr_to)
 				strcpy(d->tr_to, nm);
 			if (so && so->t == PO_DICT) {
@@ -343,5 +351,16 @@ POBJ *pdf_page(PDOC *d, long n, POBJ **res, POBJ **box, long *rot)
 		}
 	}
 	d->skip_kids = 0;
+	if (d->use_original) {
+		/* drawn as its original: the original page's own box (the copy's
+		   is whole points: 595 x 842 for 595.28 x 841.89) */
+		POBJ *a = pd_get(d, pg, "AERA"), *f = a && a->t == PO_DICT ? pd_get(d, a, "Original") : NULL;
+		POBJ *bb = f && f->t == PO_DICT ? pd_get(d, f, "BBox") : NULL;
+
+		if (bb && bb->t == PO_ARR && bb->a >= 4) {
+			*box = bb;
+			*rot = pd_int(d, f, "AERARotate", 0);
+		}
+	}
 	return pg;
 }

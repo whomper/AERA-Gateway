@@ -75,6 +75,8 @@ int pg_query(const PGOPT *o, const char *name, char *q, int qlen)
 		ADD("&double=%d", o->page_double ? 1 : 0);
 	if (o && o->thumbs)
 		ADD("&thumbs=1");
+	if (o && o->keep)
+		ADD("&keep=1");
 	if (o && o->pen_n >= 2 && o->pen_n <= 256 && o->pen_rgb && o->pen_col > 0) {
 		static const char hx[] = "0123456789abcdef";
 		int i, j;
@@ -421,6 +423,13 @@ done:
 	free(q);
 	free(line);
 	sb_free(&b);
+	if (rc == -1 && o && o->keep && strstr(err, "no option keep")) {
+		/* a Gateway before "Keep the original pages": the copy without them */
+		PGOPT p = *o;
+
+		p.keep = 0;
+		rc = pg_convert(host, port, &p, in, out, progress, u, err, errlen);
+	}
 	return rc;
 }
 

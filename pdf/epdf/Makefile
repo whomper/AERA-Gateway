@@ -148,6 +148,7 @@ test: build/pdftext_oom build/pdfedit build/test_pgshare build/test_xe build/tes
 	python3 tests/cidgid.py
 	python3 tests/pdfedit.py
 	python3 tests/jpg2pdf.py
+	python3 tests/keeporig.py
 	python3 tests/missedpic.py build/missedpic
 	python3 tests/filtmem.py build/filtmem
 	python3 tests/crypt.py
@@ -223,7 +224,8 @@ build/m68000/src/jpx.o build/m68030/src/jpx.o build/m68030cv/src/jpx.o build/m68
 # then the hashes that open an encrypted file, the folder listing, the page strip
 # (off by default) and futil: 2.45 had 193 KB free on ST-1, 8f99dadf2 192 and
 # manual-stinternals-text lost 250-313 pages in each of three runs, now 195
-EP_COLD = build/m68000/src/gem/prjob.o build/m68000/src/pigate.o build/m68000/common/src/translate.o build/m68000/common/src/conn.o build/m68000/common/atari/net_tos.o build/m68000/common/atari/sting.o build/m68000/src/gem/gwopen.o build/m68000/src/gem/gatedlg.o build/m68000/src/gem/trview.o build/m68000/common/atari/crash.o build/m68000/src/gem/epdf.o build/m68000/src/gem/fbalert.o build/m68000/src/gem/menu.o build/m68000/src/gem/rdraw.o build/m68000/common/src/ovl.o build/m68000/common/third_party/bearssl/src/hash/sha2big.o build/m68000/common/third_party/bearssl/src/hash/sha2small.o build/m68000/common/third_party/bearssl/src/hash/md5.o build/m68000/common/src/dirlist.o build/m68000/src/view/trpara.o build/m68000/common/src/futil.o build/m68000/src/gem/strip.o
+EP_COLD = build/m68000/src/gem/prjob.o build/m68000/src/pigate.o build/m68000/common/src/translate.o build/m68000/common/src/conn.o build/m68000/common/atari/net_tos.o build/m68000/common/atari/sting.o build/m68000/src/gem/gwopen.o build/m68000/src/gem/gatedlg.o build/m68000/src/gem/trview.o build/m68000/common/atari/crash.o build/m68000/src/gem/epdf.o build/m68000/src/gem/fbalert.o build/m68000/src/gem/menu.o build/m68000/src/gem/rdraw.o build/m68000/common/src/ovl.o build/m68000/common/third_party/bearssl/src/hash/sha2big.o build/m68000/common/third_party/bearssl/src/hash/sha2small.o build/m68000/common/third_party/bearssl/src/hash/md5.o build/m68000/common/src/dirlist.o build/m68000/src/view/trpara.o build/m68000/common/src/futil.o build/m68000/src/gem/strip.o \
+          build/m68000/src/gem/edjob.o build/m68000/src/pdfcopy.o build/m68000/src/pdfsave.o build/m68000/src/conv/cvio_tos.o
 $(EP_COLD): XOPT = -Os
 $(eval $(call ATARI_BUILD,m68000))
 $(eval $(call ATARI_BUILD,m68030))
@@ -396,7 +398,7 @@ build/m68030/ft/base/ftinit_noaf.o: $(FT)/src/base/ftinit.c | build/m68030
 	@$(XCC) $(XFLAGS) $(FT_DEFS) -DEPDF_NO_AUTOFIT $(FT_INC) -Wno-unused-variable -Wno-implicit-fallthrough -Wno-cast-function-type -Wno-missing-field-initializers -Wno-dangling-pointer -I$(FT)/src/base -c -o $@ $<
 
 # EConvert's converter on this computer (src/conv/, FreeType built for the host in build/host-ft)
-CONV_SRC = src/conv/conv.c src/conv/render.c src/conv/raster.c src/conv/cvjpeg.c src/conv/deflate.c src/conv/quant.c src/conv/jpegenc.c common/src/charset.c src/view/trpara.c src/conv/picpdf.c
+CONV_SRC = src/conv/conv.c src/conv/render.c src/conv/raster.c src/conv/cvjpeg.c src/conv/deflate.c src/conv/quant.c src/conv/jpegenc.c common/src/charset.c src/view/trpara.c src/conv/picpdf.c src/pdfcopy.c
 HFT_OBJS = $(patsubst $(FT)/src/%.c,build/host-ft/%.o,$(filter $(FT)/src/%,$(FT_SRC))) build/host-ft/epdf/ftsystem.o
 build/host-ft/%.o: $(FT)/src/%.c
 	@mkdir -p $(dir $@)
@@ -728,7 +730,8 @@ GEM_SRC = src/gem/epdf.c src/gem/doc.c src/gem/rdraw.c common/src/ovl.c src/gem/
           src/gem/gwopen.c src/gem/gatedlg.c src/pigate.c src/pftime_tos.c src/conv/cvio_tos.c src/gem/strip.c common/src/conn.c \
           common/src/tls_none.c common/atari/net_tos.c common/atari/sting.c common/ui/scrsize.c \
           src/gem/trview.c src/view/trpara.c common/src/translate.c common/ui/langs.c common/ui/panebar.c common/ui/settings.c common/ui/dlgbuild.c \
-          common/ui/scrpens.c src/gem/prjob.c common/ui/print.c common/ui/filepick.c common/src/dirlist.c common/ui/fsel.c
+          common/ui/scrpens.c src/gem/prjob.c common/ui/print.c common/ui/filepick.c common/src/dirlist.c common/ui/fsel.c \
+          src/gem/edjob.c src/pdfcopy.c src/pdfsave.c
 GEM_OBJ = $(patsubst %.c,build/m68000/%.o,$(GEM_SRC)) build/m68000/version.o build/m68000/sting_s.o
 build/m68000/sting_s.o: common/atari/sting.S | build/m68000
 	$(XCC) -m68000 -c -o $@ $<

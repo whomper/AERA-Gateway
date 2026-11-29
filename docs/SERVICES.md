@@ -657,6 +657,7 @@ Every option is optional, and each may be given once:
 |---|---|
 | `pages` | `none`, `mono`, `colour`, `colouronly` (colour only on the pages that have colour; EPDF 2.8) |
 | `thumbs` | `1`: each page carries a preview (`/Thumb`); without it, none (EPDF 2.33) |
+| `keep` | `1`: each page's original is kept in the result (`/AERA /Original`), which makes it about the original's size bigger; without it, none (EPDF 2.50; decided 29 Nov 2026) |
 | `pens` | the Atari screen's pens, 2 to 256, 6 lower-case hex digits each, register 0 first: each picture also comes as a copy in those pens, at the size EPDF shows it (Faster display, EPDF 2.41) |
 | `column` | 64-4096: EPDF's text column in pixels, for those copies (EPDF 2.41) |
 | `aspect` | 4-64: a pixel's height to its width × 16, for those copies (EPDF 2.41) |

@@ -50,7 +50,12 @@ static int gw_thumbs;
 
 /* Settings' Gateway page (decided 20 Nov 2026): GWP_*, photos (1 JPEG),
    optimise (0 Smaller files), GWV_* */
-static int gw_pages, gw_photos, gw_optimise = 1, gw_previews;
+static int gw_pages, gw_photos, gw_optimise = 1, gw_previews, gw_keep;
+
+void gw_set_keep(int on)
+{
+	gw_keep = on;
+}
 
 void gw_set_conv(int pages, int photos, int optimise, int previews)
 {
@@ -157,6 +162,7 @@ static void job(void)
 		o.translate = translate_to[0] ? translate_to : NULL;	/* (View > Translate on) */
 		o.thumbs = gw_previews == GWV_ON || (gw_previews == GWV_STRIP && gw_thumbs);	/* (by default
 										   View > Page strip on) */
+		o.keep = gw_keep;		/* (keep=1: decided 29 Nov 2026) */
 		if (sz_pen_n >= 2 && gw_optimise) {
 			o.pen_n = sz_pen_n;
 			o.pen_rgb = (const unsigned char (*)[3])sz_rgb;

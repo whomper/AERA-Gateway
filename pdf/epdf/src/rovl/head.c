@@ -66,6 +66,7 @@ static int init(const ROVL_HOST *h)
 static void *rv_open(const char *path, const char *fontdir, long font_budget, long canvas_max, char *err, int errlen)
 {
 	RDOC *x = calloc(1, sizeof *x);
+	int kept = 0;
 
 	if (!x) {
 		snprintf(err, (size_t)errlen, "not enough memory");
@@ -75,11 +76,18 @@ static void *rv_open(const char *path, const char *fontdir, long font_budget, lo
 	cv_turn = turn;
 	pic_poll = render_pic_poll;	/* (a picture's decoding turns too, counting its rows: it ran without a turn, 47 s on
 					   a scanned page, the band at 40 %; 13 Nov 2026) */
+	/* "*PATH": a converted copy drawn as its original, from the original
+	   pages it keeps (/AERA /Original; decided 29 Nov 2026) */
+	if (path[0] == '*') {
+		kept = 1;
+		path++;
+	}
 	if (pdf_open_hook(&x->d, path, reader_turn, NULL)) {
 		snprintf(err, (size_t)errlen, "%s", x->d.err[0] ? x->d.err : "can't be read");
 		free(x);
 		return NULL;
 	}
+	x->d.use_original = kept && x->d.has_original;
 	if (render_init(&x->r, &x->d, fontdir)) {
 		snprintf(err, (size_t)errlen, "not enough memory");
 		pdf_close(&x->d);

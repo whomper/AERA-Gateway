@@ -1850,7 +1850,9 @@ void win_redraw(const GRECT *area)
 	wind_get(win, WF_FIRSTXYWH, &r.x, &r.y, &r.w, &r.h);
 	while (r.w > 0 && r.h > 0) {
 		if (has_text && overlap(&r, &a, &c)) {
-			if (zoom.on)
+			if (strip_grid_on())
+				strip_grid_draw(&work, &c);	/* (the pages selected in the strip) */
+			else if (zoom.on)
 				draw_zoom(&c);
 			else
 				draw_rows(&c, r0, r1);
@@ -2658,4 +2660,10 @@ int win_message(const short *msg)
 		return 1;
 	}
 	return 0;
+}
+
+/* the grid's page at the point, -1 none (or no grid) */
+long win_grid_page(short mx, short my)
+{
+	return strip_grid_on() ? strip_grid_hit(&work, mx, my) : -1;
 }

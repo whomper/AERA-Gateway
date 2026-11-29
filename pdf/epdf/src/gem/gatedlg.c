@@ -98,7 +98,7 @@ static void page_general(SETTINGS *s, short x, short y, void *user)
 
 /* EConvert's General: Optimise for (Faster display the default: decided 17
    Nov 2026) and the pages' previews (off by default: decided 15 Nov 2026) */
-static short previews_edit, optimise_edit;
+static short previews_edit, optimise_edit, keep_edit;
 
 static void page_conv(SETTINGS *s, short x, short y, void *user)
 {
@@ -114,6 +114,7 @@ static void page_conv(SETTINGS *s, short x, short y, void *user)
 	set_text(s, x, m, "Each page carries a small picture of");
 	set_text(s, x, (short)(m + 1), "itself, for EPDF's page strip. On a");
 	set_text(s, x, (short)(m + 2), "Falcon, 2 seconds more a page.");
+	set_tick(s, x, (short)(m + 3), "Keep the original pages", &keep_edit);	/* (decided 29 Nov 2026) */
 	set_tick(s, x, (short)(m + 4), "Write a log", &settings_log);	/* (set_y(s, 8) lay on the buttons) */
 }
 
@@ -138,6 +139,7 @@ static void page_gateway(SETTINGS *s, short x, short y, void *user)
 	set_popup(s, x + 15, set_y(s, 2), 23, optimise, 2, &gw_edit.optimise);
 	set_text(s, x, set_y(s, 3), "Page previews");
 	set_popup(s, x + 15, set_y(s, 3), 23, previews, 3, &gw_edit.previews);
+	set_tick(s, x, set_y(s, 4), "Keep the original pages", &gw_edit.keep);	/* (decided 29 Nov 2026) */
 	{
 		short n = set_y(s, 5);
 
@@ -248,7 +250,7 @@ const char *gate_dialog_host(void)
 	return edit;
 }
 
-int gate_dialog_conv(char *host, int hostcap, unsigned short *port, short *previews, short *optimise)
+int gate_dialog_conv(char *host, int hostcap, unsigned short *port, short *previews, short *optimise, short *keep)
 {
 	int ok;
 
@@ -256,10 +258,12 @@ int gate_dialog_conv(char *host, int hostcap, unsigned short *port, short *previ
 	tr_languages = NULL;
 	previews_edit = *previews ? 1 : 0;
 	optimise_edit = *optimise ? 1 : 0;
+	keep_edit = *keep ? 1 : 0;
 	ok = run(2, host, hostcap, port);
 	if (ok) {
 		*previews = previews_edit;
 		*optimise = optimise_edit;
+		*keep = keep_edit;
 	}
 	return ok;
 }
