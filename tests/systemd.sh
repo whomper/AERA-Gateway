@@ -513,12 +513,16 @@ def ask(line):
             return out
         out += b
 r = ask(b"GET / HTTP/1.1")
-assert r.startswith(b"HTTP/1.1 200") and b"updategate 1.0 is running" in r, r
+assert r.startswith(b"HTTP/1.1 200") and b"updategate 1.1 is running" in r, r
 r = ask(b"GET https://example.org/ HTTP/1.1\r\nHost: example.org")
 assert r.startswith(b"HTTP/1.1 403") and b"updategate: goes to GitHub only" in r, r
+r = ask(b"GET http://api.github.com/ HTTP/1.1\r\nHost: api.github.com")
+assert r.startswith(b"HTTP/1.1 403") and b"updategate: https only" in r, r       # (7.3: never in clear)
+r = ask(b"GET https://api.github.com:22/ HTTP/1.1\r\nHost: api.github.com:22")
+assert r.startswith(b"HTTP/1.1 403") and b"(443)" in r, r
 r = ask(b"GET https://api.github.com/repos/whomper/EUpdate/releases/latest HTTP/1.1\r\nHost: api.github.com\r\nUser-Agent: EUpdate test")
 assert r.split(b" ")[1] in (b"200", b"403"), r[:200]       # GitHub's answer (403: its hour's limit)
-print("ok: the banner, a host that isn't GitHub refused, GitHub's API answered")
+print("ok: the banner, a host that isn't GitHub, http and another port refused, GitHub's API answered")
 PY
 ! journalctl -u updategate --no-pager | grep -q "/repos/" || fail "a path is in updategate's journal"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with update"; }

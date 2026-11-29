@@ -967,12 +967,12 @@ sudo aera-gateway install update [--allow ATARI_IP]
 |---|---|
 | `--port N` | another port (8680 by default) |
 | `--host H` | also go to this host: a GitHub Enterprise server (may repeat) |
-| `--allow-local` / `--no-allow-local` | a `--host` may be on the home network |
+| `--allow-local` / `--no-allow-local` | a `--host` may be on the home network (still over HTTPS) |
 | `-v` / `--no-verbose` | log every request (the host, never the path) |
 
 Standard Python only; nothing else is installed.
 
-Command line: `updategate.py [--port 8680] [--bind 0.0.0.0] [--allow IP] [--host H] [--allow-local] [--cafile F] [-v]`.
+Command line: `updategate.py [--port 8680] [--bind 0.0.0.0] [--allow IP] [--host H[:PORT]] [--allow-local] [--cafile F] [-v]`.
 
 ### How the Atari talks to it
 
@@ -987,22 +987,26 @@ Accept-Encoding: gzip
 
 - It goes only to `api.github.com`, `github.com`, `codeload.github.com`,
   `objects.githubusercontent.com` and `release-assets.githubusercontent.com`
-  (and `--host`), over HTTPS; anything else answers `403` with
-  `updategate: goes to GitHub only, not to HOST`.
+  on 443 (and `--host` on its own port), always over HTTPS with the
+  certificate and name checked: the token never crosses the internet in
+  clear (guideline 7.3). Anything else answers `403`:
+  `updategate: goes to GitHub only, not to HOST`, `updategate: https only,
+  not http://HOST`, or `updategate: GitHub on its own port only (443)`.
 - The answer comes as it came: status, headers (the rate limit's too),
   redirects not followed (EUpdate follows them itself, so its token goes no
   further than the API), compression as the server sent it. The body comes
   a piece at a time, with its `Content-Length`, or chunked when the server
   gave none: a release file of many megabytes is never held whole.
 - The Atari's headers go on (`Authorization` to the API), less the hop's own
-  (`Proxy-Authorization`, `Connection`...).
+  (`Proxy-Authorization`, `Connection`...). A refused request's body is not
+  read: the connection closes after the answer.
 - Its own answers are `text/plain`, one line starting `updategate: `, which
   EUpdate shows as "The Gateway: ...": `403` (this address may not use it, not
   GitHub, the home network), `405` (not GET or HEAD), `400` (not proxy form),
   `502` (an untrusted certificate, a name not found, a connection lost), `504`
   (no answer in 60 s).
 - `GET / HTTP/1.1` (not proxy form) answers
-  `updategate 1.0 is running. Put this address in EUpdate's Gateway setting.`
+  `updategate 1.1 is running. Put this address in EUpdate's Gateway setting.`
 
 ## claude: ClaudeST
 

@@ -86,15 +86,17 @@ def serve(handler, ctx=None):
     return srv
 
 
-def gate(*argv):
-    """updategate on a port of its own, with these settings"""
+def gate(*argv, plain=True):
+    """updategate on a port of its own, with these settings; plain: the
+    stand-in over HTTP allowed (the tests' own switch, not the command
+    line's: onward it is HTTPS only)"""
     a = updategate.parser().parse_args(list(argv))
     updategate.Config.allow = a.allow
     updategate.Config.extra = {h.lower() for h in a.host}
     updategate.Config.hosts = set(updategate.GITHUB) | updategate.Config.extra
     updategate.Config.allow_local = a.allow_local
     updategate.Config.cafile = a.cafile
-    updategate.Config.insecure = a.insecure
+    updategate.Config.plain_ok = plain
     updategate.UP.conns = {}
     return serve(updategate.Handler)
 
@@ -123,7 +125,7 @@ class Test(unittest.TestCase):
     def test_banner(self):
         r, body = self.ask("/")
         self.assertEqual(r.status, 200)
-        self.assertIn(b"updategate 1.0 is running", body)
+        self.assertIn(b"updategate 1.1 is running", body)
 
     def test_json(self):
         r, body = self.ask(self.base + "/repos/whomper/ECal/releases/latest")
@@ -203,15 +205,19 @@ class Test(unittest.TestCase):
         self.assertEqual(r.status, 403)
         self.assertIn(b"GitHub only", body)
 
-    def test_plain_http_only_to_a_named_host(self):
-        r, body = self.ask("http://api.github.com/x")
+    def test_github_on_443_only(self):
+        r, body = self.ask("https://api.github.com:22/x")
         self.assertEqual(r.status, 403)
+        self.assertIn(b"443", body)
 
     def test_get_and_head_only(self):
-        self.c.request("POST", self.base + "/x", body=b"abc")
+        """refused without reading what came with it, the connection closed"""
+        self.c.request("POST", self.base + "/x", body=b"abc" * 100000,
+                       headers={"Content-Length": "999999999"})
         r = self.c.getresponse()
         r.read()
         self.assertEqual(r.status, 405)
+        self.assertTrue(r.will_close)
 
     def test_not_proxy_form(self):
         r, body = self.ask("ftp://127.0.0.1/x")
@@ -220,8 +226,8 @@ class Test(unittest.TestCase):
 
 class Refusals(unittest.TestCase):
 
-    def run_gate(self, *argv):
-        srv = gate(*argv)
+    def run_gate(self, *argv, plain=True):
+        srv = gate(*argv, plain=plain)
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
         c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
@@ -236,6 +242,23 @@ class Refusals(unittest.TestCase):
         r = c.getresponse()
         self.assertEqual(r.status, 403)
         self.assertIn(b"home network", r.read())
+
+    def test_https_onward_only(self):
+        """7.3: never plain HTTP onward, a --host's neither: the token would
+        cross the internet in clear"""
+        c = self.run_gate("--host", "ghe.example.com", plain=False)
+        c.request("GET", "http://ghe.example.com/api/v3/x", headers={"Authorization": "Bearer t"})
+        r = c.getresponse()
+        self.assertEqual(r.status, 403)
+        self.assertIn(b"https only", r.read())
+
+    def test_no_insecure_switch(self):
+        """certificates always checked: no command line turns that off"""
+        with self.assertRaises(SystemExit):
+            import contextlib
+            import io
+            with contextlib.redirect_stderr(io.StringIO()):
+                updategate.parser().parse_args(["--insecure"])
 
     def test_only_the_allowed_atari(self):
         c = self.run_gate("--allow", "192.168.1.60")

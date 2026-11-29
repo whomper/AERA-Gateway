@@ -45,7 +45,7 @@ waitport() {
 echo "== the services, each on its port"
 start
 for p in 143 587 8180 2121 8280 8380 8480 8580 8680 2323 8888; do waitport "$p"; done
-ok "mail, dav, ftp, web, pdf, translate, radio, claude and the dashboard answer"
+ok "mail, dav, ftp, web, pdf, translate, radio, update, claude and the dashboard answer"
 
 python3 - <<'PY'
 import socket, urllib.request

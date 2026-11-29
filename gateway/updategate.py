@@ -18,7 +18,8 @@ megabytes). It goes nowhere but GitHub:
     api.github.com, github.com, codeload.github.com,
     objects.githubusercontent.com, release-assets.githubusercontent.com
 
-and the hosts named with --host (a GitHub Enterprise server). The log
+on 443, and the hosts named with --host (a GitHub Enterprise server, on its
+port); always over HTTPS, the certificate and name checked (7.3). The log
 says who asked for which host, never the path: a download's signed
 address is its key, and the API's paths say what someone follows.
 
@@ -39,7 +40,7 @@ from urllib.parse import urlsplit
 
 import aeragate
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 # where it may go: GitHub's API, its pages' redirects, the source zips and
 # the release files' hosts (a release asset's download is a 302 to one)
@@ -57,13 +58,13 @@ PIECE = 65536
 
 class Config:
     allow = []              # the Ataris' addresses; empty: anyone on the home network
-    hosts = set(GITHUB)     # where it may go
-    extra = set()           # --host: may also be plain http (a server at home, the tests)
+    hosts = set(GITHUB)     # where it may go: HTTPS only, always (7.3)
+    extra = set()           # --host (a GitHub Enterprise server): on its own port
     allow_local = False     # a --host on the home network
     cafile = None
     verbose = False
     timeout = 60
-    insecure = False        # tests only: don't check certificates
+    plain_ok = False        # the tests' own stand-in over HTTP: set by them, never by the command line
 
 
 def _dial(address, timeout=None, source_address=None):
@@ -84,9 +85,6 @@ class Upstream(threading.local):
         if c is None:
             if scheme == "https":
                 ctx = aeragate.tls_context(Config.cafile)
-                if Config.insecure:
-                    ctx.check_hostname = False
-                    ctx.verify_mode = ssl.CERT_NONE
                 c = http.client.HTTPSConnection(host, port, timeout=Config.timeout, context=ctx)
             else:
                 c = http.client.HTTPConnection(host, port, timeout=Config.timeout)
@@ -139,6 +137,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "text/plain; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -155,9 +155,8 @@ class Handler(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_POST
 
     def refuse(self):
-        length = int(self.headers.get("Content-Length") or 0)
-        if length:
-            self.rfile.read(length)
+        # its body not read, whatever it is: the connection closed after the answer
+        self.close_connection = True
         self.reply(405, "updategate: only GET and HEAD\n")
 
     def proxy(self):
@@ -174,10 +173,21 @@ class Handler(BaseHTTPRequestHandler):
         if u.scheme not in ("http", "https") or not host:
             self.reply(400, "updategate: expected a request like GET https://api.github.com/...\n")
             return
-        if host not in Config.hosts or (u.scheme == "http" and host not in Config.extra):
+        if host not in Config.hosts:
             self.reply(403, "updategate: goes to GitHub only, not to %s\n" % host[:80])
             return
-        port = u.port or (443 if u.scheme == "https" else 80)
+        if u.scheme != "https" and not Config.plain_ok:
+            # every onward connection is TLS, checked (7.3): a token never crosses the internet in clear
+            self.reply(403, "updategate: https only, not http://%s\n" % host[:80])
+            return
+        try:
+            port = u.port or (443 if u.scheme == "https" else 80)
+        except ValueError:
+            self.reply(400, "updategate: a port that isn't one\n")
+            return
+        if host not in Config.extra and port != 443:
+            self.reply(403, "updategate: GitHub on its own port only (443)\n")
+            return
         self.where = "%s://%s" % (u.scheme, host)
         path = (u.path or "/") + ("?" + u.query if u.query else "")
         headers = {k: v for k, v in self.headers.items() if k.lower() not in HOP_BY_HOP}
@@ -262,7 +272,6 @@ def parser():
     ap.add_argument("--allow-local", action="store_true",
                     help="a --host may be on the home network")
     ap.add_argument("--cafile", help="check servers against this CA instead of the system's roots")
-    ap.add_argument("--insecure", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("-v", "--verbose", action="store_true")
     return ap
 
@@ -275,7 +284,6 @@ def main(argv=None):
     Config.allow_local = a.allow_local
     Config.cafile = a.cafile
     Config.verbose = a.verbose
-    Config.insecure = a.insecure
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
     srv.daemon_threads = True
     aeragate.say("updategate %s listening on %s:%d" % (VERSION, a.bind, a.port))
