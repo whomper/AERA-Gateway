@@ -526,14 +526,18 @@ One page at a time, 60 s at most.
 
 #### Cloudflare's check (`--browser`)
 
-A page (a GET whose Accept names text/html) answered 403 or 503 with
-Cloudflare's check ("Just a moment...") is opened in the Gateway's browser,
-which passes the check by itself, and comes to EWeb as a snapshot. The site
-then stays on the browser for the visit: its pages go there straight away
-until none has been asked for in 25 minutes. Nothing of the browser's pass
-(cookie, User-Agent) leaves it. A check that wants a click comes as it was,
-with `X-Gateway-Check: click`; one the browser couldn't get through, with
-`X-Gateway-Check: failed`.
+The Gateway's browser is used only when EWeb asks for it with
+`X-Gateway-Snapshot: 1` (decided 29 Nov 2026: View > Through the Gateway's
+browser, ticked). Without it, Cloudflare's check ("Just a moment...", a
+403 or 503 with `cf-mitigated: challenge`) comes to EWeb as it came, its
+`cf-mitigated` kept, and EWeb says how to go through the browser. With it,
+the page is a snapshot, the browser passing the check by itself. A check
+that wants a click comes as a 403 with the browser's page,
+`cf-mitigated: challenge` and `X-Gateway-Check: click` (live view ticks it);
+a browser that didn't get through in time, as a 504 with
+`X-Gateway-Check: failed`. Nothing of the browser's pass (cookie,
+User-Agent) leaves it, and no site stays on the browser for the pages
+asked without the header.
 
 #### Live view (`--browser`)
 
@@ -586,7 +590,6 @@ Click, type and key answer 303 back to `/live` with `pic=1`.
 | pictures made ahead | 4 at a time, 100 a list, kept 3 minutes, 48 MB in all |
 | palettes kept | the last 16 |
 | a page translated | 4 MB; its first 64 KB of text; 90 s |
-| Cloudflare's check | 512 KB read; a visit kept 25 minutes |
 | a server | 60 s for each step |
 | a snapshot | 60 s; live view's screen 20 s |
 
