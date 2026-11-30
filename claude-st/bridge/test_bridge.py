@@ -1132,6 +1132,38 @@ class ToolSteps(unittest.TestCase):
             ("A", "Checking.\n\n\x01Ran ls\n\nThe newest answer.")])
         self.assertEqual(event_id(ev[-1]), "u8")
 
+    def test_turns_claude_code_sent_are_grey_lines_not_yours(self):
+        """a background task's notice, a hook, the compacted session and a
+        notice came in as user events and showed as "You", as if typed
+        (30 Nov 2026); the Mac app folds each into one line"""
+        from backends import code_messages
+
+        def new(kind, uid, content, **extra):
+            return {kind: dict({"uuid": uid, "internal_anthropic_catchall": {
+                "message": {"role": kind, "content": content}}}, **extra)}
+        note = ("<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n"
+                "<summary>Background command \"until [ ... ] 2&gt;/dev/null\" completed (exit code 0)</summary>\n"
+                "</task-notification>")
+        ev = [
+            new("user", "u1", "This session is being continued from a previous conversation that ran out of "
+                "context. The summary below covers the earlier portion."),
+            new("assistant", "u2", [{"type": "text", "text": "Picking up."}]),
+            new("user", "u3", [{"type": "text", "text": note}]),
+            new("assistant", "u4", [{"type": "tool_use", "name": "Bash", "input": {"command": "cat out"}}]),
+            new("user", "u5", [{"type": "text", "text": "Stop hook feedback:\nfinish the task"}]),
+            new("user", "u6", [{"type": "text", "text": "[SYSTEM NOTIFICATION - NOT USER INPUT]\nqueued"}]),
+            new("user", "u7", [{"type": "text", "text": "anything at all"}], isSynthetic=True),
+            new("user", "u8", [{"type": "text", "text": "the real question"},
+                               {"type": "text", "text": "<system-reminder>\nnot shown\n</system-reminder>"}]),
+            new("assistant", "u9", [{"type": "text", "text": "The answer."}]),
+        ]
+        self.assertEqual(code_messages(ev), [
+            ("A", "\x01Compacted the session\n\nPicking up.\n\n"
+                  "\x01Background command \"until [ ... ] 2>/dev/null\" completed (exit code 0)\n\n"
+                  "\x01Ran cat out\n\n\x01Hook re-prompted Claude\n\n\x01Claude Code notice\n\n"
+                  "\x01Claude Code notice"),
+            ("U", "the real question"), ("A", "The answer.")])
+
     def test_a_grey_line_goes_out_as_g(self):
         link = FakeLink()
         Session(link, DemoBackend()).message("A", "Looking.\n\n\x01Ran 2 commands\n\nDone.")
