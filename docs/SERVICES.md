@@ -392,9 +392,10 @@ sudo aera-gateway install ftp --no-library
   place only when whole, after checking the version it was based on
   (`450 changed elsewhere N`). SITE EDIT builds the new master from the
   listed pages with pdfedit. Deleted documents and folders go to
-  `.aera/trash`. A file that isn't a PDF is refused (`553 the Library
-  keeps PDFs`) until it is decided otherwise (`--library-other keep`
-  keeps it as a plain file).
+  `.aera/trash`. A file that isn't a PDF is kept as a plain file
+  (decided 1 Dec 2026): listed as any file, without the AERA facts, never
+  indexed, searched or made into variants. `--library-other refuse`
+  refuses it instead (`553 the Library keeps PDFs`).
 - **Log (7.3):** who logged in and what was done (stored, prepared,
   searched, moved to the trash), never a path, a name or the words
   searched for.

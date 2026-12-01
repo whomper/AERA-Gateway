@@ -94,7 +94,7 @@ class LibraryTest(unittest.TestCase):
                 f.write(dashadmin.hash_password(kw["password"], iterations=100000) + "\n")
         a = argparse.Namespace(allow=None, allow_local=False, state=self.state, pasv_ports=None, cafile=None,
                                library=self.root, library_password_file=pwfile,
-                               library_other=kw.get("other", "refuse"), library_cache_mb=kw.get("cache_mb", 1024),
+                               library_other=kw.get("other", "keep"), library_cache_mb=kw.get("cache_mb", 1024),
                                aerapdf=os.path.join(self.tools, "aerapdf"), pdftext=os.path.join(self.tools, "pdftext"),
                                pdfedit=os.path.join(self.tools, "pdfedit"), pdf_fonts=self.d)
         if getattr(self, "srv", None):
@@ -383,6 +383,7 @@ class LibraryTest(unittest.TestCase):
         self.assertTrue(kept.endswith(" 1 master-pages"), kept)
 
     def test_store_refused(self):
+        self.start(other="refuse")
         f = self.ftp()
         f.sendcmd("REST 100")
         with self.assertRaises(ftplib.error_perm) as e:
@@ -399,11 +400,24 @@ class LibraryTest(unittest.TestCase):
         with self.assertRaises(ftplib.error_perm):
             self.store(f, "/No such folder/x.pdf", pdf("x"))
 
-    def test_other_files_kept_when_asked(self):
-        self.start(other="keep")
+    def test_other_files_kept(self):
+        """a file that isn't a PDF is kept as a plain file (decided 1 Dec
+        2026): listed as any file, without AERA facts, never indexed,
+        searched or made into variants"""
         f = self.ftp()
         self.assertTrue(self.store(f, "/notes.txt", b"plain words").endswith(" plain"))
         self.assertEqual(self.get(f, "RETR /notes.txt"), b"plain words")
+        self.lib.index_waiting()
+        lines, _ = self.lines(f, "MLSD /")
+        line = next(l for l in lines if l.endswith(" notes.txt"))
+        self.assertNotIn("AERA.", line)
+        self.assertIn("AERA.id=", next(l for l in lines if l.endswith(" Letter.pdf")))
+        self.assertEqual(self.lib.search("/", "plain words", 0, 50)[0], 0)
+        f.sendcmd("SITE VARIANT pages=mono")
+        prelim, final = self.ask(f, "SITE PREPARE /notes.txt")
+        self.assertTrue(final.startswith("200 ready"), final)
+        self.assertEqual(self.get(f, "RETR /notes.txt"), b"plain words")   # (as it is)
+        self.assertEqual(self.aerapdf_runs(), [])
 
     def test_a_store_drops_the_variants(self):
         f = self.ftp()

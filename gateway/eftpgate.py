@@ -1084,8 +1084,8 @@ def parser():
                     "(USER library)")
     ap.add_argument("--library-password-file", metavar="FILE",
                     help="the Library's password, hashed as aera-gateway writes it (default: any password)")
-    ap.add_argument("--library-other", choices=("refuse", "keep"), default="refuse",
-                    help="a STOR that isn't a PDF: refused (553), or kept as a plain file")
+    ap.add_argument("--library-other", choices=("keep", "refuse"), default="keep",
+                    help="a STOR that isn't a PDF: kept as a plain file (decided 1 Dec 2026), or refused (553)")
     ap.add_argument("--library-cache-mb", type=int, default=1024, help="the variants' cache (MB)")
     ap.add_argument("--aerapdf", default="/opt/aera-gateway-pdf/aerapdf", help=argparse.SUPPRESS)
     ap.add_argument("--pdftext", default="/opt/aera-gateway-pdf/pdftext", help=argparse.SUPPRESS)
