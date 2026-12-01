@@ -21,6 +21,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eftpgate  # noqa: E402
+import library  # noqa: E402
 
 # the stand-ins: a "PDF" here is %PDF- and lines "TITLE: ..." and "PAGE: ..."
 PDFTEXT = r'''#!/usr/bin/env python3
@@ -162,6 +163,47 @@ class LibraryTest(unittest.TestCase):
         self.assertTrue(f.sendcmd("USER LiBrArY").startswith("331"))
         self.assertEqual(f.sendcmd("PASS anything"), "230 the Library: 3 documents")
         self.assertEqual(f.pwd(), "/")
+
+    def test_login_isnt_kept_waiting(self):
+        """the 230 doesn't wait on a big tree's check (common's client waits
+        60 s): the check goes on behind, and one document reads as one"""
+        for p in ("Manuals/Atari ST Internals.pdf", "Manuals/Profibuch.pdf"):
+            os.unlink(os.path.join(self.root, p))
+        self.lib.scanned = 0.0
+        self.assertEqual(self.ftp().lastresp, "230")
+        self.assertEqual(self.lib.count(), 1)
+        f = ftplib.FTP()
+        f.connect("127.0.0.1", self.srv.server_address[1], timeout=20)
+        self.addCleanup(f.close)
+        f.sendcmd("USER library")
+        self.assertEqual(f.sendcmd("PASS x"), "230 the Library: 1 document")
+        # a slow walk: the login answers after LOGIN_WAIT, and the check ends behind it
+        self.lib.scanned = 0.0
+        walk, go = self.lib.walk, threading.Event()
+
+        def slow():
+            go.wait(20)
+            return walk()
+        self.lib.walk = slow
+        self.addCleanup(go.set)
+        old = library.LOGIN_WAIT
+        library.LOGIN_WAIT = 0.2
+        self.addCleanup(setattr, library, "LOGIN_WAIT", old)
+        self.put("New.pdf", pdf("new"))
+        t = time.time()
+        f2 = self.ftp()
+        self.assertLess(time.time() - t, 5)
+        self.assertIn(self.store(f2, "/Stored.pdf", pdf("stored"))[:3], ("226",))
+        go.set()
+        for _ in range(100):
+            if self.lib.doc("/New.pdf"):
+                break
+            time.sleep(0.05)
+        self.assertIsNotNone(self.lib.doc("/New.pdf"))
+        # what was stored while the walk went on stands, at its version
+        d = self.lib.doc("/Stored.pdf")
+        self.assertIsNotNone(d)
+        self.assertEqual(d["version"], 1)
 
     def test_password_and_no_library(self):
         self.start(password="tea at four")
@@ -380,6 +422,7 @@ class LibraryTest(unittest.TestCase):
         with open(os.path.join(self.root, "Letter.pdf"), "ab") as g:
             g.write(b"PAGE: changed elsewhere\n")
         f.quit()
+        self.lib.scanned -= library.LOGIN_RESCAN + 1     # (a minute later)
         f = self.ftp()
         self.assertIsNotNone(self.lib.doc("/Manuals/Copied.pdf"))
         self.assertEqual(self.lib.doc("/Letter.pdf")["version"], 2)

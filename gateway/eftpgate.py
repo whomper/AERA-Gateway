@@ -53,7 +53,6 @@ import threading
 import time
 
 import aeragate
-import dashadmin
 import library
 
 VERSION = "1.1"
@@ -738,14 +737,16 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
         lib = self.server.cfg.library
         if lib is None:
             raise GateError(530, "the Library isn't set up on this Gateway")
+        import dashadmin                # (only the Library's login needs it)
         if lib.password is not None and not dashadmin.check_password(password, lib.password):
             raise GateError(530, "not the Library's password")
         self.libb = self.back = library.LibraryBackend(lib)
         self.lib_setup(lib)
-        lib.scan()                      # (files copied on by other means, found at login)
+        lib.scan_at_login()             # (files copied on by other means; a big tree goes on behind)
         self.cwd = "/"
         log("%s: logged in to the Library" % self.peer)
-        self.reply(230, "the Library: %d documents" % lib.count())
+        n = lib.count()
+        self.reply(230, "the Library: %d document%s" % (n, "" if n == 1 else "s"))
 
     def do_AUTH(self, arg):
         self.reply(504, "no TLS here: eftpgate does it for you, towards the server")
