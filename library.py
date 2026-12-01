@@ -131,7 +131,7 @@ class Tools:
 class Library:
     """the tree, the index and the variants, shared by every session"""
 
-    def __init__(self, root, state, tools, password=None, other="refuse", cache_mb=1024, pdfgate=None):
+    def __init__(self, root, state, tools, password=None, other="keep", cache_mb=1024, pdfgate=None):
         self.root = os.path.realpath(root)
         self.tools = tools
         self.password = password        # its hash (dashadmin's), or None: any password
@@ -637,7 +637,7 @@ class LibraryCommands:
             facts.append("modify=" + fmt_time(st.st_mtime))
             if not isdir:
                 d = self.lib.doc(posixpath.join(norm(vpath), n))
-                if d:
+                if d and not d["plain"]:      # (a plain file: listed as any file, no AERA facts)
                     facts += ["AERA.id=%d" % d["id"], "AERA.ver=%d" % d["version"]]
                     if d["pages"]:
                         facts.append("AERA.pages=%d" % d["pages"])
