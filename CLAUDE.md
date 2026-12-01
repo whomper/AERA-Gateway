@@ -29,7 +29,7 @@ installer (`gateway/aera-gateway`), which also sets up ClaudeST's bridge
   2026; guidelines 7.3, AERA-Atari 49e1d9f). It commits, tests and
   releases everything that runs on the Pi: the services, the installer,
   `aeragate.py`, the port table, CI, the one `VERSION` and
-  `update-pi.sh`. Nobody else pushes AERA-Gateway, the hub included.
+  `update-pi.sh`. Nobody else pushes AERA-Gateway, the AERA Orchestrator included.
   The app sessions decide their service's protocol and write its code,
   and hand it over as a `git format-patch` with tests, or as a
   `tools/sync-NAME.sh` copy of a named commit of their repository (never
@@ -37,14 +37,14 @@ installer (`gateway/aera-gateway`), which also sets up ClaudeST's bridge
   what an update keeps, remove, `tests/systemd.sh`, the ports, guideline
   7.3, standard Python only, one `VERSION`), integrates it, runs the
   checks, releases it and sends the link to the app session and the
-  hub. An app release that needs a gateway change names that version
+  AERA Orchestrator. An app release that needs a gateway change names that version
   and goes out after it.
 
 ## Talking with the owner
 
 Write to them only when they have to decide something, with a short context:
 no progress or in-between messages. Analysis is the information, your
-assessment and what they should do. (Messages to the hub and the app
+assessment and what they should do. (Messages to the AERA Orchestrator and the app
 sessions stay as they are.)
 
 ## Rules
@@ -74,7 +74,9 @@ sessions stay as they are.)
 - **Before pushing:** `python3 -m pyflakes gateway/*.py gateway/aera-gateway`
   and `python3 -m unittest discover -s gateway -p 'test_*.py'` (pip install
   paramiko pyftpdlib pyopenssl). CI runs `tests/systemd.sh` for real; run it
-  yourself only on a throwaway computer. A change to the docs alone
+  yourself only on a throwaway computer. A change to the dashboard's admin
+  pages also passes `tests/admin-browser.sh`, a real Chromium through them
+  (CI's admin-browser job; decided 29 Nov 2026). A change to the docs alone
   (README, docs/, CLAUDE.md) takes the short path: pushed once it reads
   right, without the test runs (guidelines 1.2).
 - **Only formal releases leave the build machine.** The owner gets vX.Y
@@ -93,27 +95,27 @@ sessions stay as they are.)
   soon as the work is done"). Changes gather on `main` and go out
   together when a body of work is complete: the fixes known at the time
   and what the apps need, as one candidate through the regression gate
-  and the hub's go. An app's protocol change waits for that release,
+  and the AERA Orchestrator's go. An app's protocol change waits for that release,
   unless an app's release needs it sooner.
     - The one exception goes out on its own at once, with only that fix
       and its notes saying why: a fault that loses or damages data, a
       security fault, or a crash or breakage that stops users working.
     - A fault a user reports is fixed with its test, and rides the next
       release unless it is one of those.
-    - The hub's shared fixes ride the next release unless the hub names
+    - The AERA Orchestrator's shared fixes ride the next release unless the AERA Orchestrator names
       one as the exception.
     - **Nothing known is left in a queue behind a release** (decided 26
       Nov 2026; guidelines 1.2, AERA-Atari bf0b8d5, c8429a7). Before a
       release, fold in every known fault and pending item of this
       repository's that can be done within a few days; the candidate's
-      message to the hub lists what was left out and why, and the hub
+      message to the AERA Orchestrator lists what was left out and why, and the AERA Orchestrator
       checks it before its go. A reported fault that is waiting goes into
       the release then being prepared, not the one after.
-    - Each release waits for the owner's OK, after the hub's go
+    - Each release waits for the owner's OK, after the AERA Orchestrator's go
       (decided 28 Nov 2026; it replaces 23 Oct's "without asking"
       until the owner decides otherwise). Then give the owner the link
       in one line, with anything they have to do (on the Pi,
-      `./update-pi.sh`), and send the hub the link. Fix a bad release
+      `./update-pi.sh`), and send the AERA Orchestrator the link. Fix a bad release
       forward the same way.
   A change to the docs alone needs no release of its own: it goes out
   with the next one.
@@ -128,7 +130,7 @@ sessions stay as they are.)
     3. the update path, an update keeping everything (`tests/systemd.sh`),
        on Raspberry Pi OS bullseye and the newer one (CI's Debian bullseye
        and bookworm runs on arm64);
-    4. the candidate and the results to the hub, which answers go or
+    4. the candidate and the results to the AERA Orchestrator, which answers go or
        faults; release on its go.
 
     A fault a user reports becomes a test in the release that fixes it.
@@ -144,7 +146,7 @@ sessions stay as they are.)
     links, what is left, the next phase as a proposal), and the next
     phase starts when they say so;
   - priorities and conflicts between programs or sessions (through the
-    hub, with its options and recommendation);
+    AERA Orchestrator, with its options and recommendation);
   - packages on the Pi and ports.
 
   How it is made is the team's, without asking: code, structure, shared

@@ -63,6 +63,21 @@ jobs:
       - name: install web --browser with the real snap, a page and live view through it
         run: sudo tests/snap.sh
 
+  admin-browser:
+    name: The dashboard's admin pages in a real browser (Playwright)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Playwright and its Chromium
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Sign in, a log, a change, a restart, sign out (tests/admin-browser.sh)
+        run: NODE_PATH="$RUNNER_TEMP/pw/node_modules" tests/admin-browser.sh
+
   docker:
     name: The Docker image
     runs-on: ubuntu-24.04
