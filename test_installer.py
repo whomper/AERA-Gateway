@@ -573,6 +573,8 @@ class DavFtpTest(Base):
         self.assertNotIn("--library", self.execstart("eftpgate"))
         self.assertNotIn("ReadWritePaths", self.unit("eftpgate"))
         self.assertFalse(self.pi.exists("/etc/aera-gateway/library-password"))
+        for f in ("eftpgate.py", "library.py"):     # (eftpgate imports it, Library or not)
+            self.assertTrue(self.pi.exists("/opt/aera-gateway/" + f), f)
         self.assertEqual(self.run_ag("install", "ftp", "--library-password"), 2)
 
     def test_ftp_fresh_and_firewall(self):

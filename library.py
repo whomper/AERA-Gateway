@@ -39,6 +39,8 @@ CR_LF = re.compile(r"[\r\n]")
 TOKEN = re.compile(r"[0-9a-f]{16}")
 EDIT_FILE = re.compile(r"/\.aera/edit/([0-9a-f]{16})-([1-9][0-9]{0,2})\.pdf")
 RESCAN = 300                    # seconds between checks of the tree against the index
+LOGIN_RESCAN = 60               # a login checks the tree when the last check is older than this
+LOGIN_WAIT = 10                 # seconds a login waits for that check, at most
 VARIANT_OPTIONS = ("pages", "pictures", "page_width", "picture_width", "double", "pens", "column", "aspect",
                    "thumbs", "keep")
 
@@ -152,6 +154,7 @@ class Library:
             self.db.commit()
         self.changed = threading.Event()
         self.scanned = 0.0
+        self.scanning = threading.Lock()
 
     # ---- the tree
     def real(self, vpath):
@@ -193,30 +196,62 @@ class Library:
 
     def scan(self):
         """the tree against the index, by size and time: new and changed
-        files found (copied on by other means), those gone forgotten"""
-        with self.lock:
-            known = {r[0]: r[1:] for r in self.db.execute("SELECT path, id, size, mtime FROM docs")}
-            seen = set()
-            for vp, size, mtime, pdf in self.walk():
-                seen.add(vp)
-                k = known.get(vp)
-                if k is None:
-                    self.db.execute("INSERT INTO docs (path, size, mtime, plain) VALUES (?, ?, ?, ?)",
-                                    (vp, size, mtime, 0 if pdf else 1))
-                elif (k[1], k[2]) != (size, mtime):
-                    self.db.execute("UPDATE docs SET size = ?, mtime = ?, version = version + 1, indexed = 0 "
-                                    "WHERE id = ?", (size, mtime, k[0]))
-                    self.drop_variants(k[0])
-            for vp, k in known.items():
-                if vp not in seen:
-                    self.forget(k[0])
-            self.db.commit()
-            self.scanned = time.time()
+        files found (copied on by other means), those gone forgotten. The
+        walk, the slow part on an SD card, holds no lock, so sessions go on;
+        what it found is checked again under the lock, so a store, move or
+        delete made meanwhile stands"""
+        if not self.scanning.acquire(blocking=False):
+            return                      # (one scan at a time; the one running will do)
+        try:
+            found = {vp: (size, mtime, pdf) for vp, size, mtime, pdf in self.walk()}
+            with self.lock:
+                known = {r[0]: r[1:] for r in self.db.execute("SELECT path, id, size, mtime FROM docs")}
+                for vp, (size, mtime, pdf) in found.items():
+                    k = known.get(vp)
+                    if k is not None and (k[1], k[2]) == (size, mtime):
+                        continue
+                    try:                # (as it is now, not as the walk saw it)
+                        st = os.stat(self.on_disk(vp))
+                    except OSError:
+                        continue
+                    size, mtime = st.st_size, st.st_mtime
+                    if k is None:
+                        self.db.execute("INSERT INTO docs (path, size, mtime, plain) VALUES (?, ?, ?, ?)",
+                                        (vp, size, mtime, 0 if pdf else 1))
+                    elif (k[1], k[2]) != (size, mtime):
+                        self.db.execute("UPDATE docs SET size = ?, mtime = ?, version = version + 1, "
+                                        "indexed = 0 WHERE id = ?", (size, mtime, k[0]))
+                        self.drop_variants(k[0])
+                for vp, k in known.items():
+                    if vp not in found and not os.path.lexists(self.on_disk(vp)):
+                        self.forget(k[0])
+                self.db.commit()
+                self.scanned = time.time()
+        finally:
+            self.scanning.release()
         self.changed.set()
+
+    def on_disk(self, vpath):
+        """an indexed path's file in ROOT (the index holds only checked paths)"""
+        return os.path.join(self.root, vpath.lstrip("/"))
 
     def scan_if_due(self):
         if time.time() - self.scanned > RESCAN:
             self.scan()
+
+    def scan_at_login(self):
+        """at login, the tree checked unless it was a moment ago,
+        waited for at most LOGIN_WAIT seconds: a big tree goes on in the
+        background, and the login isn't kept waiting"""
+        def run():
+            try:
+                if time.time() - self.scanned > LOGIN_RESCAN:
+                    self.scan()
+            except (sqlite3.Error, OSError):
+                pass
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(LOGIN_WAIT)
 
     def forget(self, doc):
         self.db.execute("DELETE FROM docs WHERE id = ?", (doc,))
