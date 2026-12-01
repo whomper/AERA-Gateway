@@ -44,6 +44,11 @@ unit_has emailgate "-v --ports 2143,2587,2110 imap.invalid smtp.invalid:587$"
 unit_has ecalgate "--port 8180 --allow-local$"
 unit_has eftpgate "--port 2121 --pasv-ports 30000-30099 --allow 127.0.0.1$"
 cmp /var/lib/eftpgate/known_hosts "$W/known_hosts" || fail "the remembered SSH keys changed"
+# the Library is off unless asked for (install ftp --library): an update adds none of it
+! grep -q -- "--library" /etc/systemd/system/eftpgate.service || fail "an update turned the Library on"
+! grep -q ReadWritePaths /etc/systemd/system/eftpgate.service || fail "an update made a folder writable"
+[ ! -e /var/lib/eftpgate/library.db ] && [ ! -e /etc/aera-gateway/library-password ] || \
+  fail "an update left the Library's files"
 python3 - <<'PY'
 import socket, urllib.request
 
@@ -93,6 +98,19 @@ assert page.startswith("webgate ") and "is running" in page, page
 print("ok: webgate answers")
 PY
 unit_has eftpgate "--port 2121 --pasv-ports 30000-30099 --allow 127.0.0.1 -v$"
+[ ! -e /var/lib/eftpgate/library.db ] && [ ! -e /etc/aera-gateway/library-password ] || \
+  fail "a plain install ftp set the Library up"
+python3 - <<'PY'
+import ftplib
+f = ftplib.FTP()
+f.connect("127.0.0.1", 2121, timeout=30)
+try:
+    f.login("library", "x")
+    raise SystemExit("FAIL: a Library without --library")
+except ftplib.error_perm as e:
+    assert "isn't set up" in str(e), e
+print("ok: no Library unless asked for")
+PY
 # the old way in, from an app's copy of gateway/
 cp -r "$GW/." "$W/EMail/gateway/"
 "$W/EMail/gateway/install.sh" --remove
