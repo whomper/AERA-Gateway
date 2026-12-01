@@ -14,7 +14,13 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
 
 [ "$(id -u)" = 0 ] || fail "run it with sudo"
-snap list chromium >/dev/null 2>&1 || snap install chromium
+# (the Snap Store, not the Gateway: a download that times out is tried again)
+for i in 1 2 3 4; do
+	snap list chromium >/dev/null 2>&1 && break
+	snap install chromium && break
+	[ "$i" = 4 ] && fail "the Snap Store didn't give Chromium"
+	sleep $((i * 30))
+done
 # a CI runner's own Chromium isn't Ubuntu's: the snap is what is tested
 for f in /usr/bin/chromium /usr/bin/chromium-browser; do
   case "$(readlink -f "$f" 2>/dev/null)" in /snap/*|/usr/bin/snap|"") ;; *) rm -f "$f" ;; esac
