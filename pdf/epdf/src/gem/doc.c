@@ -133,8 +133,10 @@ static int pstore_open, pages_mode, pages_have;
 static int drawn;
 static long rbox_w, rbox_h;		/* the page read: its size in points, turned as shown */
 static void *rdoc;			/* render.ovl's document, opened at the first page drawn */
+static char rdoc_from[200];		/* ... a page's own original's path while it is that ("" the document's) */
 static long draw_page = -1;		/* the page render.ovl draws now, -1 none */
 static int draw_rows;			/* its rows are being shown */
+static long draw_y0, draw_br;		/* the band being drawn: its first row and rows (the progress's) */
 char doc_font_dir[200] = "fonts";	/* the standard fonts' (epdf.c: beside the program) */
 
 /* each page's picture View > Pages shows and its double (EConvert's for
@@ -145,19 +147,68 @@ static struct {
 	long stand;			/* the stored page shown till the sharp one is drawn (0: none) */
 } *pdbl;
 
-/* a converted copy's pages drawn sharp on a Falcon or TT in colour, from
-   its original by render.ovl, over the stored page (decided 10 Nov 2026: the
-   Pages view's stored 16 colours looked worse than the text view's
-   pictures): -1 not known yet for this document */
-static int sharp = -1;
+/* page n's own original (its /AERA /Source, a page EPDF saved from another
+   converted file): the file, found by its /Path or its /Name in the copy's
+   folder's parent, each only at its /Bytes, and *on its page there; NULL
+   none (or not found) */
+static int original_is(const char *p);
 
-static int sharp_pages(void)
+static const char *page_own_original(long n, long *on)
 {
-	if (sharp < 0)
-		sharp = doc && doc->prepared && planes >= 4 && rdraw_machine() && pf_size(rdraw_path) > 0 &&
-			((orig[0] && pf_size(orig) > 0) || doc->has_original);
-	return sharp;
+	static char found[200];
+	POBJ *res, *box, *pg, *a, *so, *x;
+	long rot, bytes, page;
+	char nm[64] = "", pt[160] = "";
+
+	if (!doc || !doc->prepared)
+		return NULL;
+	pg = pdf_page(doc, n, &res, &box, &rot);
+	a = pg ? pd_get(doc, pg, "AERA") : NULL;
+	so = a && a->t == PO_DICT ? pd_get(doc, a, "Source") : NULL;
+	if (!so || so->t != PO_DICT)
+		return NULL;
+	bytes = pd_int(doc, so, "Bytes", -1);
+	page = pd_int(doc, so, "Page", 0);
+	if ((x = pd_get(doc, so, "Name")) != NULL && x->t == PO_STR && x->a < (int32_t)sizeof nm)
+		memcpy(nm, x->u.p, (size_t)x->a + 1);
+	if ((x = pd_get(doc, so, "Path")) != NULL && x->t == PO_STR && x->a < (int32_t)sizeof pt)
+		memcpy(pt, x->u.p, (size_t)x->a + 1);
+	if (bytes <= 0 || page <= 0)
+		return NULL;
+	if (pt[0] && pf_size(pt) == bytes) {
+		snprintf(found, sizeof found, "%s", pt);
+		*on = page - 1;
+		return found;
+	}
+	if (nm[0] && !strchr(nm, '\\') && !strchr(nm, ':')) {
+		char d[200], *b;
+
+		snprintf(d, sizeof d, "%s", opath);
+		if ((b = strrchr(d, '\\')) != NULL) {
+			*b = '\0';
+			if ((b = strrchr(d, '\\')) != NULL) {
+				b[1] = '\0';
+				snprintf(found, sizeof found, "%s%s", d, nm);
+				if (pf_size(found) == bytes) {
+					*on = page - 1;
+					return found;
+				}
+			}
+		}
+	}
+	return NULL;
 }
+
+/* a converted file EPDF saved from pages (its catalog's /AERA /Creator
+   EPDF's, pdfsave.c): its pages may each have an original of their own */
+static int saved_by_epdf(void)
+{
+	POBJ *a = doc && doc->root ? pd_get(doc, doc->root, "AERA") : NULL;
+	POBJ *c = a && a->t == PO_DICT ? pd_get(doc, a, "Creator") : NULL;
+
+	return c && c->t == PO_STR && !strncmp(c->u.p, "EPDF", 4);
+}
+
 
 /* page n's first line of text into the strip's notes (a picture's line
    and blank ones passed over; a soft break or a tab a space) */
@@ -259,18 +310,11 @@ static void pages_note(long n, const PPREP *pp)
 		w = 640;		/* (a file of 1.1's) */
 		h = pp->w > 0 ? 640L * pp->h / pp->w : 828L;
 	}
+	/* the stored page in View > Pages, the original's only when zooming
+	   (decided 30 Nov 2026: a copy keeping its original pages drew every
+	   page again from them, as slowly as the original; from 2.11 a found
+	   original did the same) */
 	stand = 0;
-	/* (where memory holds the stored page, the sharp one and render.ovl's
-	   canvas whole: on a 4 MB Falcon it didn't, its canvas went to bands,
-	   33 s, and the sharp page failed) */
-	if (obj >= 0 && sharp_pages() &&
-	    (pics_st_free() == (long)Malloc(-1L) ?	/* (only ST RAM: the bitmaps and the canvas from it) */
-	     (long)Malloc(-1L) >= 2 * ((w + 15) / 16 * 2 * planes * h) + w * h * 2 + 768 * 1024L :
-	     pics_st_free() >= 2 * ((w + 15) / 16 * 2 * planes * h) + 256 * 1024L &&
-	     (long)Malloc(-1L) >= w * h * 2 + 768 * 1024L)) {
-		stand = obj;		/* (shown till render.ovl's is drawn) */
-		obj = PICS_PAGE + n;
-	}
 	if (obj >= 0) {
 		/* (its size the picture's own: shown as it is made where the
 		   window has room, not a point a pixel) */
@@ -564,6 +608,7 @@ static void pz_out(void);
 static void pz_end(void);
 static int pdone;			/* the decoder has finished rpic */
 static int rpic_planes;
+static int pages4;			/* pages drawn in 16 colours on a 256-colour screen (doc_open) */
 static PIC_PAL *rpic_pal;
 static unsigned char *rpic_std;
 static long rpic_bytes;
@@ -854,7 +899,7 @@ static int page_rows(long n, int w, int h, void (*row)(void *u, long y, const un
 	const ROVL *o;
 	ROVL_PAGE pg;
 	char err[160];
-	long y = 0;
+	long y = 0, rn;
 	int rc, y0 = 0;
 
 	*why = PIC_DAMAGED;
@@ -866,6 +911,44 @@ static int page_rows(long n, int w, int h, void (*row)(void *u, long y, const un
 		return 0;
 	}
 	o = rdraw_ovl();
+	{
+		/* a page with an original of its own (a page EPDF saved from
+		   another converted file: its /AERA /Source; decided 29 Nov 2026):
+		   drawn from that file's page, render.ovl's document opened anew
+		   when it is another file */
+		long on = n;
+		const char *own = page_own_original(n, &on);
+
+		if (own) {
+			if (rdoc && strcmp(rdoc_from, own)) {
+				rdraw_turn(NULL);
+				o->close(rdoc);
+				rdoc = NULL;
+			}
+			if (!rdoc) {
+				long fr = (long)Malloc(-1L);
+
+				rdoc = o->open(own, doc_font_dir, fr / 8, fr * 2 / 3, err, sizeof err);
+				if (!rdoc) {
+					log_event("render-open", err, NULL);
+					*why = abandon ? PIC_STOPPED : PIC_MEMORY;
+					return 0;
+				}
+				snprintf(rdoc_from, sizeof rdoc_from, "%s", own);
+				log_event("original-page", own, NULL);
+			}
+			rn = on;
+		} else {
+			rn = n;
+			if (rdoc && rdoc_from[0]) {
+				/* (another page's original open: the document's own again) */
+				rdraw_turn(NULL);
+				o->close(rdoc);
+				rdoc = NULL;
+				rdoc_from[0] = '\0';
+			}
+		}
+	}
 	if (!rdoc) {
 		long fr = (long)Malloc(-1L);
 
@@ -902,7 +985,9 @@ static int page_rows(long n, int w, int h, void (*row)(void *u, long y, const un
 		unsigned long t0 = tos_ms();
 		long vy;
 
-		rc = o->band(rdoc, n, w, (int)rpic_v0, (int)(rpic_v1 - rpic_v0), &pg);
+		draw_y0 = 0;		/* (counted as the page's first part: the bar goes on from it) */
+		draw_br = rpic_v1 - rpic_v0;
+		rc = o->band(rdoc, rn, w, (int)rpic_v0, (int)(rpic_v1 - rpic_v0), &pg);
 		if (rc == -2) {
 			draw_page = -1;
 			*why = PIC_STOPPED;
@@ -944,9 +1029,16 @@ static int page_rows(long n, int w, int h, void (*row)(void *u, long y, const un
 				br = 8;
 			if (br > h)
 				br = h;
-			rc = o->band(rdoc, n, w, y0, (int)br, &pg);
-		} else
-			rc = o->page(rdoc, n, w, y0, &pg);
+			draw_y0 = y0;
+			draw_br = br;
+			draw_rows = 0;
+			rc = o->band(rdoc, rn, w, y0, (int)br, &pg);
+		} else {
+			draw_y0 = y0;
+			draw_br = h - y0;
+			draw_rows = 0;
+			rc = o->page(rdoc, rn, w, y0, &pg);
+		}
 		if (rc) {
 			free(pn);
 			draw_page = -1;
@@ -1259,7 +1351,7 @@ int doc_pic_start(void)
 		coro_start(&pic_co, pic_stack, pic_stack_size, decoder);
 		pic_started = 1;
 	}
-	rpic_pal = pics_palette();
+	rpic_pal = pages4 && e->obj >= PICS_PAGE ? pics_palette16() : pics_palette();
 	if (!rpic_pal && planes <= 8) {
 		e->state = PICS_FAILED;		/* no memory for the palette's table */
 		e->why = PIC_MEMORY;
@@ -1272,7 +1364,7 @@ int doc_pic_start(void)
 	rpic = e;
 	note_start(e);
 	EPAD(EPAD_DS);
-	rpic_planes = planes;
+	rpic_planes = pages4 && e->obj >= PICS_PAGE ? 4 : planes;
 	rpic_shown = 0;
 	rpic_vshown = 0;
 	rpic_v0 = rpic_v1 = 0;
@@ -1532,8 +1624,21 @@ int doc_pic_progress(long *page, long *made, long *of)
 
 		*page = rpic->obj - PICS_PAGE;
 		*of = 1000;
-		*made = draw_rows ? 800 + rpic->made * 200 / (rpic->h > 0 ? rpic->h : 1) :
+		/* the whole page's, band by band (decided 30 Nov 2026: a zoomed
+		   page in bands went 75 % to 5 % and on, each band reading the
+		   page again): the rows before the band, then the band's own,
+		   its reading four fifths and its rows the rest; never back */
+		long h = rpic->h > 0 ? rpic->h : 1, cur = draw_rows ? 1000 :
 			o && rdoc && o->size >= (short)sizeof(ROVL) ? o->progress(rdoc) * 8 / 10 : 0;
+		static long last_obj = -1, last;
+
+		*made = (draw_y0 * 1000 + cur * draw_br) / h;
+		if (*made > 1000)
+			*made = 1000;
+		if (rpic->obj == last_obj && *made < last)
+			*made = last;
+		last_obj = rpic->obj;
+		last = *made;
 	}
 	return 1;
 }
@@ -1687,8 +1792,11 @@ void doc_close(void)
 		rdraw_ovl()->close(rdoc);
 	}
 	rdoc = NULL;
+	rdoc_from[0] = '\0';
 	rdraw_unload();			/* (its 676 KB back for the next document's text) */
 	rdraw_unreserve();
+	pages4 = 0;
+	pics_copy_free();
 	drawn = 0;
 	free(pdbl);
 	pdbl = NULL;
@@ -1696,7 +1804,6 @@ void doc_close(void)
 	thumbs = NULL;
 	free(firsts);
 	firsts = NULL;
-	sharp = -1;
 	pdf_close(doc);
 	free(doc);
 	doc = NULL;
@@ -1717,6 +1824,14 @@ int doc_open(const char *path, int cols, int lines_mode, const char *cache)
 
 		snprintf(a, sizeof a, "%ld", rdraw_reserved());
 		log_event("ovl-reserve", a, "");
+		/* and its pages drawn in 16 colours on a 256-colour screen
+		   (decided 30 Nov 2026): where render.ovl's room had to be set
+		   aside, a page's bitmap at 8 planes (453 KB at 592 wide) didn't
+		   fit beside the reading's heap and render.ovl's work (2.50 on a
+		   4 MB Falcon under NVDI: drawn.py); at 4 planes it is half */
+		pages4 = planes == 8;
+		if (pages4)
+			log_event("pages-planes", "4", NULL);
 	}
 	{
 		/* a document's heap as the libc's has always been: a first block

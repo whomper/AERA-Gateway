@@ -69,6 +69,106 @@ PIC_PAL *pics_palette(void)
 	return pal;
 }
 
+/* the first 16 registers' colours (pens 0-15), for a page drawn in 16
+   colours on a 256-colour screen (pics_copy) */
+static PIC_PAL *pal16;
+
+PIC_PAL *pics_palette16(void)
+{
+	unsigned char rgb[256][3];
+
+	if (planes != 8)
+		return pics_palette();
+	if (pal16)
+		return pal16;
+	if (!(pal16 = calloc(1, sizeof *pal16)))
+		return NULL;
+	scr_pens(vdi_h, planes, rgb);
+	pic_pal_init(pal16, 16, (const unsigned char (*)[3])rgb);
+	if (pics_soft_machine())
+		pic_pal_soft(pal16, 12);
+	return pal16;
+}
+
+/*
+ * A page drawn in 16 colours on a 256-colour screen (decided 30 Nov 2026:
+ * a 4 MB Falcon, where the page's bitmap at 8 planes can't be had: doc.c's
+ * pages4): its bitmap 4 planes, the screen's interleaved words 4 to a
+ * group, widened to 8 here a band at a time as it is copied (pens 0-15:
+ * the high four planes 0). Any other bitmap goes to vro_cpyfm as it is
+ */
+#define WIDE_ROWS 16
+static unsigned long *wide;		/* its band, kept between copies (pics_copy_free) */
+static long wide_bytes;
+
+void pics_copy_free(void)
+{
+	free(wide);
+	wide = NULL;
+	wide_bytes = 0;
+}
+
+void pics_copy(short *pxy, const MFDB *src)
+{
+	MFDB scr, b;
+	long c0, ww, y, n, r, c, sw, need;
+	short p[8];
+	int rows = WIDE_ROWS;
+
+	memset(&scr, 0, sizeof scr);
+	if (planes != 8 || src->fd_nplanes != 4) {
+		vro_cpyfm(vdi_h, 3, pxy, (MFDB *)src, &scr);
+		return;
+	}
+	c0 = pxy[0] / 16;
+	ww = pxy[2] / 16 - c0 + 1;
+	sw = src->fd_wdwidth;
+	for (;;) {
+		need = ww * 16 * rows;
+		if (wide_bytes >= need)
+			break;
+		pics_copy_free();
+		if ((wide = calloc(1, (size_t)need)) != NULL) {
+			wide_bytes = need;	/* (its high planes 0 from here on: never written) */
+			break;
+		}
+		if (rows == 1)
+			return;
+		rows /= 4;
+	}
+	if (wide_bytes / (ww * 16) < rows)
+		rows = (int)(wide_bytes / (ww * 16));
+	memset(&b, 0, sizeof b);
+	b.fd_addr = wide;
+	b.fd_w = (short)(ww * 16);
+	b.fd_wdwidth = (short)ww;
+	b.fd_nplanes = 8;
+	for (y = pxy[1]; y <= pxy[3]; y += n) {
+		n = pxy[3] - y + 1 < rows ? pxy[3] - y + 1 : rows;
+		for (r = 0; r < n; r++) {
+			/* a group's four words as two longs; the high planes' two
+			   stay 0 (calloc'd) */
+			const unsigned long *s = (const unsigned long *)((const unsigned short *)src->fd_addr + ((y + r) * sw + c0) * 4);
+			unsigned long *d = wide + r * ww * 4;
+
+			for (c = ww; c > 0; c--, d += 4, s += 2) {
+				d[0] = s[0];
+				d[1] = s[1];
+			}
+		}
+		b.fd_h = (short)n;
+		p[0] = (short)(pxy[0] - c0 * 16);
+		p[1] = 0;
+		p[2] = (short)(p[0] + pxy[2] - pxy[0]);
+		p[3] = (short)(n - 1);
+		p[4] = pxy[4];
+		p[5] = (short)(pxy[5] + (y - pxy[1]));
+		p[6] = pxy[6];
+		p[7] = (short)(p[5] + n - 1);
+		vro_cpyfm(vdi_h, 3, p, &b, &scr);
+	}
+}
+
 /* the picture as the VDI's standard bitmap (planes one after another, a
    row of words each), or the 16-bit screen's pixels: pure work, done on
    the reading's stack; NULL out of memory or stopped */
@@ -177,6 +277,14 @@ typedef struct {
 	unsigned char *mrow;		/* colour: a 1-bit row, spread to the band's planes */
 	unsigned short dc[256];
 	unsigned char dp[256];		/* (256: a converted picture in the screen's own pens, Faster display) */
+	/* a picture in pens shown smaller (2 to 8 bits a pixel): the darkest
+	   colour of each shown pixel's columns, and of the rows passed over
+	   since the last shown one (decided 30 Nov 2026: a converted page 600
+	   wide shown at 592 lost its i's stems, a column taken a pixel); lum
+	   each colour's lightness */
+	unsigned char *dkx;
+	int dk_have;
+	unsigned short lum[256];
 } SINK;
 
 static SINK *sink;			/* the one being made */
@@ -234,6 +342,35 @@ static int bm_first(SINK *k)
 /* a row of the picture's own samples (pdf_image_raw_rows: shown at its
    size, each colour its pen): a mono page's rows are the bitmap's as
    they are (or inverted), the rest each pixel's pen */
+/* source column c of a row in pens */
+static int raw_px(const SINK *k, const unsigned char *r, long c)
+{
+	return k->bpc == 8 ? r[c] : k->bpc == 4 ? (r[c >> 1] >> (c & 1 ? 0 : 4)) & 15 :
+	       k->bpc == 2 ? (r[c >> 2] >> (6 - 2 * (c & 3))) & 3 : (r[c >> 3] >> (7 - (c & 7))) & 1;
+}
+
+/* row r into dkx: each shown pixel the darkest of its columns, and of what
+   dkx holds from the rows passed over (k->dk_have) */
+static void dark_row(SINK *k, const unsigned char *r)
+{
+	long x, w = k->e->w;
+
+	for (x = 0; x < w; x++) {
+		long c0 = k->xs ? k->xs[x] : x, c1 = k->xs ? (x + 1 < w ? k->xs[x + 1] : k->sw) : c0 + 1, c;
+		int best = raw_px(k, r, c0);
+
+		for (c = c0 + 1; c < c1; c++) {
+			int i = raw_px(k, r, c);
+
+			if (k->lum[i] < k->lum[best])
+				best = i;
+		}
+		if (!k->dk_have || k->lum[best] < k->lum[k->dkx[x]])
+			k->dkx[x] = (unsigned char)best;
+	}
+	k->dk_have = 1;
+}
+
 static void sink_raw(void *u, long sy, const unsigned char *r)
 {
 	SINK *k = u;
@@ -244,6 +381,8 @@ static void sink_raw(void *u, long sy, const unsigned char *r)
 		return;
 	/* the shown rows that are this source row's (fewer, or as many) */
 	if (k->ny >= e->h || k->ny * k->sh / e->h != sy) {
+		if (k->dkx && k->ny < e->h)
+			dark_row(k, r);		/* (a row passed over: its ink kept for the next shown) */
 		if (k->racc && k->ny < e->h) {
 			long i, sb = (k->sw + 7) / 8;
 
@@ -317,13 +456,21 @@ static void sink_raw(void *u, long sy, const unsigned char *r)
 			sink_raw(u, sy, r);
 		return;
 	}
-	for (x = 0; x < k->w; x++) {
-		long c = k->xs ? k->xs[x] : x;
-		int i = k->bpc == 8 ? r[c] : k->bpc == 4 ? (r[c >> 1] >> (c & 1 ? 0 : 4)) & 15 :
-			k->bpc == 2 ? (r[c >> 2] >> (6 - 2 * (c & 3))) & 3 : (r[c >> 3] >> (7 - (c & 7))) & 1;
+	if (k->dkx) {
+		dark_row(k, r);
+		for (x = 0; x < k->w; x++) {
+			int i = k->dkx[x];
 
-		k->pens[x] = i < k->dn ? k->dp[i] : 0;
-	}
+			k->pens[x] = i < k->dn ? k->dp[i] : 0;
+		}
+		k->dk_have = 0;
+	} else
+		for (x = 0; x < k->w; x++) {
+			long c = k->xs ? k->xs[x] : x;
+			int i = raw_px(k, r, c);
+
+			k->pens[x] = i < k->dn ? k->dp[i] : 0;
+		}
 	put_pens(k, y);
 	if (k->ny < e->h && k->ny * k->sh / e->h == sy)
 		sink_raw(u, sy, r);	/* (a row shown twice: a picture made bigger) */
@@ -540,6 +687,25 @@ int pics_band(void)
 		   format of bn rows has them */
 		for (p = 1; p < k->nplanes; p++)
 			memmove(k->band + p * k->bn * k->wd * 2, k->band + p * BAND * k->wd * 2, (size_t)(k->bn * k->wd * 2));
+	if (k->nplanes == 4 && planes == 8) {
+		/* a page in 16 colours on a 256-colour screen: the screen's
+		   interleaving at 4 planes by hand (the VDI's vr_trnfm is the
+		   workstation's 8; pics_copy widens it) */
+		const unsigned short *s = (const unsigned short *)k->band;
+		unsigned short *d = (unsigned short *)((unsigned char *)k->e->bm.fd_addr + k->b0 * k->row);
+		long r, c, wd = k->wd;
+
+		for (r = 0; r < k->bn; r++)
+			for (c = 0; c < wd; c++, d += 4) {
+				d[0] = s[(0 * k->bn + r) * wd + c];
+				d[1] = s[(1 * k->bn + r) * wd + c];
+				d[2] = s[(2 * k->bn + r) * wd + c];
+				d[3] = s[(3 * k->bn + r) * wd + c];
+			}
+		rows_made(k->e, k->b0 + k->bn - 1);
+		k->full = 0;
+		return 1;
+	}
 	memset(&src, 0, sizeof src);
 	src.fd_addr = k->band;
 	src.fd_w = (short)(k->wd * 16);
@@ -784,6 +950,16 @@ int pics_rows(PDOC *d, PICE *e, int nplanes, PIC_PAL *pl, int *why)
 					memset(k.racc, k.ink0 ? 0xFF : 0, (size_t)(k.sw + 7) / 8);
 			}
 		}
+		if (o && k.bpc >= 2 && k.bpc <= 8 && k.dn >= 2 && (k.sw > e->w || k.sh > e->h) &&
+		    (k.dkx = malloc((size_t)e->w)) != NULL) {
+			int i;
+
+			for (i = 0; i < k.dn; i++)
+				k.lum[i] = (unsigned short)(((k.dc[i] >> 11) & 31) * 3 * 2 + ((k.dc[i] >> 5) & 63) * 6 +
+							     (k.dc[i] & 31) * 2);
+			for (; i < 256; i++)
+				k.lum[i] = 0xFFFF;
+		}
 		if (o && k.bpc == 1 && k.dn == 2 && k.dp[0] != k.dp[1] && nplanes > 1 && nplanes != 16 &&
 		    !e->flip && (k.sw == e->w || k.cv))
 			k.mrow = calloc(1, (size_t)(k.wd * 2));
@@ -798,6 +974,7 @@ int pics_rows(PDOC *d, PICE *e, int nplanes, PIC_PAL *pl, int *why)
 		free(k.cv);
 		free(k.racc);
 		free(k.mrow);
+		free(k.dkx);
 	}
 	sink = NULL;
 	free(k.mir);
@@ -1156,7 +1333,8 @@ int pics_enlarge(const PICE *src, int w, int h, MFDB *out, int *heap)
 	int nb;
 	MFDB a, b;
 
-	if (!sb->fd_addr || src->state != PICS_READY || w <= 0 || h <= 0 || sb->fd_w <= 0 || sb->fd_h <= 0)
+	if (!sb->fd_addr || src->state != PICS_READY || w <= 0 || h <= 0 || sb->fd_w <= 0 || sb->fd_h <= 0 ||
+	    (np == 4 && planes == 8))	/* (a page in 16 colours on 256: the sharp one comes) */
 		return -1;
 	if (!(xs = malloc((size_t)w * sizeof *xs)))
 		return -1;

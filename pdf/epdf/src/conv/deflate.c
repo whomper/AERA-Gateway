@@ -528,3 +528,195 @@ int zdeflate(const unsigned char *d, long n, SBUF *out)
 	free(prev);
 	return w.bad ? -1 : 0;
 }
+
+/*
+ * The same zlib stream made a piece at a time (decided 30 Nov 2026: a
+ * colour page in a screen's 256 pens, a byte a pixel, is 580 KB whole: on
+ * a 4 MB Falcon it left the page's bands no room to be drawn). The bytes
+ * written are kept in a window of two WSIZEs, slid by one when full; the
+ * hash chains hold absolute places. Each piece's last MAXM bytes wait for
+ * the next (a match may run into it) till zs_close.
+ */
+/* smaller than zdeflate's (512 KB of tables): the stream is open while the
+   page's bands are drawn, so a window of 16 KB, blocks of 16 K symbols and
+   8 K hash heads, about 190 KB in all (the ratio a few per cent worse) */
+#define ZW 16384L
+#define ZWMASK (ZW - 1)
+#define ZHSIZE 8192
+#define ZBLOCK 16384
+#define ZHASH(p) ((((unsigned long)(p)[0] << 8) ^ ((unsigned long)(p)[1] << 4) ^ (p)[2]) & (ZHSIZE - 1))
+#define ZBUF (2L * ZW)
+
+struct zstream {
+	BW w;
+	SYM *sy;
+	long *head, *prev, ns;
+	unsigned char *buf;
+	long base, fill, i;		/* buf[0]'s place in the stream; bytes in buf; the next to code */
+	unsigned long a, b;		/* the Adler-32 so far */
+};
+
+ZSTREAM *zs_open(SBUF *out)
+{
+	ZSTREAM *z = calloc(1, sizeof *z);
+	long k;
+
+	if (!z)
+		return NULL;
+	if (!tabs_made)
+		make_tabs();
+	z->w.out = out;
+	z->sy = malloc(ZBLOCK * sizeof *z->sy);
+	z->head = malloc(ZHSIZE * sizeof *z->head);
+	z->prev = malloc(ZW * sizeof *z->prev);
+	z->buf = malloc((size_t)ZBUF);
+	if (!z->sy || !z->head || !z->prev || !z->buf) {
+		zs_free(z);
+		return NULL;
+	}
+	memset(z->sy, 0, sizeof *z->sy);
+	for (k = 0; k < ZHSIZE; k++)
+		z->head[k] = -1;
+	z->a = 1;
+	sb_addc(out, 0x78);
+	sb_addc(out, (char)0x9C);
+	return z;
+}
+
+void zs_free(ZSTREAM *z)
+{
+	if (!z)
+		return;
+	free(z->sy);
+	free(z->head);
+	free(z->prev);
+	free(z->buf);
+	free(z);
+}
+
+/* buf's bytes coded up to those within MAXM of its end (all of them at the end) */
+static void zs_code(ZSTREAM *z, int last)
+{
+	unsigned char *d = z->buf;
+	long n = z->fill, i = z->i, ns = z->ns;
+	SYM *sy = z->sy;
+
+	while (last ? i < n : i + MAXM <= n) {
+		int best = 0, bd = 0;
+		long at = z->base + i;
+
+		if (i + MINM <= n) {
+			unsigned long h = ZHASH(d + i);
+			long c = z->head[h];
+			int tries = CHAIN, lim = n - i < MAXM ? (int)(n - i) : MAXM;
+
+			while (c >= z->base && at - c <= ZW - 1 && tries--) {
+				long cr = c - z->base;
+
+				if (d[cr + best] == d[i + best] && d[cr] == d[i]) {
+					int l = 0;
+
+					while (l < lim && d[cr + l] == d[i + l])
+						l++;
+					if (l > best) {
+						best = l;
+						bd = (int)(at - c);
+						if (l >= lim || l >= NICE)
+							break;
+					}
+				}
+				if (best >= 32 && tries > 8)
+					tries = 8;
+				c = z->prev[c & ZWMASK];
+			}
+			z->prev[at & ZWMASK] = z->head[h];
+			z->head[h] = at;
+		}
+		if (best >= MINM) {
+			long j;
+
+			sy[ns].len = (unsigned short)best;
+			sy[ns].dist = (unsigned short)bd;
+			ns++;
+			for (j = i + 1; j < i + best && j < i + 32 && j + MINM <= n; j++) {
+				unsigned long h = ZHASH(d + j);
+
+				z->prev[(z->base + j) & ZWMASK] = z->head[h];
+				z->head[h] = z->base + j;
+			}
+			i += best;
+		} else {
+			sy[ns].len = 0;
+			sy[ns].dist = d[i];
+			ns++;
+			i++;
+		}
+		if ((ns & 15) == 15 && cv_turn)
+			cv_turn();
+		if (ns == ZBLOCK) {
+			block(&z->w, sy, ns, 0);
+			ns = 0;
+		}
+	}
+	z->i = i;
+	z->ns = ns;
+}
+
+int zs_write(ZSTREAM *z, const unsigned char *d, long n)
+{
+	while (n > 0) {
+		long k;
+
+		if (z->fill == ZBUF) {
+			/* slid: the window before the next byte to code kept */
+			long keep = z->i > ZW ? z->i - ZW : 0;
+
+			memmove(z->buf, z->buf + keep, (size_t)(z->fill - keep));
+			z->base += keep;
+			z->i -= keep;
+			z->fill -= keep;
+		}
+		k = ZBUF - z->fill < n ? ZBUF - z->fill : n;
+		memcpy(z->buf + z->fill, d, (size_t)k);
+		{
+			/* the Adler-32 of what came */
+			const unsigned char *p = d;
+			long m = k;
+
+			while (m > 0) {
+				long c = m > 5552 ? 5552 : m;
+
+				m -= c;
+				while (c--) {
+					z->a += *p++;
+					z->b += z->a;
+				}
+				z->a %= 65521;
+				z->b %= 65521;
+			}
+		}
+		z->fill += k;
+		d += k;
+		n -= k;
+		zs_code(z, 0);
+	}
+	return z->w.bad ? -1 : 0;
+}
+
+int zs_close(ZSTREAM *z)
+{
+	unsigned long ad;
+	int bad;
+
+	zs_code(z, 1);
+	block(&z->w, z->sy, z->ns, 1);
+	flush(&z->w);
+	ad = z->b << 16 | z->a;
+	sb_addc(z->w.out, (char)(ad >> 24));
+	sb_addc(z->w.out, (char)(ad >> 16));
+	sb_addc(z->w.out, (char)(ad >> 8));
+	sb_addc(z->w.out, (char)ad);
+	bad = z->w.bad;
+	zs_free(z);
+	return bad ? -1 : 0;
+}

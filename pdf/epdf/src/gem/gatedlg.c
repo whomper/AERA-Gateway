@@ -81,19 +81,14 @@ short settings_fsel;
 
 static void page_general(SETTINGS *s, short x, short y, void *user)
 {
-	short n = set_y(s, 5);
-
+	/* the settings alone, their explanations in the guide (decided 30 Nov
+	   2026: a page of words was too much; Help has them) */
 	(void)user;
-	set_text(s, x, y, "View > Translate translates into:");
-	lang_obj = set_value(s, x + 2, set_y(s, 1), 23, lang_label, lang_act, NULL);
-	set_button(s, x + 2, set_y(s, 3), 14, "Languages...", langs_act, NULL);
-	set_text(s, x, n, "The languages are the Gateway's. On it:");
-	set_text(s, x + 2, (short)(n + 1), "aera-gateway install translate");
-	set_text(s, x, (short)(n + 2), "Translations are kept in memory only.");
-	/* (the ticks after a blank row, in the page: set_y(s, 9) put the log's
-	   under the dialog's foot, 2.44 and 2.45) */
-	set_tick(s, x, (short)(n + 4), "Write a log", &settings_log);
-	set_tick(s, x, (short)(n + 5), "Use the system file selector", &settings_fsel);
+	set_text(s, x, y, "Translate into");
+	lang_obj = set_value(s, x + 15, y, 23, lang_label, lang_act, NULL);
+	set_button(s, x + 15, set_y(s, 1), 14, "Languages...", langs_act, NULL);
+	set_tick(s, x, set_y(s, 3), "Write a log", &settings_log);
+	set_tick(s, x, set_y(s, 4), "Use the system file selector", &settings_fsel);
 }
 
 /* EConvert's General: Optimise for (Faster display the default: decided 17
@@ -103,19 +98,13 @@ static short previews_edit, optimise_edit, keep_edit;
 static void page_conv(SETTINGS *s, short x, short y, void *user)
 {
 	static const char *const optimise[] = { "Smaller files", "Faster display" };
-	short n = set_y(s, 3), m = set_y(s, 4);
 
 	(void)user;
 	set_text(s, x, y, "Optimise for");
-	set_popup(s, x + 13, y, 18, optimise, 2, &optimise_edit);
-	set_text(s, x, set_y(s, 1), "Faster display: pictures made ready");
-	set_text(s, x, set_y(s, 2), "for this screen; bigger files.");
-	set_tick(s, x, n, "Page previews", &previews_edit);
-	set_text(s, x, m, "Each page carries a small picture of");
-	set_text(s, x, (short)(m + 1), "itself, for EPDF's page strip. On a");
-	set_text(s, x, (short)(m + 2), "Falcon, 2 seconds more a page.");
-	set_tick(s, x, (short)(m + 3), "Keep the original pages", &keep_edit);	/* (decided 29 Nov 2026) */
-	set_tick(s, x, (short)(m + 4), "Write a log", &settings_log);	/* (set_y(s, 8) lay on the buttons) */
+	set_popup(s, x + 15, y, 18, optimise, 2, &optimise_edit);
+	set_tick(s, x, set_y(s, 2), "Page previews", &previews_edit);
+	set_tick(s, x, set_y(s, 3), "Keep the original pages", &keep_edit);	/* (decided 29 Nov 2026) */
+	set_tick(s, x, set_y(s, 4), "Write a log", &settings_log);
 }
 
 /* EPDF's Gateway page: how Open on the Gateway has a PDF converted (decided
@@ -139,35 +128,17 @@ static void page_gateway(SETTINGS *s, short x, short y, void *user)
 	set_popup(s, x + 15, set_y(s, 2), 23, optimise, 2, &gw_edit.optimise);
 	set_text(s, x, set_y(s, 3), "Page previews");
 	set_popup(s, x + 15, set_y(s, 3), 23, previews, 3, &gw_edit.previews);
-	set_tick(s, x, set_y(s, 4), "Keep the original pages", &gw_edit.keep);	/* (decided 29 Nov 2026) */
-	{
-		short n = set_y(s, 5);
-
-		set_text(s, x, n, "How a PDF opened on the Gateway is");
-		set_text(s, x, (short)(n + 1), "converted. Automatic: in colour on 16");
-		set_text(s, x, (short)(n + 2), "colours or more, else in mono.");
-	}
+	set_tick(s, x, set_y(s, 5), "Keep the original pages", &gw_edit.keep);	/* (decided 29 Nov 2026) */
 }
 
 static void page_secure(SETTINGS *s, short x, short y, void *user)
 {
-	short n = set_y(s, 2);
-
+	(void)user;
 	set_text(s, x, y, "Gateway");
 	set_long(s, x + 8, y, edit, 18, edit_cap, 0);
 	set_text(s, x + 28, y, "Port");
 	port_obj = set_field(s, x + 33, y, port_s, 5, '9');
 	port_page = set_page_now(s);
-	if (user) {
-		set_text(s, x, n, "Options > Open on the Gateway sends a");
-		set_text(s, x, (short)(n + 1), "PDF there to be converted for this");
-		set_text(s, x, (short)(n + 2), "Atari (and translated, with Translate).");
-	} else {
-		set_text(s, x, n, "Through the Gateway, the PDFs are");
-		set_text(s, x, (short)(n + 1), "converted there and sent back.");
-	}
-	set_text(s, x, (short)(n + 4), "On the Gateway:");
-	set_text(s, x + 2, (short)(n + 5), "aera-gateway install pdf");
 }
 
 /* where the dialog is, once a time it opens (the rigs click its pages) */
@@ -225,7 +196,7 @@ static int run(int with_tr, char *host, int hostcap, unsigned short *port)
 		d.title = "Settings";
 		d.pages = with_tr == 1 ? both : with_tr == 2 ? conv : secure;
 		d.npages = with_tr == 1 ? 3 : with_tr ? 2 : 1;
-		d.height = with_tr == 1 ? 20 : with_tr ? 17 : 16;	/* (General's ticks: 2.46) */
+		d.height = 16;		/* (the settings alone since 30 Nov 2026: their words in the guide) */
 		d.user = with_tr == 1 ? (void *)1 : NULL;
 		d.check = check;
 		port_obj = -1;

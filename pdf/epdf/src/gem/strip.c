@@ -445,7 +445,7 @@ static void page_cell(long page, const GRECT *r, int marked, int parts)
 			pxy[5] = py;
 			pxy[6] = (short)(px + pw - 1);
 			pxy[7] = (short)(py + ph - 1);
-			vro_cpyfm(vdi_h, 3, pxy, &e->bm, &scr);
+			pics_copy(pxy, &e->bm);
 		} else
 			box_words(page, (short)(bx + 1), (short)(by + 1), PIC_W, box_h, fw, fh);
 	}

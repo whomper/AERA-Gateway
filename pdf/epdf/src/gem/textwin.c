@@ -571,7 +571,7 @@ static void draw_pic(const GRECT *c, short y, const DVPIC *pr)
 			pxy[5] = (short)(y + (a - y0));
 			pxy[6] = (short)(x + pr->w - 1);
 			pxy[7] = (short)(y + (b - y0) - 1);
-			vro_cpyfm(vdi_h, 3, pxy, (MFDB *)from, &scr);
+			pics_copy(pxy, from);
 			a = b;
 		}
 		if (y1 - y0 < ch)
@@ -593,7 +593,7 @@ static void draw_pic(const GRECT *c, short y, const DVPIC *pr)
 		pxy[5] = y;
 		pxy[6] = (short)(x + pr->w - 1);
 		pxy[7] = (short)(y + (m1 - y0) - 1);
-		vro_cpyfm(vdi_h, 3, pxy, &e->bm, &scr);
+		pics_copy(pxy, &e->bm);
 		if (m1 < y1) {
 			/* the rest of the row: still the frame's */
 			short yy = (short)(y + (m1 - y0)), hh = (short)(y1 - m1);
@@ -1385,7 +1385,7 @@ static void draw_zoom(const GRECT *c)
 			pxy[5] = dy0;
 			pxy[6] = dx1;
 			pxy[7] = dy1;
-			vro_cpyfm(vdi_h, 3, pxy, (MFDB *)from, &scr);
+			pics_copy(pxy, from);
 		}
 	} else {
 		/* its frame till its rows come */

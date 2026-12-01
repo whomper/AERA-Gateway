@@ -45,6 +45,11 @@ void pics_unwant_outside(long p0, long p1);	/* the view moved: the shown ones as
    bitmap) or NULL (why) */
 void pics_done(PICE *e, unsigned char *std, long bytes, int why);
 PIC_PAL *pics_palette(void);		/* NULL on a 16-bit screen */
+PIC_PAL *pics_palette16(void);		/* pens 0-15's, for a page in 16 colours on 256 (doc.c's pages4) */
+/* src's part pxy copied to the screen (vro_cpyfm), a 4-plane page on an
+   8-plane screen widened as it goes */
+void pics_copy(short *pxy, const MFDB *src);
+void pics_copy_free(void);		/* its band given back (the document closed) */
 int pics_soft_machine(void);	/* (a FireBee, a 68040 or more: the soft dither) */
 unsigned char *pics_standard(PIC *p, int nplanes, PIC_PAL *pl, int flip, long *bytes);
 /* e's picture made a row at a time straight into e->bm, its rows shown

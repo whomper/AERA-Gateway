@@ -31,8 +31,7 @@
 #include "prjob.h"
 #include "alert.h"
 
-const char *prjob_device;
-long prjob_first, prjob_last;
+/* (prjob_device, prjob_first and prjob_last: EPDF.PRG's, epovl.c) */
 
 #define PR_STACK 65536L		/* render.ovl's and FreeType's, as the pictures' DRAW_STACK */
 #define PR_ROWS 32		/* the rows dithered and copied at a time */

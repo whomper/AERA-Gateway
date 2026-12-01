@@ -20,6 +20,7 @@
 #include "picpdf.h"
 #include "pdfcopy.h"
 #include "deflate.h"
+#include "../rovl/pens.h"
 #include "quant.h"
 #include "jpegenc.h"
 #include "render.h"
@@ -217,6 +218,21 @@ static void w_obj(PW *w, long num)
 	}
 	w->off[num] = w->pos;
 	w_printf(w, "%ld 0 obj\n", num);
+}
+
+/* a stream object whose bytes are packed already (z: a zlib stream) */
+static void w_packed(PW *w, long num, const char *dict, SBUF *z)
+{
+	const char *was = cv_phase;
+
+	w_obj(w, num);
+	w_bytes(w, "<< ", 3);
+	w_bytes(w, dict, (long)strlen(dict));
+	w_printf(w, " /Filter /FlateDecode /Length %ld >>\nstream\n", z->len);
+	cv_phase = "file";
+	w_bytes(w, z->s, z->len);
+	w_printf(w, "\nendstream\nendobj\n");
+	cv_phase = was;
 }
 
 /* a stream object: its dictionary's own entries in dict, its bytes packed */
@@ -1389,10 +1405,77 @@ static int convert_page(CV *c, long n)
 				{ 0, 170, 0 }, { 170, 170, 0 }, { 0, 0, 170 }, { 170, 0, 170 }, { 0, 170, 170 }, { 0, 0, 0 } };
 			long rb4 = (r->c.w + 1) / 2;
 			int nc = 16;
-			unsigned char *dp = malloc((size_t)rb4 * r->c.h);
+			unsigned char *dp = NULL;
 
-			if (!dp)
-				c->short_mem = 1;
+			if (c->o->pen_n > 16) {
+				/* for a screen of 256 colours (Faster display: its pens,
+				   CVOPT.pen_n; decided 30 Nov 2026: the 16 colours'
+				   pattern made a coloured page hard to read): the page in
+				   those pens, a byte a pixel, dithered as w_pens does;
+				   EPDF copies it as it is (pics.c's direct path), another
+				   screen fits its colours as any picture's */
+				unsigned char *band;
+				SBUF zb;
+				ZSTREAM *zs;
+
+				/* a band's rows to the pens as render.ovl draws a page
+				   (pens.c: a colour near a pen is that pen, the rest
+				   diffused; common's dither diffused a grey glyph's edge
+				   and thin letters lost pixels) and packed as they come
+				   (the page whole at a byte a pixel, 580 KB, left a 4 MB
+				   Falcon's bands no room to be drawn) */
+				sb_init(&zb);
+				band = malloc((size_t)r->c.w * r->c.rows);
+				zs = band ? zs_open(&zb) : NULL;
+				if (zs) {
+					char dc[2048];
+					int y, k2, i, ok = 1;
+
+					cv_phase = "colour";
+					for (y = 0; ok && y < r->c.h; y += r->c.rows) {
+						int k = r->c.h - y < r->c.rows ? r->c.h - y : r->c.rows;
+
+						if (band_at(r, n, y, k)) {
+							ok = 0;
+							break;
+						}
+						tb_rows(&tb, r->c.px + (long)(y - r->c.y0) * r->c.w, y, k);
+						for (i = 0; i < k && ok; i += 8) {
+							int m = k - i < 8 ? k - i : 8;
+
+							turn_now();
+							if (pens_rows(r->c.px + (long)(y - r->c.y0 + i) * r->c.w, r->c.w, m, y + i,
+								      (const unsigned char (*)[3])c->o->pen_rgb, c->o->pen_n,
+								      band + (long)i * r->c.w))
+								ok = 0;
+						}
+						if (ok && zs_write(zs, band, (long)k * r->c.w))
+							ok = 0;
+					}
+					if (zs_close(zs))
+						ok = 0;
+					zs = NULL;
+					if (ok) {
+						colour = w_new(w);
+						k2 = snprintf(dc, sizeof dc, "/Type /XObject /Subtype /Image /Width %d /Height %d "
+							      "/ColorSpace [/Indexed /DeviceRGB %d <", r->c.w, r->c.h, c->o->pen_n - 1);
+						k2 += pal_hex(dc + k2, (int)sizeof dc - k2 - 32, (const unsigned char (*)[3])c->o->pen_rgb,
+							      c->o->pen_n);
+						snprintf(dc + k2, sizeof dc - (size_t)k2, ">] /BitsPerComponent 8");
+						w_packed(w, colour, dc, &zb);
+					}
+				}
+				zs_free(zs);
+				sb_free(&zb);
+				pens_free();
+				free(band);
+				/* (refused memory for a byte a pixel: TOS's 16 colours below) */
+			}
+			if (colour < 0) {
+				dp = malloc((size_t)rb4 * r->c.h);
+				if (!dp)
+					c->short_mem = 1;
+			}
 			if (dp) {
 				char dc[512];
 				int o, q;

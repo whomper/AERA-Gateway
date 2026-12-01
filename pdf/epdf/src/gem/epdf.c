@@ -53,6 +53,7 @@
 #include "edjob.h"
 #include "conn.h"
 #include "prjob.h"
+#include "epovl.h"
 
 short ap_id;
 short pix_aspect = 16;
@@ -209,6 +210,8 @@ static void settings_read(void)
 		if ((v = inf_get(&inf, "TRPORT")) != NULL && atol(v) > 0 && atol(v) < 65536)
 			tr_port = (unsigned short)atol(v);	/* (translategate's elsewhere: the rigs) */
 		tr_setup(gate_host, tr_port);
+		if (t && !epovl_need(EPOVL_NET_ID))
+			t = 0;		/* (epdfnet.ovl can't be had: the alert said why) */
 		tr_set(t, to && translate_code_ok(to) ? to : "");
 	}
 }
@@ -319,7 +322,7 @@ static void gateway_begin(void)
 {
 	int r;
 
-	if (!gw_on || !doc_is_open() || doc_prepared() || gw_busy() || gw_is_temp(doc_path()))
+	if (!gw_on || !doc_is_open() || doc_prepared() || gw_busy() || gw_is_temp(doc_path()) || !epovl_need(EPOVL_NET_ID))
 		return;
 	gw_set_translate(tr_on() ? tr_to() : "");	/* (Translate on: the Gateway translates with the conversion) */
 	gw_set_thumbs(strip_on());	/* (the page strip on: the pages' previews come with it) */
@@ -507,11 +510,17 @@ static void ed_path(char *p, size_t n)
 	snprintf(p, n, "%s%sedit%d.pdf", start_dir, start_dir[0] ? "\\" : "", ed_next);
 }
 
+/* an edit made since the start: edit1.pdf or edit2.pdf may be there (a
+   run without one asks GEMDOS nothing of them: files.py's budget, 6.5) */
+static int ed_made;
+
 static void ed_forget(int all)
 {
 	char p[200];
 	int k;
 
+	if (!ed_made)
+		return;
 	for (k = 1; k <= 2; k++) {
 		snprintf(p, sizeof p, "%s%sedit%d.pdf", start_dir, start_dir[0] ? "\\" : "", k);
 		if (all || strcasecmp(p, doc_is_open() ? doc_path() : ""))
@@ -527,11 +536,14 @@ static const char *ed_own_path(void)
 
 static void ed_begin_edit(const char *const *srcs, int n, const PSPAGE *pg, long np, long show, const char *what)
 {
+	if (!epovl_need(EPOVL_EDIT_ID))
+		return;
 	ed_path(ed_file, sizeof ed_file);
 	if (!edjob_edit(srcs, n, pg, np, ed_file)) {
 		alert(1, "[1][Not enough memory to change the pages.][ OK ]");
 		return;
 	}
+	ed_made = 1;
 	if (!ed_origin[0]) {
 		snprintf(ed_origin, sizeof ed_origin, "%s", doc_path());
 		snprintf(ed_title, sizeof ed_title, "%s", doc_name());
@@ -707,6 +719,8 @@ static int save_doc(int ask)
 	if (k < 2)
 		return 0;
 	ed_tmp[k - 1] = '$';
+	if (!epovl_need(EPOVL_EDIT_ID))
+		return 0;
 	if (!edjob_copy(doc_path(), ed_tmp)) {
 		alert(1, "[1][Not enough memory to save.][ OK ]");
 		return 0;
@@ -888,7 +902,12 @@ static void menu_states(void)
 	}
 	for (i = 0; i < 14; i++)
 		if (now[i] != was[i]) {
-			menu_ienable(menu.tree, mbar_object(&menu, cmd[i]), now[i]);
+			/* an item's state is its own tree's bit, seen when its menu
+			   drops: set here, no AES call (a copy greys and ungreys ten
+			   items, menu_ienable's traps 10 ms of an 8 MHz ST's Copy) */
+			unsigned short *st = &menu.tree[mbar_object(&menu, cmd[i])].ob_state;
+
+			*st = (unsigned short)(now[i] ? *st & ~DISABLED : *st | DISABLED);
 			was[i] = now[i];
 		}
 	if (doc_pages_mode() != tick) {
@@ -1377,6 +1396,10 @@ static void translate_selection(void)
 		sb_free(&b);
 		return;
 	}
+	if (!epovl_need(EPOVL_NET_ID)) {
+		sb_free(&b);
+		return;
+	}
 	graf_mouse(BUSYBEE, NULL);
 	out = translate_atari(gate_host, tr_port, tr_to(), NULL, b.s, b.len, NULL, from, &outlen, err, sizeof err);
 	graf_mouse(ARROW, NULL);
@@ -1513,7 +1536,7 @@ static void command(int c)
 		delete_pages();
 		break;
 	case CMD_PRINT:				/* File > Print... (decided 21 Nov 2026) */
-		if (prjob_begin())
+		if (epovl_need(EPOVL_EDIT_ID) && prjob_begin())
 			menus_due = 1;
 		break;
 	case CMD_ZOOMTOGGLE:			/* View > Zoom In: zoomed, or back */
@@ -1539,6 +1562,8 @@ static void command(int c)
 		if (!tr_to()[0] && !settings_dialog())
 			break;		/* (no language yet: Settings first) */
 		if (!tr_to()[0])
+			break;
+		if (!tr_on() && !epovl_need(EPOVL_NET_ID))
 			break;
 		tr_set(!tr_on(), NULL);
 		setting("TRANSLATE", tr_on() ? "1" : "0", "1: View > Translate ticked (the text view translated)");
@@ -1749,7 +1774,7 @@ static int pick_language(char *to, int tocap, char *name, int namecap, short bx,
 		alert(1, "[1][EPDF is waiting for the Gateway|to convert a PDF. Ask again|when it has come.][ OK ]");
 		return 0;
 	}
-	if (!net_up())
+	if (!net_up() || !epovl_need(EPOVL_NET_ID))
 		return 0;
 	graf_mouse(BUSYBEE, NULL);
 	sb_reset(&lang_names);
@@ -1815,7 +1840,7 @@ static void languages_dialog(void)
 		alert(1, "[1][EPDF is waiting for the Gateway|to convert a PDF. Ask again|when it has come.][ OK ]");
 		return;
 	}
-	if (!net_up())
+	if (!net_up() || !epovl_need(EPOVL_NET_ID))
 		return;
 	if (!(l = calloc(1, sizeof *l))) {
 		alert(1, "[1][Not enough memory for|the settings.][ OK ]");
@@ -2063,7 +2088,16 @@ static void message(const short *msg)
 			quit_now = 1;
 		break;
 	case AP_TERM:
-		quit_now = 1;
+		/* a shutdown (MiNT, MagiC) with changes: asked as at a quit; on
+		   Cancel the shutdown stopped (AP_TFAIL: the AES waits for it) */
+		if (ed_may_close())
+			quit_now = 1;
+		else {
+			short m[8] = { 51, 0, 0, 0, 0, 0, 0, 0 };	/* AP_TFAIL, no error */
+
+			shel_write(10, 0, 0, m, NULL);
+			log_event("shutdown-refused", NULL, NULL);
+		}
 		break;
 	}
 }
@@ -2229,6 +2263,7 @@ int main(void)
 	path_join(inf_path, sizeof inf_path, start_dir, "epdf.inf");
 	path_join(cache_path, sizeof cache_path, start_dir, "epdf.txc");
 	gw_set_temp_dir(start_dir);
+	epovl_at(start_dir);
 	has_menu_states = menu_states;
 	/* stage 2: render.ovl and the standard fonts beside the program */
 	path_join(rdraw_path, sizeof rdraw_path, start_dir, RDRAW_FILE);
@@ -2344,6 +2379,8 @@ int main(void)
 		int pending = doc_pending() || find_dir || doc_pic_busy() || pics_waiting() || cp.on || gw_busy() ||
 			      tr_busy() || ljob_on || prjob_on() || edjob_on();
 
+		if (!pending)
+			epovl_idle();	/* (epdfedit.ovl given back once its job is over) */
 		progress();
 
 		/* the sliders after a scroll, once no key waits; the reading
