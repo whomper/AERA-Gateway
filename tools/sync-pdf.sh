@@ -16,7 +16,7 @@ ref=${1:-main}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 git clone -q --filter=blob:none --no-checkout https://github.com/whomper/EPDF "$tmp/e"
-git -C "$tmp/e" sparse-checkout set --no-cone /Makefile /VERSION /COPYING /src /tools/econvert.c \
+git -C "$tmp/e" sparse-checkout set --no-cone /Makefile /VERSION /COPYING /src /tools/econvert.c /tools/pdftext.c /tools/pdfedit.c \
     /common/src /common/third_party/bearssl /common/third_party/libjpeg-turbo /common/third_party/nsgif \
     /third_party/freetype /third_party/liberation
 git -C "$tmp/e" -c advice.detachedHead=false checkout -q "$ref"

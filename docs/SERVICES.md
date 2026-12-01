@@ -353,6 +353,54 @@ HOST, CIPHER`, `213 SIZE`, `226 sent`.
 - **Needs:** standard Python 3; paramiko for SFTP.
 - **State:** `/var/lib/eftpgate/known_hosts`.
 
+
+### The Library
+
+The family's Document Repository (decided 1 Dec 2026): documents kept on
+the Pi, opened and saved from the Atari through the family's file dialog;
+EPDF uses it first. eftpgate serves it as a site of its own, on the same
+ports: `USER library` (any case). Its protocol is EPDF's
+[docs/LIBRARY.md](https://github.com/whomper/EPDF/blob/main/docs/LIBRARY.md),
+reviewed by EFTP, eftpgate's owner. A relayed login works as before.
+
+```
+sudo aera-gateway install pdf                       (the converter and its tools, first)
+sudo aera-gateway install ftp --library /srv/library [--library-password]
+sudo aera-gateway install ftp --no-library
+```
+
+- **The folder** is a folder of the Pi's own, outside `/home` and the
+  system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
+  the install makes it eftpgate's. Files copied in by other means are
+  found at each login and every few minutes. A NAS or USB share is a
+  separate decision (packages on the Pi).
+- **The password**, if any, is asked (twice at a terminal; a script gives
+  it on stdin), 8 characters or more. It is kept only as a salted
+  PBKDF2-SHA256 hash in `/etc/aera-gateway/library-password` (root's;
+  eftpgate's group may read it), never on the command line. Without it,
+  any password is taken, from the home network or `--allow` only.
+- **The index** is `/var/lib/eftpgate/library.db`, SQLite with FTS5:
+  each document's id (the same through renames and moves), version (one
+  up at each store), pages, title and kind, and each page's text, read by
+  pdftext. Searches cover the titles and the full text.
+- **Variants:** the Atari is sent an optimised copy made by aerapdf for
+  its options (pdfgate's names and checks), kept in
+  `FOLDER/.aera/variants/` (1 GB by default), and made again when the
+  master changes. aerapdf has pdfgate's memory and time limits. An
+  optimised master (one without its original pages) is sent as it is.
+- **Storing:** a store lands in `.aera/incoming` and is renamed into
+  place only when whole, after checking the version it was based on
+  (`450 changed elsewhere N`). SITE EDIT builds the new master from the
+  listed pages with pdfedit. Deleted documents and folders go to
+  `.aera/trash`. A file that isn't a PDF is refused (`553 the Library
+  keeps PDFs`) until it is decided otherwise (`--library-other keep`
+  keeps it as a plain file).
+- **Log (7.3):** who logged in and what was done (stored, prepared,
+  searched, moved to the trash), never a path, a name or the words
+  searched for.
+- **Needs:** standard Python 3 and SQLite's FTS5 (both Python's own);
+  `install pdf`'s aerapdf, pdftext and pdfedit in `/opt/aera-gateway-pdf`.
+
 ---
 
 ## web: EWeb

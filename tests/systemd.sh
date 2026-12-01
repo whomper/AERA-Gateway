@@ -308,6 +308,84 @@ running pdfgate
 id -nG pdfgate | grep -qw aera-translate || fail "pdfgate isn't in aera-translate"
 ok "pdf (removed after translate, which it uses)"
 
+echo "== the Library: eftpgate --library with the real aerapdf, pdftext and pdfedit (decided 1 Dec 2026)"
+echo "tea at four" | "$GW/aera-gateway" install ftp --allow 127.0.0.1 --library /srv/library --library-password \
+  > "$W/library.out" 2>&1 || { cat "$W/library.out"; fail "install ftp --library"; }
+running eftpgate
+unit_has eftpgate "--library /srv/library --library-password-file /etc/aera-gateway/library-password$"
+unit_has eftpgate "^ReadWritePaths=/srv/library"
+! grep -q "tea at four" /etc/systemd/system/eftpgate.service /etc/aera-gateway/library-password || \
+  fail "the Library's password is in the clear"
+[ "$(stat -c '%a %U %G' /etc/aera-gateway/library-password)" = "640 root eftpgate" ] || fail "the password's file is open"
+python3 "$GW/../tests/pdf/small-pdf.py" "$W/Wilhelmina.pdf" 3
+python3 "$GW/../tests/pdf/small-pdf.py" "$W/Insert.pdf" 1
+python3 - "$W" <<'PY'
+import ftplib, io, re, sys
+w = sys.argv[1]
+f = ftplib.FTP()
+f.connect("127.0.0.1", 2121, timeout=120)
+try:
+    f.login("library", "wrong")
+    raise SystemExit("FAIL: a wrong password let in")
+except ftplib.error_perm:
+    pass
+f = ftplib.FTP()
+f.connect("127.0.0.1", 2121, timeout=120)
+assert f.login("LIBRARY", "tea at four").startswith("230 the Library: "), "no Library"
+f.mkd("/Books")
+f.sendcmd("SITE BASE 0")
+r = f.storbinary("STOR /Books/Wilhelmina.pdf", open(w + "/Wilhelmina.pdf", "rb"))
+m = re.fullmatch(r"226 stored (\d+) 1 master", r)
+assert m, r
+doc = m.group(1)
+assert "AERA.pages=3;" in f.sendcmd("MLST /Books/Wilhelmina.pdf"), "pdftext didn't count the pages"
+rows = []
+assert f.retrlines("SITE SEARCH 0 50 Gateway converts", rows.append).startswith("226 found 1"), rows
+assert rows[0].startswith(doc + "\t1\t3\t") and rows[0].endswith("\t/Books/Wilhelmina.pdf"), rows
+f.sendcmd("SITE VARIANT pages=mono&page_width=640&picture_width=640")
+f.putcmd("SITE PREPARE /Books/Wilhelmina.pdf")
+while True:
+    r = f.getline()
+    if not r.startswith("112 "):
+        break
+assert re.fullmatch(r"200 ready %s 1 \d+" % doc, r), r
+got = io.BytesIO()
+f.retrbinary("RETR /Books/Wilhelmina.pdf", got.write)
+assert got.getvalue().startswith(b"%PDF") and got.getvalue() != open(w + "/Wilhelmina.pdf", "rb").read()
+assert int(r.split()[-1]) == len(got.getvalue()), (r, len(got.getvalue()))
+token = f.sendcmd("SITE EDIT BEGIN")[4:]
+f.storbinary("STOR /.aera/edit/%s-1.pdf" % token, open(w + "/Insert.pdf", "rb"))
+f.sendcmd("SITE BASE 1")
+c = f.transfercmd("SITE EDIT %s /Books/Wilhelmina.pdf" % token)
+c.sendall(b"M 1-1\r\nA1 1-1\r\nM 3-3\r\n")
+c.close()
+r = f.voidresp()
+assert r == "226 stored %s 2 master" % doc, r
+assert "AERA.ver=2;AERA.pages=3;" in f.sendcmd("MLST /Books/Wilhelmina.pdf"), "the edit's pages"
+f.sendcmd("SITE BASE 1")
+try:
+    f.storbinary("STOR /Books/Wilhelmina.pdf", open(w + "/Wilhelmina.pdf", "rb"))
+    raise SystemExit("FAIL: a stale store went in")
+except ftplib.error_temp as e:
+    assert str(e) == "450 changed elsewhere 2", e
+f.delete("/Books/Wilhelmina.pdf")
+f.quit()
+print("ok: logged in, stored, counted and searched by pdftext, a variant by aerapdf, an edit by pdfedit, "
+      "a stale store refused, the trash")
+PY
+ls /srv/library/.aera/trash | grep -q "Wilhelmina.pdf" || fail "DELE didn't go to the trash"
+[ -s /var/lib/eftpgate/library.db ] || fail "no index in /var/lib/eftpgate"
+! journalctl -u eftpgate --no-pager | grep -qi "wilhelmina\|/Books" || fail "a document's name is in the journal"
+journalctl -u eftpgate --no-pager | grep -q "logged in to the Library" || fail "no log line for the Library"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with the Library"; }
+unit_has eftpgate "--library /srv/library --library-password-file /etc/aera-gateway/library-password$"
+running eftpgate
+"$GW/aera-gateway" install ftp --no-library > /dev/null
+[ ! -e /etc/aera-gateway/library-password ] || fail "--no-library left the password"
+[ -e /srv/library/.aera ] || fail "--no-library took the documents"
+"$GW/aera-gateway" remove ftp
+ok "the Library"
+
 echo "== translate: translategate with the stand-in engine (no model in CI)"
 "$GW/aera-gateway" install translate --engine stand-in --allow 127.0.0.1
 running translategate

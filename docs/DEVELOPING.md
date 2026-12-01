@@ -12,7 +12,8 @@ gateway/      what runs on the Gateway; the apps carry a copy of this folder
   aeragate.py     the rules every gateway keeps: who may use it, where it may go, TLS, the log
   emailgate.py    mail: plain IMAP, SMTP and POP3 in, TLS out
   ecalgate.py     dav: plain HTTP in proxy form in, HTTPS out, feeds trimmed
-  eftpgate.py     ftp: plain FTP in, FTPS or SFTP out
+  eftpgate.py     ftp: plain FTP in, FTPS or SFTP out; and the Library (USER library)
+  library.py      the Library: its index, variants, storing and editing (eftpgate --library)
   webgate.py      web: plain HTTP in proxy form in, HTTP or HTTPS out
   webgate-ext/    webgate's extension for the Gateway's browser (install web --browser)
   pdfgate.py      pdf: PDFs converted by aerapdf, EPDF's converter

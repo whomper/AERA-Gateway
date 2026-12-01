@@ -7,4 +7,6 @@ pens/common/tools/pens/build/
 jsc/aerajsc
 jsc/eweb/tools/jsc/build/
 pdf/aerapdf
+pdf/pdftext
+pdf/pdfedit
 pdf/epdf/build/
