@@ -351,6 +351,17 @@ class LibraryTest(unittest.TestCase):
         f.sendcmd("SITE VARIANT RESET")
         self.assertEqual(self.get(f, "RETR /Manuals/Profibuch.pdf"), pdf("ein Buch", "the GEMDOS calls"))
 
+    def test_photos(self):
+        """photos=indexed|jpeg, as pdfgate takes it (EPDF's Settings >
+        Optimisation > Photos); anything else refused at PREPARE"""
+        f = self.ftp()
+        self.assertEqual(f.sendcmd("SITE VARIANT pages=mono&photos=jpeg"), "200 variant set")
+        self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("200 ready"))
+        self.assertIn(b"--photos jpeg", self.get(f, "RETR /Letter.pdf"))
+        f.sendcmd("SITE VARIANT RESET")
+        f.sendcmd("SITE VARIANT photos=gif")
+        self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("501"))
+
     def test_variant_lines_join(self):
         f = self.ftp()
         pens = "000000ffffff" * 8

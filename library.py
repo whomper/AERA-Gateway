@@ -55,7 +55,7 @@ QUIET = 2                       # seconds without a change in the tree before it
 LITTER = re.compile(r"^(\..*|Thumbs\.db|desktop\.ini|Icon\r)$", re.I)
 LOGIN_RESCAN = 60               # a login checks the tree when the last check is older than this
 LOGIN_WAIT = 10                 # seconds a login waits for that check, at most
-VARIANT_OPTIONS = ("pages", "pictures", "page_width", "picture_width", "double", "pens", "column", "aspect",
+VARIANT_OPTIONS = ("pages", "photos", "pictures", "page_width", "picture_width", "double", "pens", "column", "aspect",
                    "thumbs", "keep")
 
 
