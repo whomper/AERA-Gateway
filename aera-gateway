@@ -660,6 +660,7 @@ class Ftp(Gateway):
     # no password, read and write; the home network only, SMB2 or newer)
     SMB_CONF = "/etc/samba/smb.conf"
     SMB_BEFORE = "/etc/samba/smb.conf.before-aera"
+    SMB_OURS = "/etc/samba/.installed-by-aera-gateway"     # Samba came with the share: it goes off with it
     SMB_MARK = "# AERA-Gateway: the Library shared on the home network"
     SHARE_USER = "aera-library"         # the share's guest, and the folder's owner while shared
     SMB_PORT = "445"
@@ -710,6 +711,7 @@ class Ftp(Gateway):
             heading("Installing Samba, for the Library's share")
             pi.run("apt-get", "update", "-qq")
             pi.run("apt-get", "install", "-y", "-qq", "samba")
+            pi.write(self.SMB_OURS, "Samba was installed for the Library's share: --no-share stops it.\n")
         missing = [f for f in Pdf.PROGRAMS if not pi.exists("%s/%s" % (Pdf.PDF_DIR, f))]
         if missing:
             raise Failed("The Library needs EPDF's converter and its tools (%s): sudo %s install pdf, then this "
@@ -780,10 +782,14 @@ class Ftp(Gateway):
         if pi.exists(self.SMB_BEFORE):
             pi.write(self.SMB_CONF, pi.read(self.SMB_BEFORE))
             pi.remove(self.SMB_BEFORE)
-            pi.run("systemctl", "restart", "smbd.service", check=False, out="hide", errors=False)
         else:
             pi.remove(self.SMB_CONF)
-            pi.run("systemctl", "disable", "--now", "smbd.service", check=False, out="hide", errors=False)
+        if pi.exists(self.SMB_OURS) or not pi.exists(self.SMB_CONF):
+            # (Samba came for the share, its package's own example settings and all: off with it)
+            for u in ("smbd", "nmbd"):
+                pi.run("systemctl", "disable", "--now", u + ".service", check=False, out="hide", errors=False)
+        else:
+            pi.run("systemctl", "restart", "smbd.service", check=False, out="hide", errors=False)
         if pi.have("ufw"):
             for who in HOME_NETS:
                 pi.run("ufw", "delete", "allow", "from", who, "to", "any", "port", self.SMB_PORT, "proto", "tcp",
