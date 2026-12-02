@@ -579,8 +579,9 @@ A `Cookie` header on the request (EWeb's cookies for that address) goes to
 the browser with it: the extension sets each pair for the page's host
 before it opens it, so a site EWeb is logged in to is logged in there too
 (decided 2 Dec 2026). They are session cookies, never written to the
-browser's profile, and once the snapshot is sent they are taken out again
-(the browser's own cookie of the same name put back). Cloudflare's own cookies (`cf_clearance`, `__cf_bm`,
+browser's profile, and once the snapshot is sent they are taken out again.
+One by the name of a cookie the browser already has for that address is
+left out: the browser's own is never replaced. Cloudflare's own cookies (`cf_clearance`, `__cf_bm`,
 `__cflb`, `cf_chl_*`) are left out: the browser passes the check itself.
 Nothing of the browser's cookies comes back to EWeb, and webgate logs no
 cookie.

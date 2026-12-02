@@ -9,21 +9,24 @@
 
 const WEBGATE = "http://127.0.0.1:8281";
 let wanted = null;          // {id, url} being opened
-let handed = [];            // EWeb's cookies set for the page being opened: {url, name, before}
+let handed = [];            // EWeb's cookies set for the page being opened: {url, name}
 let handedAt = 0;
 
 // EWeb's cookies are its logins: set for the page's own host, as session
 // cookies (never written to the profile's disk), and taken out again once
-// the snapshot is sent, the browser's own cookie of that name put back
-// (2 Dec 2026)
+// the snapshot is sent (2 Dec 2026). A cookie the browser already has by
+// that name for this address is left out: the browser's stays as it is,
+// so nothing in the profile is ever replaced, even if the browser is
+// stopped in the middle of a page
 async function hand(url, cookies) {
   await unhand();
   for (const c of cookies || []) {
     try {
-      const before = await chrome.cookies.get({url: url, name: c.name});
+      if (await chrome.cookies.get({url: url, name: c.name}))
+        continue;
       await chrome.cookies.set({url: url, name: c.name, value: c.value, path: "/",
                                 secure: url.startsWith("https:")});
-      handed.push({url: url, name: c.name, before: before});
+      handed.push({url: url, name: c.name});
       handedAt = Date.now();
     } catch (e) {}
   }
@@ -32,22 +35,8 @@ async function hand(url, cookies) {
 async function unhand() {
   const done = handed;
   handed = [];
-  for (const h of done.reverse()) {
-    try {
-      await chrome.cookies.remove({url: h.url, name: h.name});
-      const b = h.before;
-      if (b) {
-        const back = {url: (b.secure ? "https://" : "http://") + b.domain.replace(/^\./, "") + b.path,
-                      name: b.name, value: b.value, path: b.path, secure: b.secure,
-                      httpOnly: b.httpOnly, sameSite: b.sameSite, storeId: b.storeId};
-        if (!b.hostOnly)
-          back.domain = b.domain;
-        if (!b.session)
-          back.expirationDate = b.expirationDate;
-        await chrome.cookies.set(back);
-      }
-    } catch (e) {}
-  }
+  for (const h of done)
+    await chrome.cookies.remove({url: h.url, name: h.name}).catch(() => {});
 }
 
 // the browser's view sized to w x h for live view: the window made a
