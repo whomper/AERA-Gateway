@@ -406,8 +406,9 @@ sudo aera-gateway install ftp --no-library
   indexed, searched or made into variants. `--library-other refuse`
   refuses it instead (`553 the Library keeps PDFs`).
 - **A password-protected PDF** (decided 1 Dec 2026) is stored as it is and
-  not indexed: its text can't be read without the password, and the Pi
-  never keeps one. Its variant is made only when the Atari gives the
+  indexed by its name alone (pdftext's exit 5): its text can't be read
+  without the password, and the Pi never keeps one. MLSD marks it
+  `AERA.locked=1`. Its variant is made only when the Atari gives the
   password, `SITE VARIANT password=BASE64` as the variant's last lines
   (pieces of 480 characters at most, joined), for the next PREPARE alone,
   dropped at RESET and at the session's end; without it or with a wrong one,

@@ -29,8 +29,8 @@ PDFTEXT = r'''#!/usr/bin/env python3
 import sys
 data = open(sys.argv[2], "rb").read().decode("utf-8", "replace")
 if "LOCKED: " in data:
-    sys.stderr.write("needs a password\n")      # (a protected PDF: its text can't be read)
-    sys.exit(1)
+    sys.stderr.write("pdftext: encrypted: needs a password\n")      # (a protected PDF, as EPDF's pdftext)
+    sys.exit(5)
 pages = [l[6:] for l in data.splitlines() if l.startswith("PAGE: ")]
 title = next((l[7:] for l in data.splitlines() if l.startswith("TITLE: ")), "")
 kind = "master-pages" if "/Original" in data else "optimised" if "/AERA" in data else "master"
@@ -390,6 +390,10 @@ class LibraryTest(unittest.TestCase):
             self.lib.scan()
             self.lib.index_waiting()
             self.assertEqual(self.lib.doc("/Locked.pdf")["pages"], None)
+            self.assertEqual(self.lib.doc("/Locked.pdf")["locked"], 1)
+            listed, _ = self.lines(f, "MLSD /")
+            self.assertTrue([l for l in listed if l.endswith(" Locked.pdf") and "AERA.locked=1;" in l], listed)
+            self.assertFalse([l for l in listed if "AERA.locked" in l and not l.endswith(" Locked.pdf")], listed)
             out, resp = self.lines(f, "SITE SEARCH 0 10 vault")
             self.assertEqual((out, resp), ([], "226 found 0"))
             self.assertEqual(self.get(f, "RETR /Locked.pdf"), pdf("the vault plan", extra="LOCKED: d\u00e9j\u00e0-vu\n"))
