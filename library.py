@@ -59,6 +59,9 @@ VARIANT_OPTIONS = ("pages", "pictures", "page_width", "picture_width", "double",
                    "thumbs", "keep")
 
 
+LOCKED = "locked"                # Tools.index: a PDF that needs a password
+
+
 class Watcher:
     """the tree's changes as Linux tells them (inotify, through ctypes:
     standard Python), so that a file dropped into the folder by any means
@@ -160,12 +163,15 @@ class Tools:
         self.aerapdf, self.pdftext, self.pdfedit, self.fonts = aerapdf, pdftext, pdfedit, fonts
 
     def index(self, path):
-        """(pages, kind, title, [each page's text]) of a PDF, or None"""
+        """(pages, kind, title, [each page's text]) of a PDF, LOCKED for one
+        that needs a password (pdftext's exit 5, as aerapdf's), or None"""
         try:
             r = subprocess.run([self.pdftext, "--index", path], stdin=subprocess.DEVNULL, capture_output=True,
                                timeout=600)
         except (OSError, subprocess.SubprocessError):
             return None
+        if r.returncode == 5:
+            return LOCKED
         out = r.stdout.decode("utf-8", "replace")
         head, _, rest = out.partition("\n")
         m = re.match(r"pages (\d+) kind (master|master-pages|optimised)(?: title ?(.*))?$", head)
@@ -215,8 +221,11 @@ class Library:
                     indexed INTEGER DEFAULT 0);
                 CREATE VIRTUAL TABLE IF NOT EXISTS text USING fts5(title, body, doc UNINDEXED, page UNINDEXED);
             """)
-            if "sha" not in [r[1] for r in self.db.execute("PRAGMA table_info(docs)")]:
+            cols = [r[1] for r in self.db.execute("PRAGMA table_info(docs)")]
+            if "sha" not in cols:
                 self.db.execute("ALTER TABLE docs ADD COLUMN sha TEXT")     # (a move known by its contents)
+            if "locked" not in cols:
+                self.db.execute("ALTER TABLE docs ADD COLUMN locked INTEGER DEFAULT 0")   # (needs a password)
             self.db.commit()
         self.changed = threading.Event()
         self.scanned = 0.0
@@ -390,14 +399,14 @@ class Library:
         """the index's row for a path or an id: a dict, or None"""
         with self.lock:
             if doc_id is not None:
-                r = self.db.execute("SELECT id, path, size, mtime, version, pages, title, kind, plain FROM docs "
+                r = self.db.execute("SELECT id, path, size, mtime, version, pages, title, kind, plain, locked FROM docs "
                                     "WHERE id = ?", (doc_id,)).fetchone()
             else:
-                r = self.db.execute("SELECT id, path, size, mtime, version, pages, title, kind, plain FROM docs "
+                r = self.db.execute("SELECT id, path, size, mtime, version, pages, title, kind, plain, locked FROM docs "
                                     "WHERE path = ?", (norm(vpath),)).fetchone()
         if r is None:
             return None
-        return dict(zip(("id", "path", "size", "mtime", "version", "pages", "title", "kind", "plain"), r))
+        return dict(zip(("id", "path", "size", "mtime", "version", "pages", "title", "kind", "plain", "locked"), r))
 
     # ---- the index's text
     def index_one(self, doc):
@@ -414,8 +423,11 @@ class Library:
                 self.db.commit()
             return
         got = self.tools.index(real)
-        if got is None:
-            pages, kind, title, texts = None, kind_by_bytes(real), "", []
+        locked = got == LOCKED
+        if got is None or locked:
+            # (a protected master: indexed by its name alone, no text and no
+            # title from it, AERA.locked=1; decided 1 Dec 2026)
+            pages, kind, title, texts = None, "master" if locked else kind_by_bytes(real), "", []
         else:
             pages, kind, title, texts = got
         with self.lock:
@@ -427,8 +439,8 @@ class Library:
                             (title or posixpath.basename(d["path"]), "", doc))
             self.db.executemany("INSERT INTO text (title, body, doc, page) VALUES ('', ?, ?, ?)",
                                 [(t, doc, i + 1) for i, t in enumerate(texts) if t.strip()])
-            self.db.execute("UPDATE docs SET pages = ?, kind = ?, title = ?, sha = ?, indexed = 1 WHERE id = ?",
-                            (pages, kind, title, sha, doc))
+            self.db.execute("UPDATE docs SET pages = ?, kind = ?, title = ?, sha = ?, locked = ?, indexed = 1 "
+                            "WHERE id = ?", (pages, kind, title, sha, 1 if locked else 0, doc))
             self.db.commit()
 
     def index_waiting(self, stop=None):
@@ -834,7 +846,7 @@ class LibraryCommands:
     # ---- what the Library has
     def lib_FEAT(self, arg):
         # (no MFMT: a file's time is the Pi's, set at each store)
-        self.reply(211, "Features:\n MLSD\n MLST type*;size*;modify*;AERA.id*;AERA.ver*;AERA.pages*;\n SIZE\n MDTM\n"
+        self.reply(211, "Features:\n MLSD\n MLST type*;size*;modify*;AERA.id*;AERA.ver*;AERA.pages*;AERA.locked*;\n SIZE\n MDTM\n"
                         " REST STREAM\n UTF8\n EPSV\n PASV\nEnd")
 
     def lib_MFMT(self, arg):
@@ -858,6 +870,8 @@ class LibraryCommands:
                     facts += ["AERA.id=%d" % d["id"], "AERA.ver=%d" % d["version"]]
                     if d["pages"]:
                         facts.append("AERA.pages=%d" % d["pages"])
+                    if d["locked"]:
+                        facts.append("AERA.locked=1")     # (needs a password: decided 1 Dec 2026)
             out.append((isdir, n, st, ";".join(facts) + "; " + n))
         field, desc = self.order
         key = {"name": lambda e: e[1].casefold(), "modify": lambda e: e[2].st_mtime,
