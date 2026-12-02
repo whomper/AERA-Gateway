@@ -14,15 +14,22 @@ const home = "http://127.0.0.1:" + site + "/";
 
 function fail(why) { console.error("FAIL: " + why); process.exit(1); }
 
-function snapshot(url, cookie) {
+function snapshot(url, cookie, form, from) {
   const headers = {"X-Gateway-Snapshot": "1"};
   if (cookie) headers.Cookie = cookie;
+  if (form) {
+    headers["Content-Type"] = "application/x-www-form-urlencoded";
+    headers["Content-Length"] = Buffer.byteLength(form);
+    headers.Referer = from;
+  }
   return new Promise((ok, no) => {
-    http.get({host: "127.0.0.1", port: port, path: url, headers: headers, timeout: 60000}, r => {
+    const q = http.request({host: "127.0.0.1", port: port, path: url, method: form ? "POST" : "GET",
+                            headers: headers, timeout: 60000}, r => {
       let b = "";
       r.on("data", d => b += d);
       r.on("end", () => ok([r.statusCode, b]));
     }).on("error", no);
+    q.end(form || undefined);
   });
 }
 
@@ -50,6 +57,17 @@ function snapshot(url, cookie) {
     if (status !== 200 || !page.includes("jar[member=the-browsers-own]"))
       fail("the next page carried EWeb's cookies: " + page);
     console.log("ok: after the snapshot the browser holds none of them, its own as it was");
+    // a form through the browser: sent from its page, the page after it back
+    [status, page] = await snapshot(home + "login", "sid=from-eweb",
+                                    "user=a&pass=tea+at+four&token=x%26y", home + "b");
+    const origin = "http://127.0.0.1:" + site;
+    if (status !== 200 || !page.includes("posted[user=a&amp;pass=tea+at+four&amp;token=x%26y] origin[" + origin +
+                                         "] type[application/x-www-form-urlencoded]"))
+      fail("the form didn't go as its page would send it: " + status + " " + page);
+    const after = (await ctx.cookies(home)).map(c => c.name + "=" + c.value).sort();
+    if (JSON.stringify(after) !== JSON.stringify(["member=the-browsers-own", "sid=the-sites-login"]))
+      fail("after the form the browser holds " + JSON.stringify(after));
+    console.log("ok: a form sent from its page by the browser, the site's login kept, EWeb's cookie gone");
   } finally {
     await ctx.close();
   }

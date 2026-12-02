@@ -4,6 +4,7 @@
 PORT, the extension's side on 127.0.0.1:8281 (where webgate-ext asks),
 and a site on SITE whose page shows its cookies by script and notes the
 Cookie headers it was sent. Usage: serve.py GATEWAY_DIR WORK PORT SITE"""
+import html
 import http.server
 import os
 import sys
@@ -29,6 +30,21 @@ class Site(http.server.BaseHTTPRequestHandler):
              b'document.getElementById("p").textContent = "jar[" + document.cookie + "]"</script>')
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_POST(self):
+        """a login: what came, and from where; the site's own cookie set"""
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        heard.write("POST %s %s\n" % (self.path, self.headers.get("Cookie")))
+        heard.flush()
+        b = ("<!DOCTYPE html><title>In</title><p>posted[%s] origin[%s] type[%s]" % (
+            html.escape(body), html.escape(self.headers.get("Origin") or ""),
+            html.escape(self.headers.get("Content-Type") or ""))).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Set-Cookie", "sid=the-sites-login; Path=/; Max-Age=3600")
         self.send_header("Content-Length", str(len(b)))
         self.end_headers()
         self.wfile.write(b)

@@ -3,8 +3,8 @@
 # Copyright (C) 2026 AERA | Erez Yaary
 # webgate and webgate-ext through a real headless Chromium (Playwright):
 # EWeb's cookies handed over with a snapshot reach only that page, never
-# Cloudflare's, never stay in the browser, never in the log (decided
-# 2 Dec 2026).
+# Cloudflare's, never stay in the browser, never in the log; a form sent
+# through the browser from its own page (decided 2 Dec 2026).
 #
 #   tests/webgate-browser.sh      (needs node with playwright; uses 127.0.0.1:8281)
 set -e
@@ -22,5 +22,7 @@ until grep -q READY "$work/serve.log"; do
 done
 node "$here/webgate-browser/browse.js" "$work/profile" "$port" "$site"
 grep -q "snapshot" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no snapshot" >&2; exit 1; }
-! grep -q "tea-at-four\|member" "$work/serve.log" || { echo "FAIL: a cookie is in webgate's log" >&2; exit 1; }
-echo "ok: webgate's log names no cookie"
+grep -q "a form, through the browser" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no form" >&2; exit 1; }
+! grep -q "tea\|member\|sid\|user=\|login" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: a cookie, a field or a path is in webgate's log" >&2; exit 1; }
+grep -q "^POST /login .*sid=from-eweb$" "$work/site-heard.txt" || { cat "$work/site-heard.txt"; echo "FAIL: the form didn't carry EWeb's cookie" >&2; exit 1; }
+echo "ok: webgate's log names no cookie, field or path"

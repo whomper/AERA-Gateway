@@ -581,10 +581,27 @@ before it opens it, so a site EWeb is logged in to is logged in there too
 (decided 2 Dec 2026). They are session cookies, never written to the
 browser's profile, and once the snapshot is sent they are taken out again.
 One by the name of a cookie the browser already has for that address is
-left out: the browser's own is never replaced. Cloudflare's own cookies (`cf_clearance`, `__cf_bm`,
-`__cflb`, `cf_chl_*`) are left out: the browser passes the check itself.
-Nothing of the browser's cookies comes back to EWeb, and webgate logs no
-cookie.
+left out: the browser's own is never replaced. Cloudflare's own cookies
+(`cf_clearance`, `__cf_bm`, `__cflb`, `cf_chl_*`) are left out: the
+browser passes the check itself. Nothing of the browser's cookies comes
+back to EWeb, and webgate logs no cookie.
+
+A form goes through the browser too (decided 2 Dec 2026):
+
+```
+POST https://example.org/login HTTP/1.1
+X-Gateway-Snapshot: 1
+Content-Type: application/x-www-form-urlencoded
+Referer: https://example.org/forum/
+```
+
+The browser opens the page the form is on (the `Referer`) if it isn't the
+one shown, sends the fields from it as a form of that page would (so the
+site's own checks see its page), and the page after it comes back as a
+snapshot, as above. The cookies the site sets then (a login) stay in the
+browser, and none come back to EWeb. Any other POST (multipart, or one
+without a `Referer`) goes the plain way. The log says "a form, through the
+browser" and the site, never the fields.
 
 #### Cloudflare's check (`--browser`)
 
