@@ -388,13 +388,13 @@ class LibraryTest(unittest.TestCase):
             self.assertEqual((out, resp), ([], "226 found 0"))
             self.assertEqual(self.get(f, "RETR /Locked.pdf"), pdf("the vault plan", extra="LOCKED: d\u00e9j\u00e0-vu\n"))
             f.sendcmd("SITE VARIANT pages=mono")
-            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "535 the PDF needs a password")
+            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "450 the PDF needs a password")
             wrong = base64.b64encode(b"not-the-one").decode()
             right = base64.b64encode("d\u00e9j\u00e0-vu".encode()).decode()
             self.assertEqual(f.sendcmd("SITE VARIANT password=" + wrong), "200 variant set")
-            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "535 the PDF needs a password")
+            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "450 the PDF needs a password")
             # the password is for one PREPARE: the next without it is refused again
-            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "535 the PDF needs a password")
+            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "450 the PDF needs a password")
             f.sendcmd("SITE VARIANT password=" + right)
             final = self.ask(f, "SITE PREPARE /Locked.pdf")[1]
             self.assertTrue(final.startswith("200 ready"), final)
@@ -405,14 +405,24 @@ class LibraryTest(unittest.TestCase):
             self.assertEqual(os.listdir(os.path.join(self.root, ".aera", "variants")), [])
             with self.assertRaises(ftplib.error_temp):
                 self.get(f, "RETR /Locked.pdf")
-            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "535 the PDF needs a password")
-            with self.assertRaises(ftplib.error_perm) as e:
-                f.sendcmd("SITE VARIANT password=*not*")
-            self.assertEqual(str(e.exception), "501 the password isn't Base64")
+            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "450 the PDF needs a password")
+            # in pieces, joined at PREPARE
+            self.assertEqual(f.sendcmd("SITE VARIANT password=" + right[:4]), "200 variant set")
+            self.assertEqual(f.sendcmd("SITE VARIANT password=" + right[4:]), "200 variant set")
+            self.assertTrue(self.ask(f, "SITE PREPARE /Locked.pdf")[1].startswith("200 ready"))
+            self.get(f, "RETR /Locked.pdf")
+            # dropped at RESET
+            f.sendcmd("SITE VARIANT password=" + right)
+            f.sendcmd("SITE VARIANT RESET")
+            f.sendcmd("SITE VARIANT pages=mono")
+            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "450 the PDF needs a password")
+            f.sendcmd("SITE VARIANT password=*not*")
+            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "501 the password isn't Base64")
+            self.assertEqual(self.ask(f, "SITE PREPARE /Locked.pdf")[1], "450 the PDF needs a password")
             f.quit()
         log = "\n".join(said)
         self.assertIn("SITE", log)
-        for x in (right, wrong, "d\u00e9j\u00e0", "not-the-one", "password="):
+        for x in (right, right[:4], right[4:], wrong, "d\u00e9j\u00e0", "not-the-one", "password=", "*not*"):
             self.assertNotIn(x, log)
 
     def test_a_protected_variant_left_unsent_is_removed(self):

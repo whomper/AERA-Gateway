@@ -399,9 +399,10 @@ sudo aera-gateway install ftp --no-library
 - **A password-protected PDF** (decided 1 Dec 2026) is stored as it is and
   not indexed: its text can't be read without the password, and the Pi
   never keeps one. Its variant is made only when the Atari gives the
-  password, `SITE VARIANT password=BASE64` as the variant's last line, for
-  the next PREPARE alone; without it or with a wrong one,
-  `535 the PDF needs a password`. aerapdf has it as pdfgate gives it, and
+  password, `SITE VARIANT password=BASE64` as the variant's last lines
+  (pieces of 480 characters at most, joined), for the next PREPARE alone,
+  dropped at RESET and at the session's end; without it or with a wrong one,
+  `450 the PDF needs a password`. aerapdf has it as pdfgate gives it, and
   eftpgate logs the command word alone. That variant has no password, so
   it isn't kept in the cache: it is sent once and removed (or removed when
   the session ends).

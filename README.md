@@ -46,6 +46,15 @@ nano compose.yml && docker compose up -d
 `GATEWAY_IP` is the Gateway's address on your home network, `ATARI_IP` the
 Atari's; each Atari program takes `GATEWAY_IP` and its service's port.
 
+With `install web --browser`, EWeb can open a page in the Gateway's own
+Chromium (View > Through the Gateway's browser): for sites behind
+Cloudflare's check, and for logging in to them. **A login made through it,
+by a form sent from EWeb or in live view, stays in that browser on the Pi**
+until you sign out on the site or the browser's profile is cleared. The
+cookies EWeb hands it for a page are used for that page only and never
+kept, and the Gateway's log never names a page's address, a form's fields
+or a cookie.
+
 ## Documentation
 
 - [gateway/README.md](gateway/README.md): setting up each service, the Atari programs' settings, when something doesn't work
