@@ -371,8 +371,17 @@ sudo aera-gateway install ftp --no-library
 
 - **The folder** is a folder of the Pi's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
-  the install makes it eftpgate's. Files copied in by other means are
-  found at each login and every few minutes. A NAS or USB share is a
+  the install makes it eftpgate's. Files and folders copied in by other
+  means are added within seconds (Linux's inotify; every 50 s where there
+  is none), and at eftpgate's start for anything missed: a file still
+  being copied once its size and time have held still for 5 s; one moved
+  or renamed keeps its id when its contents are the same. What a PC or a
+  Mac leaves behind (names starting with a dot, `Thumbs.db`,
+  `desktop.ini`) is neither listed nor indexed (decided 2 Dec 2026).
+- **Names** (decided 2 Dec 2026): up to 127 characters of UTF-8, Hebrew
+  included, kept as given by STOR, MKD and RNTO; `\ / : * ? " < > |` and
+  control characters are refused (`553 a name can't have ...`, `553 a name
+  of 127 characters at most`), so that a PC or a Mac can take every name. A NAS or USB share is a
   separate decision (packages on the Pi).
 - **The password**, if any, is asked (twice at a terminal; a script gives
   it on stdin), 8 characters or more. It is kept only as a salted
