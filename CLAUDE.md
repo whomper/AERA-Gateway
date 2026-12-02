@@ -76,7 +76,9 @@ sessions stay as they are.)
   paramiko pyftpdlib pyopenssl). CI runs `tests/systemd.sh` for real; run it
   yourself only on a throwaway computer. A change to the dashboard's admin
   pages also passes `tests/admin-browser.sh`, a real Chromium through them
-  (CI's admin-browser job; decided 29 Nov 2026). A change to the docs alone
+  (CI's admin-browser job; decided 29 Nov 2026), and a change to webgate-ext
+  passes `tests/webgate-browser.sh`, the same Chromium with the extension (2 Dec
+  2026). A change to the docs alone
   (README, docs/, CLAUDE.md) takes the short path: pushed once it reads
   right, without the test runs (guidelines 1.2).
 - **Only formal releases leave the build machine.** The owner gets vX.Y

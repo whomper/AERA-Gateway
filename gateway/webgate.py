@@ -131,7 +131,9 @@ EWeb's design rules that out).
 EWeb's cookies (--browser, decided 2 Dec 2026): a snapshot request's
 Cookie header (EWeb's cookies for that address) goes to the browser with
 the address, and webgate-ext sets each pair for the page's host before
-it opens it, so a site EWeb is logged in to is logged in there too.
+it opens it, so a site EWeb is logged in to is logged in there too; as
+session cookies, taken out again once the snapshot is sent (the
+browser's own of that name put back): none stays in the browser.
 Cloudflare's own (cf_clearance, __cf_bm, __cflb, cf_chl_*) are left
 out: the browser passes the check itself. Nothing of the browser's
 cookies comes back to EWeb, and no cookie is logged.
