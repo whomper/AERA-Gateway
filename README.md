@@ -2,24 +2,29 @@
 
 <img src="docs/icon.png" width="96" align="right" alt="AERA-Gateway icon: an Atari ST, a Raspberry Pi and the cloud, connected">
 
-The Gateway is the Raspberry Pi side of the AERA Atari programs: the
-services that give an Atari (ST, STE, TT, Falcon; TOS or MagiC, STinG)
-modern mail, calendars, contacts, file transfer, the web, PDFs,
-translation, web radio and Claude, and one program, `aera-gateway`, that
-sets them up, keeps them up to date and says how they are.
+The Gateway is the Raspberry Pi side of the AERA Atari programs. It gives
+an Atari (ST, STE, TT, Falcon or FireBee; TOS or MagiC; STinG, and
+MiNTnet for EWeb, EPlay and EUpdate) what the modern internet asks of a
+computer: mail, calendars and contacts from today's providers, FTPS and
+SFTP, the web with its scripts and its Cloudflare checks, PDFs made for
+the Atari's own screen, translation on the Pi itself, web radio, Claude,
+and updates for the AERA programs on an ST that can't reach GitHub. One
+program, `aera-gateway`, sets it all up and keeps it up to date, and a
+dashboard on your Mac or PC shows what runs and, with its admin pages,
+changes it.
 
 | Service     | For                 | Port(s) on the Gateway           | What it does                                       |
 |-------------|---------------------|----------------------------------|----------------------------------------------------|
-| `mail`      | EMail               | 143 IMAP, 587 SMTP, 110 POP3     | plain mail in, TLS to your mail provider           |
-| `dav`       | ECal and EContact   | 8180                             | HTTPS to CalDAV, CardDAV and calendar feeds, feeds trimmed |
-| `ftp`       | EFTP, EPDF          | 2121, and 30000-30099 for data; 445 for the Library's share | plain FTP in, FTPS or SFTP to the server; the Library, and with `--share` its folder for the PCs and Macs at home |
-| `web`       | EWeb                | 8280                             | HTTP and HTTPS to any web site; pictures made smaller or as the Atari's pens, scripts compiled, pages translated, snapshots in the Gateway's browser |
-| `pdf`       | EConvert and EPDF   | 8380                             | PDFs converted (and translated) on the Gateway     |
-| `translate` | EMail, EWeb, EPDF   | 8480                             | text translated on the Gateway by a local engine   |
-| `radio`     | EPlay               | 8580                             | web radio (MP3, AAC, Ogg, HLS) sent to the Atari as MP3, with titles, covers, logos and a station search |
-| `update`    | EUpdate             | 8680                             | GitHub's releases and their files for an ST: HTTPS to GitHub alone |
-| `claude`    | ClaudeST            | 2323                             | HTTPS to claude.ai or the Anthropic API            |
-| `dash`      | your Mac or PC      | 8888, and 8889 for its admin pages | a dashboard: services, connections, settings; with `--password`, each service's log and settings, changed from the browser |
+| `mail`      | EMail               | 143 IMAP, 587 SMTP, 110 POP3     | your mail provider's TLS, for the Atari's plain mail |
+| `dav`       | ECal and EContact   | 8180                             | CalDAV, CardDAV and calendar feeds over HTTPS, trimmed to what the Atari needs |
+| `ftp`       | EFTP, EPDF          | 2121, and 30000-30099 for data; from 1.70, 445 for the Library's share | FTPS and SFTP servers for the Atari's plain FTP; from 1.70, the Library: the family's documents on the Pi, searchable, sent to the Atari optimised, and shared with the PCs and Macs at home |
+| `web`       | EWeb                | 8280                             | any web site over HTTPS: pictures in the Atari's own pens, scripts compiled for EWeb, pages translated, and the Gateway's own browser for sites behind Cloudflare's check (from 1.70, with EWeb's logins and forms) |
+| `pdf`       | EConvert and EPDF   | 8380                             | PDFs converted on the Gateway as EConvert does on a Falcon: pages in the Atari's own colours (256 pens), page previews, the original pages kept on request, translated; from 1.70, password-protected ones too |
+| `translate` | EMail, EWeb, EPDF   | 8480                             | text translated on the Pi by a local engine: nothing leaves your home |
+| `radio`     | EPlay               | 8580                             | web radio (MP3, AAC, Ogg, HLS) as MP3 for the Atari, with titles, covers, logos and a station search |
+| `update`    | EUpdate             | 8680                             | the AERA programs' updates for an ST: GitHub's releases and their files, over HTTPS to GitHub alone |
+| `claude`    | ClaudeST            | 2323                             | Claude on the Atari, over HTTPS to claude.ai or the Anthropic API |
+| `dash`      | your Mac or PC      | 8888, and 8889 for its admin pages | a dashboard: what runs, who is connected, the settings; with `--password`, each service's log and settings changed from the browser |
 
 ## Install
 
@@ -46,21 +51,21 @@ nano compose.yml && docker compose up -d
 `GATEWAY_IP` is the Gateway's address on your home network, `ATARI_IP` the
 Atari's; each Atari program takes `GATEWAY_IP` and its service's port.
 
-With `install ftp --library /srv/library --share`, the Library's folder is
-also shared with the PCs and Macs at home, as `\\GATEWAY_IP\Library`
-(Windows) or `smb://GATEWAY_IP/Library` (Mac), by Samba. **The share has
-no password: anyone on the home network can open and change the
-Library through it.** Files copied in show on the Atari within a minute.
-`--no-share` takes the share off again.
+From 1.70, with `install ftp --library /srv/library --share`, the
+Library's folder is also shared with the PCs and Macs at home, as
+`\\GATEWAY_IP\Library` (Windows) or `smb://GATEWAY_IP/Library` (Mac), by
+Samba. **The share has no password: anyone on the home network can open
+and change the Library through it.** Files copied in show on the Atari
+within a minute. `--no-share` takes the share off again.
 
 With `install web --browser`, EWeb can open a page in the Gateway's own
 Chromium (View > Through the Gateway's browser): for sites behind
 Cloudflare's check, and for logging in to them. **A login made through it,
-by a form sent from EWeb or in live view, stays in that browser on the Pi**
-until you sign out on the site or the browser's profile is cleared. The
-cookies EWeb hands it for a page are used for that page only and never
-kept, and the Gateway's log never names a page's address, a form's fields
-or a cookie.
+in live view or, from 1.70, by a form sent from EWeb, stays in that
+browser on the Pi** until you sign out on the site or the browser's
+profile is cleared. From 1.70, the cookies EWeb hands it for a page are
+used for that page only and never kept. The Gateway's log never names a
+page's address, a form's fields or a cookie.
 
 ## Documentation
 
