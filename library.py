@@ -544,7 +544,7 @@ class Library:
             except OSError:
                 pass
             if p.returncode == 5:
-                raise LibError(535, "the PDF needs a password")
+                raise LibError(450, "the PDF needs a password")
             raise LibError(451, "aerapdf: %s" % (said[:200] or "it stopped"))
         os.replace(tmp, out)
         if once:
@@ -796,23 +796,23 @@ class LibraryCommands:
     def site_VARIANT(self, arg):
         if arg.strip().upper() == "RESET":
             self.variant = {}
+            wipe(self.password)
+            self.password = None
             self.lib_unprepare()
             self.reply(200, "variant original")
             return
         for part in arg.strip().split("&"):
             k, eq, v = part.partition("=")
             if eq and k == "password":
-                # a protected master's password (decided 1 Dec 2026): its own
-                # line, the variant's last, for the next PREPARE alone; never
+                # a protected master's password (decided 1 Dec 2026): Base64
+                # in lines of their own, the variant's last, pieces of 480
+                # at most joined (EFTP's review); held apart from the
+                # variant's options, for the next PREPARE alone; never
                 # logged or echoed (eftpgate logs the command word only)
-                wipe(self.password)
-                try:
-                    self.password = bytearray(binascii.a2b_base64(v.strip().encode("ascii")))
-                except (binascii.Error, UnicodeEncodeError):
-                    self.password = None
-                    raise LibError(501, "the password isn't Base64")
-                finally:
-                    del v
+                if self.password is None:
+                    self.password = bytearray()
+                self.password += v.strip().encode("ascii", "replace")
+                del v
                 continue
             if not eq or k not in VARIANT_OPTIONS:
                 raise LibError(501, "no option %s" % k[:20])
@@ -836,10 +836,17 @@ class LibraryCommands:
         self.reply(226, "found %d" % total)
 
     def site_PREPARE(self, arg):
-        password, self.password = self.password, None       # (this PREPARE's alone)
+        b64, self.password = self.password, None            # (this PREPARE's alone)
+        password = None
         try:
+            if b64 is not None:
+                try:
+                    password = bytearray(binascii.a2b_base64(bytes(b64)))
+                except binascii.Error:
+                    raise LibError(501, "the password isn't Base64") from None
             self.lib_prepare(arg, password)
         finally:
+            wipe(b64)
             wipe(password)
 
     def lib_prepare(self, arg, password):
