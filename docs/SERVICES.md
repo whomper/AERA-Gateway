@@ -396,6 +396,15 @@ sudo aera-gateway install ftp --no-library
   (decided 1 Dec 2026): listed as any file, without the AERA facts, never
   indexed, searched or made into variants. `--library-other refuse`
   refuses it instead (`553 the Library keeps PDFs`).
+- **A password-protected PDF** (decided 1 Dec 2026) is stored as it is and
+  not indexed: its text can't be read without the password, and the Pi
+  never keeps one. Its variant is made only when the Atari gives the
+  password, `SITE VARIANT password=BASE64` as the variant's last line, for
+  the next PREPARE alone; without it or with a wrong one,
+  `535 the PDF needs a password`. aerapdf has it as pdfgate gives it, and
+  eftpgate logs the command word alone. That variant has no password, so
+  it isn't kept in the cache: it is sent once and removed (or removed when
+  the session ends).
 - **Log (7.3):** who logged in and what was done (stored, prepared,
   searched, moved to the trash), never a path, a name or the words
   searched for.
@@ -759,6 +768,15 @@ every few seconds (`0/1000` while waiting), and then the answer.
 
 `GET /version` answers `aerapdf EPDF_COMMIT`: which converter answers.
 
+A password-protected PDF (decided 1 Dec 2026; EPDF's
+[docs/PI-GATEWAY.md](https://github.com/whomper/EPDF/blob/main/docs/PI-GATEWAY.md)):
+its password comes as `X-PDF-Password: BASE64` (its UTF-8 bytes), never
+in the query. pdfgate hands it to aerapdf through an inherited pipe
+(`--password-fd N`), never on its command line or in its environment, wipes
+its copy once aerapdf has it and again at the request's end, and never logs
+it or anything about it. The converted copy has no password. It needs an
+aerapdf with `--password-fd` (EPDF's next release).
+
 ### Answers
 
 200 `application/pdf` with the converted PDF. With `translate`, also
@@ -777,6 +795,8 @@ the conversion's time didn't reach comes untranslated.
 | 411 | `pdfgate: no length` | no Content-Length |
 | 413 | `pdfgate: the PDF is over 64 MB` | too big |
 | 415 | `pdfgate: not a PDF` | it doesn't start `%PDF-` |
+| 400 | `pdfgate: the password isn't Base64` | `X-PDF-Password` isn't Base64 |
+| 401 | `pdfgate: the PDF needs a password` | a protected PDF without its password, or with a wrong one |
 | 503 | `pdfgate: no aerapdf` | the converter isn't there |
 | 504 | `pdfgate: the PDF took over 600 s` | too long |
 | 422 | `pdfgate: no translation from LANG into CODE` | that pair of languages isn't installed |
