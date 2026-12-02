@@ -78,6 +78,11 @@ async function next() {
             await chrome.tabs.sendMessage(tab.id, {snapshot_now: true}).catch(() => {});
         } else {
           wanted = w;
+          // EWeb's cookies for this address (webgate leaves Cloudflare's
+          // out), for the page's host, before it opens (2 Dec 2026)
+          for (const c of w.cookies || [])
+            await chrome.cookies.set({url: w.url, name: c.name, value: c.value, path: "/",
+                                      secure: w.url.startsWith("https:")}).catch(() => {});
           if (tab)
             await chrome.tabs.update(tab.id, {url: w.url});
           else
