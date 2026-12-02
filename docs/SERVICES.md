@@ -414,7 +414,10 @@ sudo aera-gateway install ftp --no-library
 - **Storing:** a store lands in `.aera/incoming` and is renamed into
   place only when whole, after checking the version it was based on
   (`450 changed elsewhere N`). SITE EDIT builds the new master from the
-  listed pages with pdfedit. Deleted documents and folders go to
+  listed pages with pdfedit; to a name with no document and `SITE BASE 0`,
+  it builds a new one from the listed masters' pages (an edit saved under a
+  new name, decided 2 Dec 2026: never from the Atari's variant), the
+  originals unchanged. Deleted documents and folders go to
   `.aera/trash`. A file that isn't a PDF is kept as a plain file
   (decided 1 Dec 2026): listed as any file, without the AERA facts, never
   indexed, searched or made into variants. `--library-other refuse`
