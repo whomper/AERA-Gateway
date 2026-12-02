@@ -916,6 +916,11 @@ class LibraryCommands:
             raise LibError(553, "a name of %d characters at most" % NAME_MOST)
         if name in ("", ".", ".."):
             raise LibError(553, "no name")
+        # (what the Library neither lists nor indexes: never accepted, so nothing goes in unseen)
+        if name.startswith("."):
+            raise LibError(553, "a name can't start with a dot")
+        if LITTER.match(name):
+            raise LibError(553, "that name is the system's")
 
     def lib_MKD(self, arg):
         vp = self.path(arg)

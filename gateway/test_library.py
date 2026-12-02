@@ -575,6 +575,17 @@ class LibraryTest(unittest.TestCase):
         with self.assertRaises(ftplib.error_perm) as e:
             self.store(f, "/" + "x" * 124 + ".pdf", pdf("x"))
         self.assertEqual(str(e.exception), "553 a name of 127 characters at most")
+        # what the Library neither lists nor indexes can't go in either (EFTP's review)
+        with self.assertRaises(ftplib.error_perm) as e:
+            self.store(f, "/.hidden.pdf", pdf("x"))
+        self.assertEqual(str(e.exception), "553 a name can't start with a dot")
+        for n in ("Thumbs.db", "desktop.ini", "THUMBS.DB"):
+            with self.assertRaises(ftplib.error_perm) as e:
+                f.sendcmd("MKD /" + n)
+            self.assertEqual(str(e.exception), "553 that name is the system's", n)
+        f.sendcmd("RNFR /Letter.pdf")
+        with self.assertRaises(ftplib.error_perm):
+            f.sendcmd("RNTO /.Letter.pdf")
         f.sendcmd("RNFR /Letter.pdf")
         with self.assertRaises(ftplib.error_perm):
             f.sendcmd("RNTO /Letter:2.pdf")

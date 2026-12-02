@@ -393,7 +393,9 @@ sudo aera-gateway install ftp --no-library
 - **Names** (decided 2 Dec 2026): up to 127 characters of UTF-8, Hebrew
   included, kept as given by STOR, MKD and RNTO; `\ / : * ? " < > |` and
   control characters are refused (`553 a name can't have ...`, `553 a name
-  of 127 characters at most`), so that a PC or a Mac can take every name. A NAS or USB share is a
+  of 127 characters at most`), so that a PC or a Mac can take every name;
+  so is a name the Library wouldn't list (`553 a name can't start with a
+  dot`, `553 that name is the system's` for `Thumbs.db` and `desktop.ini`). A NAS or USB share is a
   separate decision (packages on the Pi).
 - **The password**, if any, is asked (twice at a terminal; a script gives
   it on stdin), 8 characters or more. It is kept only as a salted
