@@ -366,9 +366,21 @@ reviewed by EFTP, eftpgate's owner. A relayed login works as before.
 ```
 sudo aera-gateway install pdf                       (the converter and its tools, first)
 sudo aera-gateway install ftp --library /srv/library [--library-password]
+sudo aera-gateway install ftp --library /srv/library --share     (also shared with the PCs and Macs at home)
 sudo aera-gateway install ftp --no-library
 ```
 
+- **The share** (`--share`, decided 2 Dec 2026; `--no-share` takes it off,
+  as does `remove ftp`; an update keeps it): Samba shares the folder as
+  `Library` with the PCs and Macs at home, **without a password: anyone on
+  the home network can open and change it**. Guests only, read and write;
+  the home network's addresses only (not `--allow`, which names the
+  Atari), on the Pi's home interface only, SMB2 or newer, port 445; no
+  other share (no home folders, no printers); `.aera` never through it.
+  While shared, the folder belongs to the user `aera-library` (the share's
+  guest), eftpgate is in its group, and each can change what the other
+  made. Samba's own settings, if it had any, are kept in
+  `/etc/samba/smb.conf.before-aera` and come back with `--no-share`.
 - **The folder** is a folder of the Pi's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
   the install makes it eftpgate's. Files and folders copied in by other

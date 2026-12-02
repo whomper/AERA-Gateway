@@ -398,6 +398,74 @@ journalctl -u eftpgate --no-pager | grep -q "logged in to the Library" || fail "
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with the Library"; }
 unit_has eftpgate "--library /srv/library --library-password-file /etc/aera-gateway/library-password$"
 running eftpgate
+echo "== the Library shared by Samba (install ftp --share; decided 2 Dec 2026)"
+"$GW/aera-gateway" install ftp --share > "$W/share.out" 2>&1 || { cat "$W/share.out"; fail "install ftp --share"; }
+grep -q "anyone on the home" "$W/share.out" || fail "--share didn't say who may change the Library"
+systemctl is-active --quiet smbd || fail "smbd isn't running"
+listens 445
+testparm -s 2>/dev/null | grep -q "^\[Library\]" || fail "no [Library] in Samba's settings"
+! testparm -s 2>/dev/null | grep -q "^\[homes\]\|^\[printers\]" || fail "another share than the Library"
+[ "$(stat -c %U /srv/library)" = aera-library ] || fail "the folder isn't the share's"
+id -nG eftpgate | grep -qw aera-library || fail "eftpgate isn't in the share's group"
+command -v smbclient >/dev/null || { apt-get update -qq && apt-get install -y -qq smbclient >/dev/null; }
+python3 "$GW/../tests/pdf/small-pdf.py" "$W/Dropped.pdf" 2
+smbclient //127.0.0.1/Library -N -m SMB3 -c "mkdir Shared; put $W/Dropped.pdf Shared/Dropped.pdf" \
+  > "$W/smb.out" 2>&1 || { cat "$W/smb.out"; fail "a guest couldn't write to the share"; }
+! smbclient //127.0.0.1/Library -N -m NT1 -c ls > /dev/null 2>&1 || fail "SMB1 let in"
+! smbclient //127.0.0.1/Library -N -c "ls .aera/*" 2>/dev/null | grep -q "variants" || fail "the share shows .aera"
+python3 - <<'PY'
+import ftplib, re, time
+def look():
+    f = ftplib.FTP()
+    f.connect("127.0.0.1", 2121, timeout=60)
+    f.login("library", "tea at four")
+    rows = []
+    f.retrlines("MLSD /Shared", rows.append)
+    found = []
+    f.retrlines("SITE SEARCH 0 50 Gateway converts", found.append)
+    f.quit()
+    return [r for r in rows if r.endswith(" Dropped.pdf") or r.endswith(" Moved.pdf")], found
+for _ in range(60):             # within a minute
+    rows, found = look()
+    if rows and "AERA.id=" in rows[0] and found:
+        break
+    time.sleep(1)
+else:
+    raise SystemExit("FAIL: a file written through the share wasn't in the Library within a minute: %r" % rows)
+doc = re.search(r"AERA\.id=(\d+)", rows[0]).group(1)
+assert any(r.endswith("\t/Shared/Dropped.pdf") for r in found), found
+open("/tmp/aera-share-doc", "w").write(doc)
+print("ok: written through the share, in MLSD and SITE SEARCH within a minute")
+PY
+smbclient //127.0.0.1/Library -N -c "rename Shared/Dropped.pdf Shared/Moved.pdf" > /dev/null || fail "rename over the share"
+python3 - <<'PY'
+import ftplib, re, time
+doc = open("/tmp/aera-share-doc").read()
+for _ in range(60):
+    f = ftplib.FTP()
+    f.connect("127.0.0.1", 2121, timeout=60)
+    f.login("library", "tea at four")
+    rows = []
+    f.retrlines("MLSD /Shared", rows.append)
+    f.quit()
+    moved = [r for r in rows if r.endswith(" Moved.pdf") and "AERA.id=" in r]
+    if moved:
+        break
+    time.sleep(1)
+else:
+    raise SystemExit("FAIL: the renamed file isn't in the Library")
+assert "AERA.id=%s;" % doc in moved[0], (doc, moved)
+print("ok: renamed through the share, the same AERA.id")
+PY
+rm -f /tmp/aera-share-doc
+! journalctl -u eftpgate --no-pager | grep -qi "dropped\|moved\.pdf\|/Shared" || fail "a shared file's name is in the journal"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with the share"; }
+grep -q "^\[Library\]" /etc/samba/smb.conf || fail "an update took the share off"
+systemctl is-active --quiet smbd || fail "smbd isn't running after an update"
+"$GW/aera-gateway" install ftp --no-share > /dev/null
+[ ! -e /etc/samba/smb.conf ] || ! grep -q "^\[Library\]" /etc/samba/smb.conf || fail "--no-share left the share"
+! systemctl is-active --quiet smbd || fail "--no-share left smbd running"
+ok "the Library's share"
 "$GW/aera-gateway" install ftp --no-library > /dev/null
 [ ! -e /etc/aera-gateway/library-password ] || fail "--no-library left the password"
 [ -e /srv/library/.aera ] || fail "--no-library took the documents"
