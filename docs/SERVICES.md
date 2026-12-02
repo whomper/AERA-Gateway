@@ -402,7 +402,7 @@ sudo aera-gateway install ftp --no-library
   password, `SITE VARIANT password=BASE64` as the variant's last lines
   (pieces of 480 characters at most, joined), for the next PREPARE alone,
   dropped at RESET and at the session's end; without it or with a wrong one,
-  `535 the PDF needs a password`. aerapdf has it as pdfgate gives it, and
+  `450 the PDF needs a password`. aerapdf has it as pdfgate gives it, and
   eftpgate logs the command word alone. That variant has no password, so
   it isn't kept in the cache: it is sent once and removed (or removed when
   the session ends).

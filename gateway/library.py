@@ -544,7 +544,7 @@ class Library:
             except OSError:
                 pass
             if p.returncode == 5:
-                raise LibError(535, "the PDF needs a password")
+                raise LibError(450, "the PDF needs a password")
             raise LibError(451, "aerapdf: %s" % (said[:200] or "it stopped"))
         os.replace(tmp, out)
         if once:
