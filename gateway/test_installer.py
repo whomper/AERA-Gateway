@@ -613,9 +613,11 @@ class DavFtpTest(Base):
         self.assertEqual(self.run_ag("update"), 0, self.err)
         self.assertTrue(self.pi.read("/etc/samba/smb.conf").startswith(ag.Ftp.SMB_MARK))
         self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
-        # off: Samba's own settings back
+        # off: Samba's own settings back, and Samba, which came with the share, stopped
+        self.pi.cmds.clear()
         self.assertEqual(self.run_ag("install", "ftp", "--no-share"), 0, self.err)
         self.assertEqual(self.pi.read("/etc/samba/smb.conf"), "[global]\n   workgroup = MINE\n")
+        self.assertIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
         self.assertFalse(self.pi.exists("/etc/samba/smb.conf.before-aera"))
         self.assertIn("--library /srv/library", self.execstart("eftpgate"))
         self.assertIn(("chown", "-R", "eftpgate:eftpgate", self.pi.path("/srv/library")), self.pi.cmds)
@@ -630,6 +632,16 @@ class DavFtpTest(Base):
         self.assertEqual(self.run_ag("install", "ftp", "--library", "/srv/library", "--share"), 0, self.err)
         self.assertEqual(self.run_ag("install", "ftp", "--no-library"), 0, self.err)
         self.assertIsNone(self.pi.read("/etc/samba/smb.conf"))
+        # a Samba of the Pi's own (not installed for the share): its settings back, and it goes on
+        self.pi.remove(ag.Ftp.SMB_OURS)
+        self.pi.programs.add("smbd")
+        self.pi.write("/etc/samba/smb.conf", "[global]\n   workgroup = MINE\n[Music]\n   path = /srv/music\n")
+        self.assertEqual(self.run_ag("install", "ftp", "--library", "/srv/library", "--share"), 0, self.err)
+        self.pi.cmds.clear()
+        self.assertEqual(self.run_ag("install", "ftp", "--no-share"), 0, self.err)
+        self.assertIn("[Music]", self.pi.read("/etc/samba/smb.conf"))
+        self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
+        self.assertNotIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
 
     def test_ftp_fresh_and_firewall(self):
         self.pi.ufw = True
