@@ -50,6 +50,9 @@ if "--fail" in os.environ.get("LIB_AERAPDF", ""):
     sys.exit(1)
 src, dst = a[-2], a[-1]
 data = open(src, "rb").read()
+if "--password-fd" in a and b"OLD" in data:
+    sys.stderr.write("econvert: %s?\n" % src)     # (an aerapdf before --password-fd)
+    sys.exit(2)
 if b"LOCKED: " in data:
     # a protected PDF: its password after LOCKED:, through --password-fd only
     want = data.split(b"LOCKED: ", 1)[1].split(b"\n", 1)[0]
@@ -439,6 +442,18 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual(f.sendcmd("SITE VARIANT password=" + b64[:480]), "200 variant set")
         self.assertEqual(f.sendcmd("SITE VARIANT password=" + b64[480:]), "200 variant set")
         self.assertTrue(self.ask(f, "SITE PREPARE /Long.pdf")[1].startswith("200 ready"))
+
+    def test_a_password_with_an_aerapdf_before_it(self):
+        """an aerapdf without --password-fd (EPDF 2.51's): 450, as for a
+        wrong password, and nothing left in the cache"""
+        import base64
+        self.put("Old.pdf", pdf("plan", extra="OLD\n"))
+        self.lib.scan()
+        f = self.ftp()
+        f.sendcmd("SITE VARIANT pages=mono")
+        f.sendcmd("SITE VARIANT password=" + base64.b64encode(b"q7-zebra").decode())
+        self.assertEqual(self.ask(f, "SITE PREPARE /Old.pdf")[1], "450 the PDF needs a password")
+        self.assertEqual(os.listdir(os.path.join(self.root, ".aera", "variants")), [])
 
     def test_a_protected_variant_left_unsent_is_removed(self):
         """a protected master's variant prepared and never sent goes with

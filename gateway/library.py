@@ -543,7 +543,8 @@ class Library:
                 os.remove(tmp)
             except OSError:
                 pass
-            if p.returncode == 5:
+            if p.returncode == 5 or (once and p.returncode == 2 and re.fullmatch(r"econvert: .*\?", said)):
+                # (as pdfgate: 2 with "econvert: ARG?" is an aerapdf before --password-fd)
                 raise LibError(450, "the PDF needs a password")
             raise LibError(451, "aerapdf: %s" % (said[:200] or "it stopped"))
         os.replace(tmp, out)
