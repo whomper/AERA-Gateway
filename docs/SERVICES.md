@@ -433,6 +433,16 @@ sudo aera-gateway install ftp --no-library
   eftpgate logs the command word alone. That variant has no password, so
   it isn't kept in the cache: it is sent once and removed (or removed when
   the session ends).
+- **A JPEG** (`.jpg` or `.jpeg` with a JPEG's bytes; decided 3 Dec 2026)
+  is a document of its own, whatever `--library-other` says: MLSD gives it
+  `AERA.kind=picture;AERA.pages=1`, it is indexed by its name alone, and a
+  RETR without a variant sends it as it is. With a variant, PREPARE has
+  aerapdf make it a one-page PDF (the photo's shape, its longer side 842
+  pt, turned upright by its EXIF orientation), cached as any variant. A
+  STOR or SITE EDIT over it is refused before the data,
+  `553 a picture: save it under another name`, so a photo is never
+  replaced by a PDF: EPDF asks for another name. Other pictures (PNG, GIF)
+  stay plain files.
 - **Log (7.3):** who logged in and what was done (stored, prepared,
   searched, moved to the trash), never a path, a name or the words
   searched for.

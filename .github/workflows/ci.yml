@@ -34,13 +34,13 @@ jobs:
         run: python -m pyflakes gateway/*.py gateway/aera-gateway
       - name: The gateways, aeragate and the installer
         run: python -m unittest discover -s gateway -p 'test_*.py' -v
-      - name: pdfgate with the real aerapdf this release carries (its password answers too)
+      - name: pdfgate with the real aerapdf this release carries (its password answers, and a JPEG in the Library)
         if: matrix.python == '3.12'
         run: |
           make -s -C pdf -j4 aerapdf
           AERAPDF=pdf/aerapdf AERAPDF_FONTS=pdf/epdf/third_party/liberation/fonts \
             python -m unittest -v test_pdfgate.Gate.test_real_password_header test_pdfgate.Gate.test_real_keep \
-            test_pdfgate.Gate.test_real_protected
+            test_pdfgate.Gate.test_real_protected test_library.LibraryTest.test_real_picture
         env:
           PYTHONPATH: gateway
 
