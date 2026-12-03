@@ -275,7 +275,12 @@ ok "the same aerajsc kept"
 ok "web: scripts"
 
 echo "== pdf: pdfgate and aerapdf, built from pdf/ (EPDF's converter)"
+dpkg-query -W -f='${Package}\n' | sort > "$W/debs-before"
 "$GW/aera-gateway" install pdf --allow 127.0.0.1 > "$W/pdf.out" 2>&1 || { cat "$W/pdf.out"; fail "install pdf"; }
+dpkg-query -W -f='${Package}\n' | sort | comm -13 "$W/debs-before" - > "$W/debs-new"
+echo "LibreOffice, its fonts and what they need: $(wc -l < "$W/debs-new") packages," \
+  "$(xargs dpkg-query -W -f='${Installed-Size}\n' < "$W/debs-new" | awk '{s += $1} END {printf "%d MB", s / 1024}')" \
+  "installed ($(. /etc/os-release; echo "$PRETTY_NAME"))"
 grep -q "Building aerapdf" "$W/pdf.out" || fail "aerapdf wasn't built"
 running pdfgate
 listens 8380
@@ -360,6 +365,29 @@ journalctl -u pdfgate --no-pager | grep -q "127.0.0.1 200, " || fail "no log lin
 ! grep -q "Building aerapdf" "$W/update.out" || fail "the same pdf/ built again"
 running pdfgate
 id -nG pdfgate | grep -qw aera-translate || fail "pdfgate isn't in aera-translate"
+systemctl is-active --quiet aera-word.socket || fail "the update took aera-word off"
+# a Pi set up by 1.71 (pdfgate's line the same, no aera-word yet): an update gives it Word files
+for u in aera-word aera-word-bg; do
+    systemctl disable --now "$u.socket" > /dev/null 2>&1
+    rm -f "/etc/systemd/system/$u.socket" "/etc/systemd/system/$u@.service" "/run/$u.sock"
+done
+systemctl daemon-reload
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update from 1.71's pdf"; }
+unit_has pdfgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/pdfgate.py --port 8380 --allow 127.0.0.1$"
+systemctl is-active --quiet aera-word.socket && systemctl is-active --quiet aera-word-bg.socket || \
+  fail "an update from 1.71 didn't set up aera-word"
+# --no-word: aera-word off, kept so by an update; --word puts it back
+"$GW/aera-gateway" install pdf --no-word > "$W/noword.out" 2>&1 || { cat "$W/noword.out"; fail "install pdf --no-word"; }
+unit_has pdfgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/pdfgate.py --port 8380 --allow 127.0.0.1 --no-word$"
+[ ! -e /etc/systemd/system/aera-word.socket ] && [ ! -e /run/aera-word.sock ] || fail "--no-word left aera-word"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with --no-word"; }
+unit_has pdfgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/pdfgate.py --port 8380 --allow 127.0.0.1 --no-word$"
+[ ! -e /run/aera-word.sock ] || fail "an update put aera-word back after --no-word"
+running pdfgate
+"$GW/aera-gateway" install pdf --word > "$W/word.out" 2>&1 || { cat "$W/word.out"; fail "install pdf --word"; }
+unit_has pdfgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/pdfgate.py --port 8380 --allow 127.0.0.1$"
+systemctl is-active --quiet aera-word.socket || fail "--word didn't put aera-word back"
+running pdfgate
 ok "pdf (removed after translate, which it uses)"
 
 echo "== the Library: eftpgate --library with the real aerapdf, pdftext and pdfedit (decided 1 Dec 2026)"
