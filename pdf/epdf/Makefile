@@ -347,7 +347,7 @@ EC_TX_PAD_DATA ?= 254
 # and after its conv.o (Faster display, 2.41: +1,402 bytes), so render.o,
 # raster.o, quant.o and the rest of the converter keep their places
 build/m68030/eccvpad.o: FT_PAD = -DFT_PAD_NAME=ec_cvo_pad -DFT_PAD_TEXT=$(EC_CV_PAD) -DFT_PAD_RO=$(EC_CV_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EC_CV_PAD_BSS)
-EC_CV_PAD ?= 26
+EC_CV_PAD ?= 22
 EC_CV_PAD_RO ?= 0
 EC_CV_PAD_BSS ?= 0
 # and after its econvert.o and its libc.o (2.41: econvert.o grew, libc.o lost
@@ -367,14 +367,14 @@ EC_PG_PAD_BSS ?= 0
 # EConvert's own after pic.o and before inflate_fast.o (it has no dspjpeg.o
 # there: CONVTEST's PIC_PAD and DJ_PAD don't fit it)
 build/m68030/ecpicpad.o: FT_PAD = -DFT_PAD_NAME=ec_pic_pad -DFT_PAD_TEXT=$(EC_PIC_PAD) -DFT_PAD_RO=$(EC_PIC_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
-EC_PIC_PAD ?= 80
+EC_PIC_PAD ?= 68
 EC_PIC_PAD_RO ?= 64
 build/m68030/ecifpad.o: FT_PAD = -DFT_PAD_NAME=ec_if_pad -DFT_PAD_TEXT=$(EC_IF_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 EC_IF_PAD ?= 0
 # render.ovl's own after its pic.o and where GIF's decoder was (PIC_NO_GIF,
 # 16 Nov 2026): the code after at its 2.34 places
 build/m68030/rvpicpad.o: FT_PAD = -DFT_PAD_NAME=rv_pic_pad -DFT_PAD_TEXT=$(RV_PIC_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
-RV_PIC_PAD ?= 16
+RV_PIC_PAD ?= 4
 # render.ovl's after its libc.o (common c184d49's strtol, 22 Nov 2026): the
 # code after at its 2.43 places
 build/m68030/rvlcpad.o: FT_PAD = -DFT_PAD_NAME=rv_lc_pad -DFT_PAD_TEXT=$(RV_LC_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
@@ -932,8 +932,8 @@ build/m68000/eppad_x.o: FT_PAD = -DFT_PAD_NAME=ep_pad_x -DFT_PAD_TEXT=$(EP_PAD_X
 EP_PAD_A ?= 108
 EP_PAD_A_RO ?= 92
 EP_PAD_A_DATA ?= 188
-EP_PAD_B ?= 108
-EP_PAD_C ?= 94
+EP_PAD_B ?= 96
+EP_PAD_C ?= 92
 EP_PAD_D ?= 136
 EP_PAD_E ?= 206
 EP_PAD_E_DATA ?= 234

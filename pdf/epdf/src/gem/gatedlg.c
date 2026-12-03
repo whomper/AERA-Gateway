@@ -206,7 +206,7 @@ static int run(int with_tr, char *host, int hostcap, unsigned short *port)
 		d.pages = with_tr == 1 ? both : with_tr == 2 ? conv : secure;
 		d.npages = with_tr == 1 ? 3 : with_tr ? 2 : 1;
 		d.height = 16;		/* (the settings alone since 30 Nov 2026: their words in the guide) */
-		d.list_w = 14;		/* ("Optimisation" whole: 12 characters, the family's list 13) */
+		d.list_w = with_tr == 1 ? 15 : 14;	/* ("Optimisation" whole: two spaces and 12 characters in a box of list_w - 1 cells) */
 		d.user = with_tr == 1 ? (void *)1 : NULL;
 		d.check = check;
 		port_obj = -1;
