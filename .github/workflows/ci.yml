@@ -39,7 +39,8 @@ jobs:
         run: |
           make -s -C pdf -j4 aerapdf
           AERAPDF=pdf/aerapdf AERAPDF_FONTS=pdf/epdf/third_party/liberation/fonts \
-            python -m unittest -v test_pdfgate.Gate.test_real_password_header test_pdfgate.Gate.test_real_keep
+            python -m unittest -v test_pdfgate.Gate.test_real_password_header test_pdfgate.Gate.test_real_keep \
+            test_pdfgate.Gate.test_real_protected
         env:
           PYTHONPATH: gateway
 

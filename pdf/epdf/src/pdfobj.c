@@ -260,7 +260,9 @@ int lex_number(const unsigned char *s, const unsigned char *e, fx *fxv, int32_t 
 	while (s < e && *s == '-')		/* "--5": Acrobat reads 5 */
 		s++;
 	while (s < e && *s >= '0' && *s <= '9') {
-		ip = ip < 429496729u ? ip * 10 + (uint32_t)(*s - '0') : 0xFFFFFFFFu;
+		/* (saturated only past 32 bits: an Encrypt's /P written unsigned,
+		   4294967292 for -4, is its 32 bits, the key's MD5 input) */
+		ip = ip < 429496729u || (ip == 429496729u && *s <= '5') ? ip * 10 + (uint32_t)(*s - '0') : 0xFFFFFFFFu;
 		s++;
 		digits++;
 	}
