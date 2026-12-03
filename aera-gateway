@@ -1404,7 +1404,7 @@ class Pdf(Gateway):
         super().options(ap)
         ap.add_argument("--port", type=int, help="the port on the Pi (8380 is the default)")
         ap.add_argument("--no-word", dest="no_word", action="store_true", default=None,
-                        help="no LibreOffice (about 400 MB): Word files aren't taken, nor shown in the Library")
+                        help="no LibreOffice (about 300 MB): Word files aren't taken, nor shown in the Library")
         ap.add_argument("--word", dest="no_word", action="store_false",
                         help="Word files made PDFs by LibreOffice, installed here (the default)")
         ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every request")
@@ -1444,7 +1444,7 @@ class Pdf(Gateway):
         if not ns.no_word:
             need = [pkg for pkg in WORD_PACKAGES if not pi.ok("dpkg", "-s", pkg)]
             if need:
-                heading("Installing LibreOffice and its fonts, for Word files (about 400 MB)")
+                heading("Installing LibreOffice and its fonts, for Word files (about 300 MB)")
                 pi.run("apt-get", "update", "-qq")
                 pi.run("apt-get", "install", "-y", "-qq", "--no-install-recommends", *need)
         self.built = None
