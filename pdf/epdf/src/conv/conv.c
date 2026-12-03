@@ -1733,6 +1733,11 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 		free(c);
 		return -1;
 	}
+	/* a converted copy that keeps its original pages is converted from
+	   them, as if from its original (the Library's master-pages, decided
+	   1 Dec 2026): its own prepared pages would give a page's picture and
+	   no text */
+	c->d.use_original = c->d.has_original;
 	if (c->d.encrypted == 2) {
 		snprintf(err, (size_t)errlen, "needs a password");
 		pdf_close(&c->d);
@@ -1907,13 +1912,20 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 	if (picture)	/* (a photo's: no PDF to draw a page from) */
 		w_printf(&c->w, ">> >>\nendobj\n");
 	else {
+		/* from a copy's kept original pages: the original it names, so
+		   EPDF still finds it by its name and size (doc.c's find_original) */
+		int theirs = c->d.use_original && c->d.src_name[0] && c->d.src_bytes >= 0;
+		const char *path = o->source_path && o->source_path[0] ? o->source_path :
+				   theirs && c->d.src_path[0] ? c->d.src_path : NULL;
+
 		w_printf(&c->w, "/Source << /Name ");
-		w_str(&c->w, base_name(in));
-		if (o->source_path && o->source_path[0]) {
+		w_str(&c->w, theirs ? c->d.src_name : base_name(in));
+		if (path) {
 			w_printf(&c->w, " /Path ");
-			w_str(&c->w, o->source_path);
+			w_str(&c->w, path);
 		}
-		w_printf(&c->w, " /Bytes %ld /Pages %ld >> >> >>\nendobj\n", c->d.size, c->npages);
+		w_printf(&c->w, " /Bytes %ld /Pages %ld >> >> >>\nendobj\n", theirs ? c->d.src_bytes : c->d.size,
+			 c->npages);
 	}
 	xref = c->w.pos;
 	w_printf(&c->w, "xref\n0 %ld\n0000000000 65535 f \n", c->w.next);

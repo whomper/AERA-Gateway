@@ -14,6 +14,7 @@
 #include "pdf.h"
 #include "conv/cvio.h"
 #include "pigate.h"
+#include "charset.h"
 #include "plat.h"
 #include "pgshare.c"	/* (in this object: the programs' layout) */
 
@@ -292,12 +293,39 @@ static int convert(const char *host, unsigned short port, const PGOPT *o, const 
 		rc = conn_stop ? -2 : -3;	/* (no Gateway there: the batch can't go on) */
 		goto done;
 	}
-	snprintf(line, LLEN, "POST /convert%s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/pdf\r\n"
-		 "Content-Length: %ld\r\nConnection: close\r\n\r\n", q, host, size);
+	{
+		/* a protected PDF's password: a header of its own, Base64 of its
+		   UTF-8, never the query (servers log queries); the line wiped
+		   once it is sent */
+		char *b64 = NULL;
+		long bn = 0;
+
+		if (o && o->password && o->password[0])
+			b64 = base64_encode(o->password, (long)strlen(o->password), 0, &bn);
+		snprintf(line, LLEN, "POST /convert%s HTTP/1.1\r\nHost: %s\r\nContent-Type: application/pdf\r\n"
+			 "%s%s%sContent-Length: %ld\r\nConnection: close\r\n\r\n", q, host,
+			 b64 ? "X-PDF-Password: " : "", b64 ? b64 : "", b64 ? "\r\n" : "", size);
+		if (b64) {
+			volatile char *v = b64;
+			long k;
+
+			for (k = 0; k < bn; k++)
+				v[k] = 0;
+			free(b64);
+		}
+	}
 	if (conn_phase)
 		conn_phase(GATE_SEND, (long)strlen(line) + size);	/* (guideline 7.3: the three phases) */
-	if (!conn_write(c, line, (long)strlen(line)))
-		goto lost;
+	{
+		int sent = conn_write(c, line, (long)strlen(line));
+		volatile char *v = line;
+		long k;
+
+		for (k = 0; k < LLEN; k++)	/* (its password, if it had one) */
+			v[k] = 0;
+		if (!sent)
+			goto lost;
+	}
 	for (off = 0; off < size; off += PIECE) {
 		long n = size - off < PIECE ? size - off : PIECE;
 
@@ -331,6 +359,12 @@ static int convert(const char *host, unsigned short port, const PGOPT *o, const 
 		}
 	}
 	c->timeout_ms = 60000;
+	if (status == 401) {
+		/* a protected PDF without its password, or a wrong one: the caller
+		   asks again (EConvert's, EPDF's askpass) */
+		say(err, errlen, "pdfgate: the PDF needs a password");
+		goto done;
+	}
 	if (status != 200) {
 		/* its one line, "pdfgate: why", as it is */
 		long n = length > 0 && length < LLEN ? length : LLEN - 1;

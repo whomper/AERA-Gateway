@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * pdfcrypt.c - the standard security handler with the empty user password:
- * RC4 40 and 128 bit (V1, V2), AES-128 (V4) and AES-256 (V5, revisions 5
- * and 6). MD5, SHA-2 and AES are BearSSL's (common/third_party/bearssl);
- * RC4 is here (BearSSL has none).
+ * pdfcrypt.c - the standard security handler: RC4 40 and 128 bit (V1, V2),
+ * AES-128 (V4) and AES-256 (V5, revisions 5 and 6), with the empty user
+ * password or the one pdf_password gave, as the user's or the owner's
+ * (password-protected PDFs, decided 1 Dec 2026; ISO 32000-2, 7.6.4).
+ * MD5, SHA-2 and AES are BearSSL's (common/third_party/bearssl); RC4 is
+ * here (BearSSL has none).
  */
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +16,65 @@
 #include "bearssl_block.h"
 
 enum { M_NONE, M_RC4, M_AES128, M_AES256 };
+
+/* the password the next opens try (pdf_password): its bytes in UTF-8, at
+   most 127 (revisions 5 and 6 take no more), and the same in
+   PDFDocEncoding for revisions 2 to 4 (Latin-1 for the letters it has,
+   '?' past them; 32 bytes are used) */
+static unsigned char pw[128], pw1[128];
+static int pwn, pw1n;
+
+static void to_latin1(void)
+{
+	int i = 0;
+
+	pw1n = 0;
+	while (i < pwn && pw1n < (int)sizeof pw1 - 1) {
+		unsigned c = pw[i];
+
+		if (c < 0x80)
+			i++;
+		else if ((c & 0xE0) == 0xC0 && i + 1 < pwn) {
+			c = (c & 0x1F) << 6 | (pw[i + 1] & 0x3F);
+			i += 2;
+		} else {
+			c = '?';	/* (past Latin-1) */
+			i++;
+			while (i < pwn && (pw[i] & 0xC0) == 0x80)
+				i++;
+		}
+		pw1[pw1n++] = (unsigned char)(c < 256 ? c : '?');
+	}
+}
+
+void pdf_password(const char *p)
+{
+	size_t n = p ? strlen(p) : 0;
+
+	{
+		volatile unsigned char *v = pw, *v1 = pw1;	/* (the old one's bytes gone: kept by the compiler) */
+		size_t i;
+
+		for (i = 0; i < sizeof pw; i++)
+			v[i] = v1[i] = 0;
+	}
+	if (n > sizeof pw - 1)
+		n = sizeof pw - 1;
+	if (n)
+		memcpy(pw, p, n);
+	pwn = (int)n;
+	to_latin1();
+}
+
+int pdf_may_print(const PDOC *d)
+{
+	return !d->encrypted || d->crypt_owner || (d->crypt_p & 4);
+}
+
+int pdf_may_copy(const PDOC *d)
+{
+	return !d->encrypted || d->crypt_owner || (d->crypt_p & 16);
+}
 
 struct pcrypt {
 	int v, r;
@@ -93,9 +154,10 @@ static int crypt_pause(PDOC *d)
 #define PIECE_SHA 128
 
 /* ISO 32000-2, algorithm 2.B (revision 6) / 2.A (revision 5): the hash of
-   the (empty) password; -1 out of memory or the document closing (its
-   stop hook, between pieces) */
-static int hash_r56(PDOC *d, int r, const unsigned char *salt, const unsigned char *udata, long un, unsigned char *out)
+   password p (n bytes, UTF-8), salt and udata (the owner's: U's 48 bytes);
+   -1 out of memory or the document closing (its stop hook, between pieces) */
+static int hash_r56(PDOC *d, int r, const unsigned char *p, long n, const unsigned char *salt,
+		    const unsigned char *udata, long un, unsigned char *out)
 {
 	unsigned char k[64], e_last = 0;
 	int klen = 32, i = 0;
@@ -104,6 +166,8 @@ static int hash_r56(PDOC *d, int r, const unsigned char *salt, const unsigned ch
 		br_sha256_context c;
 
 		br_sha256_init(&c);
+		if (n)
+			br_sha256_update(&c, p, (size_t)n);
 		br_sha256_update(&c, salt, 8);
 		if (un)
 			br_sha256_update(&c, udata, (size_t)un);
@@ -114,7 +178,7 @@ static int hash_r56(PDOC *d, int r, const unsigned char *salt, const unsigned ch
 		return 0;
 	}
 	do {
-		long m = klen + un, rep = 64 * m, j;
+		long m = n + klen + un, rep = 64 * m, j;
 		unsigned char *k1 = pdf_malloc(d, rep + 16);
 		unsigned char iv[16];
 		int mod = 0;
@@ -128,9 +192,11 @@ static int hash_r56(PDOC *d, int r, const unsigned char *salt, const unsigned ch
 		if (!k1)
 			return -1;
 		for (j = 0; j < 64; j++) {
-			memcpy(k1 + j * m, k, (size_t)klen);
+			if (n)
+				memcpy(k1 + j * m, p, (size_t)n);
+			memcpy(k1 + j * m + n, k, (size_t)klen);
 			if (un)
-				memcpy(k1 + j * m + klen, udata, (size_t)un);
+				memcpy(k1 + j * m + n + klen, udata, (size_t)un);
 		}
 		memcpy(iv, k + 16, 16);
 		br_aes_big_cbcenc_init(&c.a, k, 16);
@@ -206,6 +272,130 @@ static int cf_method(PDOC *d, POBJ *enc, const char *which, int v)
 	return -1;
 }
 
+/* revisions 2 to 4: the file key from a user password p (n bytes, padded
+   to 32 with PAD; algorithm 2), klen bytes into key */
+static void key_r24(PDOC *d, const unsigned char *p, int n, const unsigned char *O, long P, const unsigned char *ID,
+		    long idn, int r, POBJ *enc, int klen, unsigned char *key)
+{
+	br_md5_context x;
+	unsigned char pad[32], pb[4], h[16], ff[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
+	POBJ *em = pd_get(d, enc, "EncryptMetadata");
+	int i;
+
+	if (n > 32)
+		n = 32;
+	memcpy(pad, p, (size_t)n);
+	memcpy(pad + n, PAD, (size_t)(32 - n));
+	pb[0] = (unsigned char)P; pb[1] = (unsigned char)(P >> 8); pb[2] = (unsigned char)(P >> 16); pb[3] = (unsigned char)(P >> 24);
+	br_md5_init(&x);
+	br_md5_update(&x, pad, 32);
+	br_md5_update(&x, O, 32);
+	br_md5_update(&x, pb, 4);
+	if (ID)
+		br_md5_update(&x, ID, (size_t)idn);
+	if (r >= 4 && em && em->t == PO_BOOL && !em->a)
+		br_md5_update(&x, ff, 4);
+	br_md5_out(&x, h);
+	if (r >= 3)
+		for (i = 0; i < 50; i++)
+			md5(h, h, klen, NULL, 0, NULL, 0);
+	memcpy(key, h, (size_t)klen);
+}
+
+/* does key open it as the user (U, algorithms 4 and 5)? */
+static int user_ok(const unsigned char *key, int klen, int r, const unsigned char *U, long un, const unsigned char *ID,
+		   long idn)
+{
+	unsigned char t[32];
+
+	if (r == 2) {
+		memcpy(t, PAD, 32);
+		rc4(key, klen, t, 32);
+		return un >= 32 && !memcmp(t, U, 32);
+	} else {
+		unsigned char h[16];
+		int k;
+
+		md5(h, PAD, 32, ID, idn, NULL, 0);
+		memcpy(t, h, 16);
+		for (k = 0; k < 20; k++) {
+			unsigned char kk[16];
+			int j;
+
+			for (j = 0; j < klen; j++)
+				kk[j] = (unsigned char)(key[j] ^ k);
+			rc4(kk, klen, t, 16);
+		}
+		return un >= 16 && !memcmp(t, U, 16);
+	}
+}
+
+/* an owner password p: the user's password it hides in O (algorithm 7),
+   32 bytes into up */
+static void owner_to_user(const unsigned char *p, int n, int r, int klen, const unsigned char *O, unsigned char *up)
+{
+	unsigned char pad[32], h[16];
+	int i;
+
+	if (n > 32)
+		n = 32;
+	memcpy(pad, p, (size_t)n);
+	memcpy(pad + n, PAD, (size_t)(32 - n));
+	md5(h, pad, 32, NULL, 0, NULL, 0);
+	if (r >= 3)
+		for (i = 0; i < 50; i++)
+			md5(h, h, 16, NULL, 0, NULL, 0);
+	memcpy(up, O, 32);
+	if (r == 2)
+		rc4(h, klen, up, 32);
+	else
+		for (i = 19; i >= 0; i--) {
+			unsigned char kk[16];
+			int j;
+
+			for (j = 0; j < klen; j++)
+				kk[j] = (unsigned char)(h[j] ^ i);
+			rc4(kk, klen, up, 32);
+		}
+}
+
+/* revisions 5 and 6: password p as the user's (owner 0) or the owner's
+   (1): the file key into key, 0; 1 not this password, -1 out of memory or
+   closing. The key is checked by /Perms where there is one (one hash
+   fewer: 165 s for one on an 8 MHz ST, revision 6) */
+static int key_r56(PDOC *d, int r, const unsigned char *p, int n, int owner, const unsigned char *U,
+		   const unsigned char *O, const unsigned char *UE, const unsigned char *OE, const unsigned char *Pm,
+		   long pn, unsigned char *key)
+{
+	const unsigned char *X = owner ? O : U, *XE = owner ? OE : UE, *ud = owner ? U : NULL;
+	long un = owner ? 48 : 0;
+	unsigned char h[32], ik[32], iv[16];
+
+	if (!Pm || pn < 16) {
+		if (hash_r56(d, r, p, n, X + 32, ud, un, h) != 0)
+			return -1;
+		if (memcmp(h, X, 32))
+			return 1;
+	}
+	if (hash_r56(d, r, p, n, X + 40, ud, un, ik) != 0)
+		return -1;
+	memcpy(key, XE, 32);
+	memset(iv, 0, 16);
+	aes_cbc_dec(ik, 32, iv, key, 32);
+	if (Pm && pn >= 16) {
+		unsigned char pm[16];
+
+		memcpy(pm, Pm, 16);
+		memset(iv, 0, 16);
+		aes_cbc_dec(key, 32, iv, pm, 16);	/* one block, a zero IV: ECB */
+		if (pm[9] != 'a' || pm[10] != 'd' || pm[11] != 'b')
+			return 1;
+	}
+	return 0;
+}
+
+/* 0 opened; 2 a password is needed (another than the one given); 1 a
+   handler or a method this doesn't read, or no memory */
 int pc_open(PDOC *d, POBJ *enc, POBJ *id)
 {
 	PCRYPT *c;
@@ -214,7 +404,7 @@ int pc_open(PDOC *d, POBJ *enc, POBJ *id)
 	const unsigned char *O, *U, *ID = NULL, *OE, *UE;
 	long P;
 	POBJ *idel;
-	int v, r, n, i;
+	int v, r, n;
 
 	if (!enc || enc->t != PO_DICT)
 		return 1;
@@ -241,57 +431,44 @@ int pc_open(PDOC *d, POBJ *enc, POBJ *id)
 	OE = str_of(d, enc, "OE", &oen);
 	UE = str_of(d, enc, "UE", &uen);
 	P = pd_int(d, enc, "P", 0);
-	if (!O || !U) {
+	if (!O || !U || on < 32) {
 		free(c);
 		return 1;
 	}
+	d->crypt_p = P;
 	idel = id && id->t == PO_ARR ? pdf_res(d, pa_at(id, 0)) : NULL;
 	if (idel && idel->t == PO_STR) {
 		ID = (const unsigned char *)idel->u.p;
 		idn = idel->a;
 	}
 	if (v >= 5) {
-		unsigned char h[32], ik[32], iv[16];
-
-		if (un < 48 || uen < 32 || (r != 5 && r != 6)) {
-			free(c);
-			return 1;
-		}
-		/* the file key from the empty password (its key salt), then
-		   checked by /Perms (ISO 32000-2, algorithm 13: "adb" in its
-		   bytes 9 to 11 when the key is right): one hash where the
-		   password's own check took another, the most of an open on a
-		   68000 (revision 6: 165 s on an 8 MHz ST, 1 Nov 2026). Without
-		   /Perms, the password's hash as before */
-		long pn;
+		long pn = 0;
 		const unsigned char *Pm = str_of(d, enc, "Perms", &pn);
+		int k;
 
-		if (!Pm || pn < 16) {
-			if (hash_r56(d, r, U + 32, NULL, 0, h) != 0 || memcmp(h, U, 32) != 0) {
-				free(c);
-				return 1;	/* the user password is not empty */
-			}
-		}
-		if (hash_r56(d, r, U + 40, NULL, 0, ik) != 0) {
+		if (un < 48 || on < 48 || uen < 32 || (r != 5 && r != 6)) {
 			free(c);
 			return 1;
 		}
-		memcpy(c->key, UE, 32);
-		memset(iv, 0, 16);
-		aes_cbc_dec(ik, 32, iv, c->key, 32);
-		if (Pm && pn >= 16) {
-			unsigned char pm[16];
-
-			memcpy(pm, Pm, 16);
-			memset(iv, 0, 16);
-			aes_cbc_dec(c->key, 32, iv, pm, 16);	/* one block, a zero IV: ECB */
-			if (pm[9] != 'a' || pm[10] != 'd' || pm[11] != 'b') {
-				free(c);
-				return 1;	/* the user password is not empty */
+		/* the one given, as the user's, then as the owner's, and only then
+		   the empty one (one is given after the empty one failed: a hash
+		   each is 165 s on an 8 MHz ST, revision 6) */
+		k = 1;
+		if (pwn) {
+			k = key_r56(d, r, pw, pwn, 0, U, O, UE, OE, Pm, pn, c->key);
+			if (k == 1 && oen >= 32) {
+				k = key_r56(d, r, pw, pwn, 1, U, O, UE, OE, Pm, pn, c->key);
+				if (k == 0)
+					d->crypt_owner = 1;
 			}
+		}
+		if (k == 1)	/* (none given, or it isn't this file's: the empty one) */
+			k = key_r56(d, r, NULL, 0, 0, U, O, UE, OE, Pm, pn, c->key);
+		if (k != 0) {
+			free(c);
+			return k == 1 ? 2 : 1;
 		}
 		c->klen = 32;
-		(void)OE;
 		d->crypt = c;
 		return 0;
 	}
@@ -311,56 +488,30 @@ int pc_open(PDOC *d, POBJ *enc, POBJ *id)
 	}
 	if (n < 5 || n > 16)
 		n = r == 2 ? 5 : 16;
-	{
-		br_md5_context x;
-		unsigned char pb[4], h[16], ff[4] = { 0xFF, 0xFF, 0xFF, 0xFF };
-		POBJ *em = pd_get(d, enc, "EncryptMetadata");
+	c->klen = n;
+	/* the empty password as the user's; the one given, as the user's,
+	   then as the owner's (the user's it hides opens it) */
+	key_r24(d, NULL, 0, O, P, ID, idn, r, enc, n, c->key);
+	if (!user_ok(c->key, n, r, U, un, ID, idn)) {
+		int ok = 0;
 
-		pb[0] = (unsigned char)P; pb[1] = (unsigned char)(P >> 8); pb[2] = (unsigned char)(P >> 16); pb[3] = (unsigned char)(P >> 24);
-		br_md5_init(&x);
-		br_md5_update(&x, PAD, 32);
-		br_md5_update(&x, O, 32);
-		br_md5_update(&x, pb, 4);
-		if (ID)
-			br_md5_update(&x, ID, (size_t)idn);
-		if (r >= 4 && em && em->t == PO_BOOL && !em->a)
-			br_md5_update(&x, ff, 4);
-		br_md5_out(&x, h);
-		if (r >= 3)
-			for (i = 0; i < 50; i++)
-				md5(h, h, n, NULL, 0, NULL, 0);
-		memcpy(c->key, h, (size_t)n);
-		c->klen = n;
-	}
-	/* does the empty password open it? */
-	{
-		unsigned char t[32];
+		if (pwn) {
+			unsigned char up[32];
 
-		if (r == 2) {
-			memcpy(t, PAD, 32);
-			rc4(c->key, c->klen, t, 32);
-			if (un < 32 || memcmp(t, U, 32) != 0) {
-				free(c);
-				return 1;
+			key_r24(d, pw1, pw1n, O, P, ID, idn, r, enc, n, c->key);
+			ok = user_ok(c->key, n, r, U, un, ID, idn);
+			if (!ok) {
+				owner_to_user(pw1, pw1n, r, n, O, up);
+				key_r24(d, up, 32, O, P, ID, idn, r, enc, n, c->key);
+				ok = user_ok(c->key, n, r, U, un, ID, idn);
+				if (ok)
+					d->crypt_owner = 1;
+				memset(up, 0, sizeof up);
 			}
-		} else {
-			unsigned char h[16];
-			int k;
-
-			md5(h, PAD, 32, ID, idn, NULL, 0);
-			memcpy(t, h, 16);
-			for (k = 0; k < 20; k++) {
-				unsigned char kk[16];
-				int j;
-
-				for (j = 0; j < c->klen; j++)
-					kk[j] = (unsigned char)(c->key[j] ^ k);
-				rc4(kk, c->klen, t, 16);
-			}
-			if (un < 16 || memcmp(t, U, 16) != 0) {
-				free(c);
-				return 1;
-			}
+		}
+		if (!ok) {
+			free(c);
+			return 2;
 		}
 	}
 	d->crypt = c;

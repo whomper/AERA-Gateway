@@ -23,6 +23,7 @@
 #include "docview.h"
 #include "rdraw.h"
 #include "scrpens.h"
+#include "epdoc.h"
 
 /* pictures kept decoded: 8, or with room (a TT or Falcon with more than
    the stock memory, decided 10 Nov 2026) 24: the text view's and
@@ -30,10 +31,12 @@
 #define MAXPICS 24
 static int npics = 8;
 
-static PICE cache[MAXPICS];
+/* each document's own (epdoc.h): its pictures and their bitmaps go with it
+   when another document is in front, and are given back when it closes */
+static PICE *cache EPDOC;		/* MAXPICS of them, on the heap (pics_doc_init) */
 static PIC_PAL *pal;			/* taken at the first picture (not resident) */
 static int pal_planes = -1;
-static unsigned long tick;
+static unsigned long tick EPDOC;
 
 /* softer picture colours (decided 22 Nov 2026, as EWeb's): the dither
    passes on part of each pixel's error (common's pic_pal_soft: 12
@@ -287,7 +290,7 @@ typedef struct {
 	unsigned short lum[256];
 } SINK;
 
-static SINK *sink;			/* the one being made */
+static SINK *sink EPDOC;			/* the one being made */
 void (*pics_wait)(void);
 int (*pics_page_rows)(long page, int w, int h, void (*row)(void *u, long y, const unsigned short *px),
 		      void (*planes_row)(void *u, long y, const unsigned char *planes), const PIC_PAL *pal,
@@ -298,7 +301,7 @@ static void *bm_alloc(long bytes, int *heap);
 static void put_pens(SINK *k, long y);
 static void spread(SINK *k, long y);
 static void band_row(SINK *k, long y);
-static int rows_oob;			/* rows made out of order (pics_rows_jump) */
+static int rows_oob EPDOC;			/* rows made out of order (pics_rows_jump) */
 
 /* a row y made (rows made out of order: the window's, e->vb1) */
 static void rows_made(PICE *e, long y)
@@ -1523,4 +1526,18 @@ void pics_unwant_outside(long p0, long p1)
 	for (i = 0; i < npics; i++)
 		if (cache[i].state == PICS_WANTED && !cache[i].ahead && (cache[i].page < p0 || cache[i].page > p1))
 			let_go(&cache[i]);
+}
+
+/* a new document's pictures: none (epdoc.h); their slots on its heap, -1
+   no memory */
+int pics_doc_init(void)
+{
+	return (cache = calloc(MAXPICS, sizeof *cache)) ? 0 : -1;
+}
+
+/* the slots given back (its pictures already let go: doc_close) */
+void pics_doc_free(void)
+{
+	free(cache);
+	cache = NULL;
 }

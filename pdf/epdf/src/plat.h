@@ -56,4 +56,10 @@ long net_read(int slot, void *buf, long max);	/* 0: nothing yet; < 0: closed */
 void net_close(int slot);
 void net_close_wait(int slot, int seconds);
 
+/* common's ftp.c (the Library's client, epdflib.ovl: src/gem/libcli.c gives
+   them): a transfer's buffer, and a file's date (none) */
+void *pf_bigbuf(long want, long *got, int *tt);
+void pf_bigfree(void *p);
+int  pf_settime_h(int h, const PFTIME *t);
+
 #endif

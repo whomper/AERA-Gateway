@@ -57,6 +57,31 @@ void gw_set_keep(int on)
 	gw_keep = on;
 }
 
+/* a protected PDF's password for the next conversion (UTF-8; NULL none),
+   given by EPDF from the one it opened it with; this copy wiped when the
+   conversion ends (docs/PI-GATEWAY.md) */
+static char gw_pw[384];
+static int gw_pw_on;
+
+static void gw_pw_wipe(void)
+{
+	volatile char *v = gw_pw;
+	int k;
+
+	for (k = 0; k < (int)sizeof gw_pw; k++)
+		v[k] = 0;
+	gw_pw_on = 0;
+}
+
+void gw_set_password(const char *pw)
+{
+	gw_pw_wipe();
+	if (pw && pw[0]) {
+		snprintf(gw_pw, sizeof gw_pw, "%s", pw);
+		gw_pw_on = 1;
+	}
+}
+
 void gw_set_conv(int pages, int photos, int optimise, int previews)
 {
 	gw_pages = pages;
@@ -163,6 +188,7 @@ static void job(void)
 		o.thumbs = gw_previews == GWV_ON || (gw_previews == GWV_STRIP && gw_thumbs);	/* (by default
 										   View > Page strip on) */
 		o.keep = gw_keep;		/* (keep=1: decided 29 Nov 2026) */
+		o.password = gw_pw_on ? gw_pw : NULL;	/* (X-PDF-Password: a protected PDF's) */
 		if (sz_pen_n >= 2 && gw_optimise) {
 			o.pen_n = sz_pen_n;
 			o.pen_rgb = (const unsigned char (*)[3])sz_rgb;
@@ -177,22 +203,28 @@ static void job(void)
 		}
 		pf_idle = idle;
 		rc = pg_convert(host, port, &o, in_path, out_path, progress, NULL, err, sizeof err);
+		gw_pw_wipe();
 		pf_idle = NULL;
 		finished = 1;
 		coro_switch(&job_co, &main_co);
 	}
 }
 
+/* the copies beside the program, gate1.pdf to gate8.pdf (several documents,
+   decided 1 Dec 2026: one open in any window is never written over or
+   deleted; EPDF's doc_open_anywhere says) */
+#define GW_TEMPS 8
+int doc_open_anywhere(const char *path);
 static char temp_dir[160];
-static int temp_k;
-static char temp_made[2];	/* a copy written there this session: only those are deleted (files.py, 6.5) */
+static int temp_k = GW_TEMPS - 1;	/* (the first copy gate1.pdf) */
+static char temp_made[GW_TEMPS];	/* a copy written there this session: only those are deleted (files.py, 6.5) */
 
 void gw_set_temp_dir(const char *dir)
 {
 	snprintf(temp_dir, sizeof temp_dir, "%s", dir);
 }
 
-/* EPDF's own two: the one written now and the other (open, perhaps) */
+/* EPDF's own: the one written now and the others (open, perhaps) */
 static void temp_name(int k, char *p, int n)
 {
 	snprintf(p, (size_t)n, "%s%sgate%d.pdf", temp_dir, temp_dir[0] ? "\\" : "", k + 1);
@@ -203,7 +235,7 @@ int gw_is_temp(const char *path)
 	char p[200];
 	int k;
 
-	for (k = 0; k < 2; k++) {
+	for (k = 0; k < GW_TEMPS; k++) {
 		temp_name(k, p, sizeof p);
 		if (!strcasecmp(p, path))
 			return 1;
@@ -216,11 +248,12 @@ void gw_forget(const char *open_now)
 	char p[200];
 	int k;
 
-	for (k = 0; k < 2; k++) {
+	for (k = 0; k < GW_TEMPS; k++) {
 		if (!temp_made[k])
 			continue;	/* (none written: nothing to look for on the disk) */
 		temp_name(k, p, sizeof p);
-		if (!open_now || strcasecmp(p, open_now)) {
+		/* (NULL: the end, every one; else none open in any window) */
+		if (!open_now || (strcasecmp(p, open_now) && !doc_open_anywhere(p))) {
 			Fdelete(p);
 			temp_made[k] = 0;
 		}
@@ -248,11 +281,17 @@ int gw_start(const char *pdf, const char *open_now, const char *h, unsigned shor
 	}
 	sizes_measure();
 	strncpy(in_path, pdf, sizeof in_path - 1);
-	/* the one that isn't the document open (a copy shown till now) */
-	temp_name(temp_k, out_path, sizeof out_path);
-	if (open_now && !strcasecmp(out_path, open_now)) {
-		temp_k ^= 1;
-		temp_name(temp_k, out_path, sizeof out_path);
+	/* the next that isn't open in any window, nor the document converted
+	   (a copy shown till now) */
+	{
+		int tries;
+
+		for (tries = 0; tries < GW_TEMPS; tries++) {
+			temp_k = (temp_k + 1) % GW_TEMPS;
+			temp_name(temp_k, out_path, sizeof out_path);
+			if ((!open_now || strcasecmp(out_path, open_now)) && !doc_open_anywhere(out_path))
+				break;
+		}
 	}
 	temp_made[temp_k] = 1;		/* (written from now on: deleted when let go) */
 	strncpy(host, h, sizeof host - 1);

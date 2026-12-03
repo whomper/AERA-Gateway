@@ -747,17 +747,24 @@ long pcopy_form(PCOPY *c, long n, long want)
 	}
 	ob_str(c, " /Resources ");
 	{
-		POBJ *rr;
+		POBJ *rr, *a, *f = NULL;
 
+		/* a copy drawn as its original (PDOC.use_original): the original
+		   page it keeps, its /AERA /Original form, is the page's form
+		   again (its box and turn came from pdf_page), not the copy's own
+		   prepared page (the Library's master-pages, decided 1 Dec 2026) */
+		if (d->use_original && (a = pd_get(d, pg, "AERA")) && a->t == PO_DICT &&
+		    (f = pd_get(d, a, "Original")) && (f->t != PO_DICT || !f->flag))
+			f = NULL;
 		d->skip_kids = 1;
-		rr = inherited(d, pg, "Resources");
+		rr = f ? pd_get(d, f, "Resources") : inherited(d, pg, "Resources");
 		d->skip_kids = 0;
 		if (rr)
 			w_val(c, rr);
 		else
 			ob_str(c, "<< >>");
+		cont = f ? f : pd_get(d, pg, "Contents");
 	}
-	cont = pd_get(d, pg, "Contents");
 	if (cont && cont->t == PO_DICT && cont->flag && !pdf_stream_span(d, cont, &soff, &slen)) {
 		/* one stream: its filters and its stored bytes as they are */
 		POBJ *f = pd_getraw(cont, "Filter"), *dp = pd_getraw(cont, "DecodeParms");

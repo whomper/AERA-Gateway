@@ -216,6 +216,25 @@ int main(int argc, char **argv)
 			o.font_budget = atol(argv[++i]) * 1024L;	/* (as EConvert's quarter of what is free) */
 		} else if (!strcmp(argv[i], "--source-path") && i + 1 < argc) {
 			o.source_path = argv[++i];	/* (/Source's /Path, as EConvert writes the original's: the rigs) */
+		} else if (!strcmp(argv[i], "--password-fd") && i + 1 < argc) {
+			/* a protected PDF's password (docs/PI-GATEWAY.md): from
+			   descriptor N to its end, never on the command line */
+			static char pw[385];
+			int fd = atoi(argv[++i]);
+			long got = 0, n;
+
+			while (got < (long)sizeof pw - 1 && (n = read(fd, pw + got, sizeof pw - 1 - got)) > 0)
+				got += n;
+			close(fd);
+			pw[got] = 0;
+			pdf_password(pw);
+			{
+				volatile char *v = pw;	/* (the reader keeps its own; this one wiped) */
+				long k;
+
+				for (k = 0; k < (long)sizeof pw; k++)
+					v[k] = 0;
+			}
 		} else if (!strcmp(argv[i], "--keep-original")) {
 			o.keep_original = 1;	/* each page's original kept, /AERA /Original */
 		} else if (!strcmp(argv[i], "--thumbs")) {
@@ -354,10 +373,14 @@ int main(int argc, char **argv)
 			return 2;
 		}
 		if (cv_convert(in, out, &o, &st, err, sizeof err)) {
+			pdf_password(NULL);
 			fprintf(stderr, "econvert: %s\n", err);
+			if (strstr(err, "needs a password"))
+				return 5;	/* (pdfgate's 401: the Atari asks again) */
 			/* the translator's 2 (no such pair), 3 (busy), 4 (too long) passed on */
 			return st.tr_fail >= 2 && st.tr_fail <= 4 ? st.tr_fail : 1;
 		}
+		pdf_password(NULL);	/* (the reader's copy wiped) */
 		if (o.translate_to) {
 			if (st.tr_same)
 				fprintf(stderr, "same %s\n", o.translate_to);

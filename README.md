@@ -17,9 +17,9 @@ changes it.
 |-------------|---------------------|----------------------------------|----------------------------------------------------|
 | `mail`      | EMail               | 143 IMAP, 587 SMTP, 110 POP3     | your mail provider's TLS, for the Atari's plain mail |
 | `dav`       | ECal and EContact   | 8180                             | CalDAV, CardDAV and calendar feeds over HTTPS, trimmed to what the Atari needs |
-| `ftp`       | EFTP, EPDF          | 2121, and 30000-30099 for data; from 1.70, 445 for the Library's share | FTPS and SFTP servers for the Atari's plain FTP; from 1.70, the Library: the family's documents on the Pi, searchable, sent to the Atari optimised, and shared with the PCs and Macs at home |
-| `web`       | EWeb                | 8280                             | any web site over HTTPS: pictures in the Atari's own pens, scripts compiled for EWeb, pages translated, and the Gateway's own browser for sites behind Cloudflare's check (from 1.70, with EWeb's logins and forms) |
-| `pdf`       | EConvert and EPDF   | 8380                             | PDFs converted on the Gateway as EConvert does on a Falcon: pages in the Atari's own colours (256 pens), page previews, the original pages kept on request, translated; from 1.70, password-protected ones too |
+| `ftp`       | EFTP, EPDF          | 2121, and 30000-30099 for data; 445 for the Library's share | FTPS and SFTP servers for the Atari's plain FTP; the Library: the family's documents on the Pi, searchable, sent to the Atari optimised, and shared with the PCs and Macs at home |
+| `web`       | EWeb                | 8280                             | any web site over HTTPS: pictures in the Atari's own pens, scripts compiled for EWeb, pages translated, and the Gateway's own browser for sites behind Cloudflare's check, with EWeb's logins and forms |
+| `pdf`       | EConvert and EPDF   | 8380                             | PDFs converted on the Gateway as EConvert does on a Falcon: pages in the Atari's own colours (256 pens), page previews, the original pages kept on request, translated, password-protected ones too |
 | `translate` | EMail, EWeb, EPDF   | 8480                             | text translated on the Pi by a local engine: nothing leaves your home |
 | `radio`     | EPlay               | 8580                             | web radio (MP3, AAC, Ogg, HLS) as MP3 for the Atari, with titles, covers, logos and a station search |
 | `update`    | EUpdate             | 8680                             | the AERA programs' updates for an ST: GitHub's releases and their files, over HTTPS to GitHub alone |
@@ -51,7 +51,7 @@ nano compose.yml && docker compose up -d
 `GATEWAY_IP` is the Gateway's address on your home network, `ATARI_IP` the
 Atari's; each Atari program takes `GATEWAY_IP` and its service's port.
 
-From 1.70, with `install ftp --library /srv/library --share`, the
+With `install ftp --library /srv/library --share`, the
 Library's folder is also shared with the PCs and Macs at home, as
 `\\GATEWAY_IP\Library` (Windows) or `smb://GATEWAY_IP/Library` (Mac), by
 Samba. **The share has no password: anyone on the home network can open
@@ -61,9 +61,9 @@ within a minute. `--no-share` takes the share off again.
 With `install web --browser`, EWeb can open a page in the Gateway's own
 Chromium (View > Through the Gateway's browser): for sites behind
 Cloudflare's check, and for logging in to them. **A login made through it,
-in live view or, from 1.70, by a form sent from EWeb, stays in that
+in live view or by a form sent from EWeb, stays in that
 browser on the Pi** until you sign out on the site or the browser's
-profile is cleared. From 1.70, the cookies EWeb hands it for a page are
+profile is cleared. The cookies EWeb hands it for a page are
 used for that page only and never kept. The Gateway's log never names a
 page's address, a form's fields or a cookie.
 

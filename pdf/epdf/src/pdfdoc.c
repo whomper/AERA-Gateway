@@ -37,7 +37,9 @@ static void start_crypt(PDOC *d)
 	if (enc && !d->crypt) {
 		POBJ *id = pd_get(d, d->trailer, "ID");
 
-		d->encrypted = pc_open(d, enc, id) == 0 ? 1 : 2;
+		int r = pc_open(d, enc, id);
+
+		d->encrypted = r == 0 ? 1 : r == 2 ? 2 : 3;
 		/* what was read before the key was known is read again */
 		memset(d->cache, 0, sizeof d->cache);
 	}
@@ -82,7 +84,7 @@ int pdf_open_hook(PDOC *d, const char *path, int (*stop)(void *ctx), void *ctx)
 	}
 	if (xref_load(d) == 0) {
 		start_crypt(d);
-		if (d->encrypted == 2 || check_root(d))
+		if (d->encrypted >= 2 || check_root(d))
 			goto ok;
 		/* the table loads but leads nowhere: rebuild */
 	}
@@ -96,15 +98,19 @@ int pdf_open_hook(PDOC *d, const char *path, int (*stop)(void *ctx), void *ctx)
 			return -1;
 		}
 		start_crypt(d);
-		if (d->encrypted != 2 && !check_root(d)) {
+		if (d->encrypted < 2 && !check_root(d)) {
 			set_err(d, "damaged: no page tree");
 			return -1;
 		}
 	}
 ok:
 	if (d->encrypted == 2) {
-		set_err(d, "encrypted: needs a password or an unsupported handler");
+		set_err(d, "encrypted: needs a password");
 		return -2;
+	}
+	if (d->encrypted == 3) {
+		set_err(d, "encrypted in a way this can't read");
+		return -1;
 	}
 	{
 		/* a converted PDF: the catalog's /AERA, a version this reads */

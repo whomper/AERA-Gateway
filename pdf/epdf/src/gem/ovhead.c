@@ -3,7 +3,8 @@
 /*
  * ovhead.c - an overlay's head (epovl.h), first in its text
  * (common/tlsovl/ovl.ld keeps the .tlsovl section there): built with
- * -DOVHEAD_NET for epdfnet.ovl, -DOVHEAD_EDIT for epdfedit.ovl, and
+ * -DOVHEAD_NET for epdfnet.ovl, -DOVHEAD_EDIT for epdfedit.ovl, -DOVHEAD_LIB
+ * for epdflib.ovl, and
  * EP_OVL_ABI (the Makefile's: the program's headers), which epovl.c
  * checks against its own.
  */
@@ -25,6 +26,11 @@ __attribute__((section(".tlsovl"), used)) const EPOVL_EDIT epovl_head = {
 	EPOVL_EDIT_MAGIC, EP_OVL_ABI,
 	EPOVL_EDIT_LIST(EPOVL_ENTRY)
 };
+#elif defined(OVHEAD_LIB)
+__attribute__((section(".tlsovl"), used)) const EPOVL_LIB epovl_head = {
+	EPOVL_LIB_MAGIC, EP_OVL_ABI,
+	EPOVL_LIB_LIST(EPOVL_ENTRY)
+};
 #else
-#error "OVHEAD_NET or OVHEAD_EDIT"
+#error "OVHEAD_NET, OVHEAD_EDIT or OVHEAD_LIB"
 #endif

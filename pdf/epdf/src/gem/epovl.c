@@ -33,8 +33,9 @@
 #endif
 
 /* mkovl.py's lists (build/gen/epnet_imports.c, epedit_imports.c) */
-extern const void *const epnet_imports[], *const epedit_imports[];
-extern const unsigned long epnet_imports_n, epnet_imports_crc, epedit_imports_n, epedit_imports_crc;
+extern const void *const epnet_imports[], *const epedit_imports[], *const eplib_imports[];
+extern const unsigned long epnet_imports_n, epnet_imports_crc, epedit_imports_n, epedit_imports_crc, eplib_imports_n,
+	eplib_imports_crc;
 
 /* the rigs' (epdf.inf's PRINTTO= and PRINTRANGE=), read by prjob.c */
 const char *prjob_device;
@@ -51,15 +52,17 @@ typedef struct {
 	int loads;
 } OV;
 
-static OV ov[2] = {
+static OV ov[EPOVL_N] = {
 	{ "epdfnet.ovl", "EPDFNET.OVL", "EPNI", epnet_imports, &epnet_imports_n, &epnet_imports_crc, EPOVL_NET_MAGIC, NULL, NULL, 0, 0 },
 	{ "epdfedit.ovl", "EPDFEDIT.OVL", "EPEI", epedit_imports, &epedit_imports_n, &epedit_imports_crc, EPOVL_EDIT_MAGIC, NULL, NULL, 0, 0 },
+	{ "epdflib.ovl", "EPDFLIB.OVL", "EPLI", eplib_imports, &eplib_imports_n, &eplib_imports_crc, EPOVL_LIB_MAGIC, NULL, NULL, 0, 0 },
 };
 #define NET ((const EPOVL_NET *)ov[EPOVL_NET_ID].image)
 #define EDIT ((const EPOVL_EDIT *)ov[EPOVL_EDIT_ID].image)
+#define LIB ((const EPOVL_LIB *)ov[EPOVL_LIB_ID].image)
 
 /* what epdfnet.ovl is given when it loads */
-static char paths[2][256];		/* (in BSS) */
+static char paths[EPOVL_N][256];	/* (in BSS) */
 static char tr_host[64], tr_lang[8], gw_dir[200];
 static unsigned short tr_port_set;
 static int tr_host_set, gw_dir_set;
@@ -68,10 +71,39 @@ void epovl_at(const char *dir)
 {
 	int i;
 
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < EPOVL_N; i++) {
 		ov[i].path = paths[i];
 		path_join(paths[i], sizeof paths[i], dir, ov[i].file);
 	}
+}
+
+/* what epdflib.ovl is given when it loads (the start's settings) */
+static char lib_host[64], lib_dir[200];
+static unsigned short lib_port;
+static int lib_conv[6], lib_conv_set, lib_host_set;
+
+static void lib_loaded(void)
+{
+	if (lib_host_set)
+		LIB->lib_setup(lib_host, lib_port, "", lib_dir);
+	if (lib_conv_set)
+		LIB->lib_set_conv(lib_conv[0], lib_conv[1], lib_conv[2], lib_conv[3], lib_conv[4], lib_conv[5]);
+}
+
+/* ovl.c's TT RAM for epdflib.ovl (ovl_load_tail_pf): Mxalloc's alternative
+   RAM where the machine has it, else NULL (the heap's tail then) */
+void *pf_ovl_alloc(long n)
+{
+	long tt = (long)Mxalloc(-1L, 1);	/* (TT RAM's largest block: 0 without it, -32 on a TOS without Mxalloc) */
+
+	if (tt < n + 4096L)
+		return NULL;
+	return Mxalloc(n, 1);
+}
+
+void pf_ovl_free(void *p)
+{
+	Mfree(p);
 }
 
 static void net_loaded(void)
@@ -96,7 +128,10 @@ int epovl_need(int id)
 	if (o->image)
 		return 1;
 	ovl_imports_start(&im, o->tag, o->list, *o->n, *o->crc);
-	img = ovl_load_tail(o->path, &taken, err, sizeof err, ovl_imports, &im, &later);
+	/* epdflib.ovl into TT RAM where there is some (pf_ovl_alloc below): the
+	   ST RAM kept for the screen and the reader */
+	img = id == EPOVL_LIB_ID ? ovl_load_tail_pf(o->path, &taken, err, sizeof err, ovl_imports, &im, &later) :
+				   ovl_load_tail(o->path, &taken, err, sizeof err, ovl_imports, &im, &later);
 	if (img && (((const unsigned long *)img)[0] != o->magic || ((const unsigned long *)img)[1] != EP_OVL_ABI)) {
 		free(img);
 		img = NULL;
@@ -127,6 +162,8 @@ int epovl_need(int id)
 	log_event("ovl-load", o->file, kb);
 	if (id == EPOVL_NET_ID)
 		net_loaded();
+	if (id == EPOVL_LIB_ID)
+		lib_loaded();
 	return 1;
 }
 
@@ -166,6 +203,7 @@ int gw_result(char *copy, int ncopy, char *why, int nwhy)
 }
 void gw_set_conv(int pages, int photos, int optimise, int previews) { if (NET) NET->gw_set_conv(pages, photos, optimise, previews); }
 void gw_set_keep(int on) { if (NET) NET->gw_set_keep(on); }
+void gw_set_password(const char *pw) { if (NET) NET->gw_set_password(pw); }
 void gw_set_temp_dir(const char *dir)
 {
 	snprintf(gw_dir, sizeof gw_dir, "%s", dir);
@@ -284,3 +322,63 @@ int prjob_progress(char *w, int n, long *done, long *total)
 }
 void prjob_slice(unsigned long ms) { if (EDIT) EDIT->prjob_slice(ms); }
 void prjob_stop(void) { if (EDIT) EDIT->prjob_stop(); }
+
+/* ---------------------------------------------------------------- epdflib.ovl */
+
+int lib_busy(void) { return LIB ? LIB->lib_busy() : LIBJ_NONE; }
+void lib_close(void) { if (LIB) LIB->lib_close(); }
+int lib_copy(const char *from, const char *to, long base) { return LIB ? LIB->lib_copy(from, to, base) : 0; }
+int lib_edit(const char *path, long base, const char *const *files, int nfiles, const char *list)
+{
+	return LIB ? LIB->lib_edit(path, base, files, nfiles, list) : 0;
+}
+int lib_open(const char *path, const char *pw) { return LIB ? LIB->lib_open(path, pw) : 0; }
+const FP_PLACE *lib_place(void) { return LIB ? LIB->lib_place() : NULL; }
+int lib_result(char *local, int nlocal, long *id, long *ver, char *kept, int nkept, char *why, int nwhy)
+{
+	if (LIB)
+		return LIB->lib_result(local, nlocal, id, ver, kept, nkept, why, nwhy);
+	snprintf(why, (size_t)nwhy, "EPDFLIB.OVL isn't loaded");
+	return 0;
+}
+void lib_set_conv(int pages, int photos, int optimise, int previews, int keep, int thumbs)
+{
+	lib_conv[0] = pages;
+	lib_conv[1] = photos;
+	lib_conv[2] = optimise;
+	lib_conv[3] = previews;
+	lib_conv[4] = keep;
+	lib_conv[5] = thumbs;
+	lib_conv_set = 1;
+	if (LIB)
+		LIB->lib_set_conv(pages, photos, optimise, previews, keep, thumbs);
+}
+void lib_set_save(int optimised_only, const char *title) { if (LIB) LIB->lib_set_save(optimised_only, title); }
+void lib_setup(const char *host, unsigned short port, const char *pass, const char *dir)
+{
+	(void)pass;			/* (the Library's own password: asked for when it has one, never kept) */
+	snprintf(lib_host, sizeof lib_host, "%s", host ? host : "");
+	snprintf(lib_dir, sizeof lib_dir, "%s", dir ? dir : "");
+	lib_port = port;
+	lib_host_set = 1;
+	if (LIB)
+		LIB->lib_setup(lib_host, port, "", lib_dir);
+}
+int lib_slice(int ms) { return LIB ? LIB->lib_slice(ms) : 1; }
+void lib_stop(void) { if (LIB) LIB->lib_stop(); }
+int lib_store(const char *local, const char *path, long base) { return LIB ? LIB->lib_store(local, path, base) : 0; }
+void lib_title(const char *path, char *out, int n)
+{
+	if (LIB)
+		LIB->lib_title(path, out, n);
+	else
+		snprintf(out, (size_t)n, "%s", path);
+}
+const char *lib_words(char *w, int n, long *done, long *total)
+{
+	if (LIB)
+		return LIB->lib_words(w, n, done, total);
+	w[0] = '\0';
+	*done = *total = 0;
+	return w;
+}

@@ -31,15 +31,17 @@
 
 static void note_start(const PICE *e);
 #include "rdraw.h"
+#include "epdoc.h"
 
-static PDOC *doc;
-static TSTORE store;
-static DOCVIEW view;
-static char name[64];
-static long npages;
-static long next;			/* where the reading goes on */
-static long done;			/* pages read */
-static long cache_kb;			/* the store's memory */
+static PDOC *doc EPDOC;
+static int docs_open;			/* documents open in all the windows (render.ovl kept while any is) */
+static TSTORE store EPDOC;
+static DOCVIEW view EPDOC;
+static char name[64] EPDOC;
+static long npages EPDOC;
+static long next EPDOC;			/* where the reading goes on */
+static long done EPDOC;			/* pages read */
+static long cache_kb EPDOC;			/* the store's memory */
 
 /*
  * Two stacks of their own, each worked a slice at a time: the pages' text
@@ -57,27 +59,36 @@ static long cache_kb;			/* the store's memory */
 /* a 68020 or better: the pictures' stack draws pages too (render.ovl:
    FreeType and the reader, EConvert's job used 31 KB of its) */
 #define DRAW_STACK 65536L
-static CORO main_co, read_co, pic_co;
+static CORO main_co;
+static EPDOC CORO read_co, pic_co;
 static CORO *running;			/* the stack working now */
-static char *read_stack, *pic_stack;
-static long pic_stack_size;
-static int read_started, pic_started;
-static long rpage = -1;			/* the page being read, -1 none */
-static int rdone;			/* the reader has finished rpage */
+static EPDOC char *read_stack, *pic_stack;
+static long pic_stack_size EPDOC;
+static EPDOC int read_started, pic_started;
+static long rpage EPDOC;			/* the page being read, -1 none */
+static int rdone EPDOC;			/* the reader has finished rpage */
 static int abandon;			/* the document closes: stop the page and the picture */
 /* a document being opened, on the reader's stack (pdf_open_hook with the
    slices' hook): doc stays NULL until it is done */
-static PDOC *odoc;
-static char opath[256], ocache[256];
+static PDOC *odoc EPDOC;
+/* a document's paths, on its heap (doc_doc_init): the block switched
+   between documents (epdoc.h) kept small */
+static struct dpaths {
+	char opath[256], ocache[256], orig[256], rdoc_from[200];
+} *dp EPDOC;
+#define opath (dp->opath)
+#define ocache (dp->ocache)
+#define orig (dp->orig)
+#define rdoc_from (dp->rdoc_from)
 /* the PDF a copy shown was made from (the Gateway's: its name the
    window's, File > Save Optimised...'s and the page drawn bigger's) */
-static char orig[256];
-static int opening, open_ok, ocols, olines;
-static long onpages;
+static EPDOC int opening, open_ok, ocols, olines;
+static int open_why;			/* the last open that failed: DOC_WHY_* (0 not a PDF, damaged) */
+static long onpages EPDOC;
 static unsigned long slice_end;		/* tos_ms() when the slice is up */
-static PTEXT *rt;			/* the page read (taken with the document) */
-static PPREP rprep;			/* a converted PDF's page read: its whole pictures */
-static long rthumb = -1, rthumb_w, rthumb_h;	/* the page read: its /Thumb (page_thumb), -1 none, and its pixels */
+static PTEXT *rt EPDOC;			/* the page read (taken with the document) */
+static PPREP rprep EPDOC;			/* a converted PDF's page read: its whole pictures */
+static EPDOC long rthumb, rthumb_w, rthumb_h;	/* the page read: its /Thumb (page_thumb), -1 none, and its pixels */
 
 /* page n's own preview, its /Thumb (ISO 32000 12.3.4: an image XObject; a
    converted PDF's from EConvert or the Gateway, 96 pixels wide): its
@@ -98,10 +109,10 @@ static long page_thumb(long n)
 static struct thumb {
 	long obj;			/* + 1: 0 none */
 	short w, h;
-} *thumbs;
-static char (*firsts)[FIRST_LINE];
-static SBUF rtrans;			/* and its /Translation, when it has one (rprep.trans) */
-static int rtrans_ok;
+} *thumbs EPDOC;
+static char (*firsts)[FIRST_LINE] EPDOC;
+static SBUF rtrans EPDOC;			/* and its /Translation, when it has one (rprep.trans) */
+static int rtrans_ok EPDOC;
 
 /* View > Translate (decided 8 Nov 2026; AERA-Atari standards/TRANSLATION-
    SERVICE.md): each page's translation in a store of its own, in memory
@@ -109,12 +120,12 @@ static int rtrans_ok;
    a page not translated yet shows as it is). The view shows it while
    Translate is on; the original store is untouched, so Off shows the
    pages as they are at once */
-static TSTORE trstore;
-static int tr_open, tr_mode;
-static signed char *trst;		/* each page: TR_* */
-static char (*trfrom)[8];		/* the language it was in ("" not known) */
-static char tr_target[8];		/* the language asked for */
-static long tr_reread;			/* a converted PDF's pages read again for their /Translation: left to do */
+static TSTORE trstore EPDOC;
+static EPDOC int tr_open, tr_mode;
+static signed char *trst EPDOC;		/* each page: TR_* */
+static char (*trfrom)[8] EPDOC;		/* the language it was in ("" not known) */
+static char tr_target[8] EPDOC;		/* the language asked for */
+static long tr_reread EPDOC;			/* a converted PDF's pages read again for their /Translation: left to do */
 
 /* a converted PDF the Gateway translated into the language asked for:
    its pages' /Translation shown, nothing asked of translategate */
@@ -126,17 +137,17 @@ static int tr_from_file(void)
 
 /* a converted PDF's pages whole (View > Pages): each page a picture's line,
    its own picture (16 colours where the screen has them, else mono) */
-static TSTORE pstore;
-static int pstore_open, pages_mode, pages_have;
+static TSTORE pstore EPDOC;
+static EPDOC int pstore_open, pages_mode, pages_have;
 /* any other PDF on a Falcon or TT (stage 2): its pages drawn as printed by
    render.ovl, each page a picture of its own (PICS_PAGE + the page) */
-static int drawn;
-static long rbox_w, rbox_h;		/* the page read: its size in points, turned as shown */
-static void *rdoc;			/* render.ovl's document, opened at the first page drawn */
-static char rdoc_from[200];		/* ... a page's own original's path while it is that ("" the document's) */
-static long draw_page = -1;		/* the page render.ovl draws now, -1 none */
-static int draw_rows;			/* its rows are being shown */
-static long draw_y0, draw_br;		/* the band being drawn: its first row and rows (the progress's) */
+static int drawn EPDOC;
+static EPDOC long rbox_w, rbox_h;		/* the page read: its size in points, turned as shown */
+static void *rdoc EPDOC;			/* render.ovl's document, opened at the first page drawn */
+/* (rdoc_from, in dp: a page's own original's path while it is that, "" the document's) */
+static long draw_page EPDOC;		/* the page render.ovl draws now, -1 none */
+static int draw_rows EPDOC;			/* its rows are being shown */
+static EPDOC long draw_y0, draw_br;		/* the band being drawn: its first row and rows (the progress's) */
 char doc_font_dir[200] = "fonts";	/* the standard fonts' (epdf.c: beside the program) */
 
 /* each page's picture View > Pages shows and its double (EConvert's for
@@ -145,7 +156,7 @@ char doc_font_dir[200] = "fonts";	/* the standard fonts' (epdf.c: beside the pro
 static struct {
 	long obj, dbl, w, h;
 	long stand;			/* the stored page shown till the sharp one is drawn (0: none) */
-} *pdbl;
+} *pdbl EPDOC;
 
 /* page n's own original (its /AERA /Source, a page EPDF saved from another
    converted file): the file, found by its /Path or its /Name in the copy's
@@ -448,7 +459,7 @@ int doc_prepared(void)
 }
 
 static void page_pic_stop(void);
-static int pics_held;		/* Esc: no picture begun till the view moves (doc_pic_hold) */
+static int pics_held EPDOC;		/* Esc: no picture begun till the view moves (doc_pic_hold) */
 static int pics_paused;		/* printing: render.ovl is the print job's (doc_pics_pause) */
 
 /* the view on the pages' text or on their pictures: laid out again from
@@ -600,36 +611,36 @@ const char *doc_tr_file_to(void)
 {
 	return doc && doc->prepared ? doc->tr_to : "";
 }
-static long rpage_oom;			/* the reader's refused allocations before it */
-static long rpage_missed;		/* its pictures given their line after a refusal, before it */
-static PICE *rpic;			/* the picture being decoded, NULL none */
+static long rpage_oom EPDOC;			/* the reader's refused allocations before it */
+static long rpage_missed EPDOC;		/* its pictures given their line after a refusal, before it */
+static PICE *rpic EPDOC;			/* the picture being decoded, NULL none */
 static void pz_in(void);		/* its heap zone (a 68000's): its slices with it */
 static void pz_out(void);
 static void pz_end(void);
-static int pdone;			/* the decoder has finished rpic */
-static int rpic_planes;
-static int pages4;			/* pages drawn in 16 colours on a 256-colour screen (doc_open) */
+static int pdone EPDOC;			/* the decoder has finished rpic */
+static int rpic_planes EPDOC;
+static int pages4 EPDOC;			/* pages drawn in 16 colours on a 256-colour screen (doc_open) */
 static PIC_PAL *rpic_pal;
-static unsigned char *rpic_std;
-static long rpic_bytes;
-static int rpic_why;
-static int rpic_rows;			/* made a row at a time into rpic->bm (pics_rows): rpic_ok */
-static int rpic_ok;
-static long rpic_shown;			/* its rows the window has been told of */
-static long rpic_vshown;		/* and of those made out of order (the window's first) */
-static long rpic_v0, rpic_v1;		/* a page's rows in the window as it started (none: equal) */
+static unsigned char *rpic_std EPDOC;
+static long rpic_bytes EPDOC;
+static int rpic_why EPDOC;
+static int rpic_rows EPDOC;			/* made a row at a time into rpic->bm (pics_rows): rpic_ok */
+static int rpic_ok EPDOC;
+static long rpic_shown EPDOC;			/* its rows the window has been told of */
+static long rpic_vshown EPDOC;		/* and of those made out of order (the window's first) */
+static EPDOC long rpic_v0, rpic_v1;		/* a page's rows in the window as it started (none: equal) */
 /* the window's rows of picture obj (w x h): 1 and y0 .. y1 when it shows
    some (textwin.c's win_pic_view, set by epdf.c) */
 int (*doc_view_rows)(long obj, int w, int h, long *y0, long *y1);
 /* memory refused (0.3): the store gives its pool back and the page or the
    picture is tried again, once */
-static long retried_page = -1;
-static long retried_obj = -1;
+static long retried_page EPDOC;
+static long retried_obj EPDOC;
 #define STORE_KEEP (16L * 1024)
 
 /* the picture's last turn and its longest stretch between two (the
    rigs' picture-what line) */
-static unsigned long pic_last, pic_gap;
+static EPDOC unsigned long pic_last, pic_gap;
 
 /* the reader's hook: the machine back to the event loop when the slice
    is up; 1 (stop) when the document is closing */
@@ -752,8 +763,8 @@ static void reader(void)
 
 /* the picture just made, for the rigs: its filter, and a JPEG 2000 one's
    reduction and size as decoded (the hub, 17 Nov 2026) */
-static unsigned long pic_in_ms;	/* the picture being made: the time in its own slices */
-static long pic_slices;
+static unsigned long pic_in_ms EPDOC;	/* the picture being made: the time in its own slices */
+static long pic_slices EPDOC;
 
 static void picture_what(void)
 {
@@ -1177,9 +1188,9 @@ static void stop_reading(void)
    picture, the reader's blocks (pdf_main_heap) and the bitmap shown
    (pics.c's bm_alloc), comes from the main heap all the same. Its peak is
    logged at its end ("picture-zone OBJ SIZE peak PEAK"), for the estimate */
-static HEAP_ZONE *pzone;
-static long pzone_size, pzone_obj;
-static int pzone_on, pzone_main;
+static HEAP_ZONE *pzone EPDOC;
+static EPDOC long pzone_size, pzone_obj;
+static EPDOC int pzone_on, pzone_main;
 
 /* the main heap for a block that outlives the picture, (1) before, (0) after */
 void doc_heap_main(int on)
@@ -1725,6 +1736,49 @@ void doc_set_original(const char *path)
 	name[sizeof name - 1] = '\0';
 }
 
+/* the document's /Info /Title in the Atari's set, for Save as... into the
+   Library to propose (decided 2 Dec 2026): the characters the Library
+   refuses and the controls left out, spaces made single; "" when it has
+   none or the reader is busy with it */
+void doc_title(char *out, int n)
+{
+	POBJ *info, *t;
+	const unsigned char *p;
+	long i, k = 0, len;
+
+	out[0] = 0;
+	if (!doc || !doc->trailer || doc_opening())
+		return;
+	info = pd_get(doc, doc->trailer, "Info");
+	t = info && info->t == PO_DICT ? pd_get(doc, info, "Title") : NULL;
+	if (!t || t->t != PO_STR)
+		return;
+	p = (const unsigned char *)t->u.p;
+	len = t->a;
+	for (i = len >= 2 && p[0] == 0xFE && p[1] == 0xFF ? 2 : 0; i < len && k < n - 1;) {
+		unsigned long u;
+		char a[4];
+
+		if (len >= 2 && p[0] == 0xFE && p[1] == 0xFF) {
+			if (i + 1 >= len)
+				break;
+			u = (unsigned long)p[i] << 8 | p[i + 1];
+			i += 2;
+		} else
+			u = p[i++];
+		if (u < 0x20 || strchr("\\/:*?\"<>|", (int)(u < 0x80 ? u : 1)) || uni_to_atari(u, a) != 1)
+			u = ' ';
+		else
+			u = (unsigned char)a[0];
+		if (u == ' ' && (!k || out[k - 1] == ' '))
+			continue;
+		out[k++] = (char)u;
+	}
+	while (k && out[k - 1] == ' ')
+		k--;
+	out[k] = 0;
+}
+
 const char *doc_original(void)
 {
 	return orig[0] ? orig : opath;
@@ -1772,6 +1826,7 @@ int doc_opening(void)
 
 void doc_close(void)
 {
+	epdoc_set_path(epdoc_current(), "");
 	EPAD(EPAD_CL);		/* (as EPAD_PR) */
 	stop_opening();
 	strip_forget();			/* (the next document's strip from its first page) */
@@ -1793,9 +1848,14 @@ void doc_close(void)
 	}
 	rdoc = NULL;
 	rdoc_from[0] = '\0';
-	rdraw_unload();			/* (its 676 KB back for the next document's text) */
-	rdraw_unreserve();
+	if (doc && --docs_open < 0)
+		docs_open = 0;
+	if (!docs_open) {		/* (another document's pages still use it: epdoc.h) */
+		rdraw_unload();		/* (its 676 KB back for the next document's text) */
+		rdraw_unreserve();
+	}
 	pages4 = 0;
+	pics_forget();			/* (its pictures are this document's: epdoc.h) */
 	pics_copy_free();
 	drawn = 0;
 	free(pdbl);
@@ -1880,6 +1940,7 @@ static long open_done(void)
 	rdone = 0;
 	if (!open_ok) {
 		log_event("open-failed", opath, odoc->err);
+		open_why = odoc->encrypted == 2 ? DOC_WHY_PASSWORD : odoc->encrypted == 3 ? DOC_WHY_CRYPT : 0;
 		pdf_close(odoc);
 		free(odoc);
 		odoc = NULL;
@@ -1903,6 +1964,8 @@ static long open_done(void)
 		return DOC_FAILED;
 	}
 	doc = odoc;
+	docs_open++;
+	epdoc_set_path(epdoc_current(), opath);	/* (any document's, for the copies: epdoc.h) */
 	odoc = NULL;
 	npages = onpages;
 	if (doc->prepared && !orig[0] && rdraw_machine())
@@ -2086,7 +2149,7 @@ const char *doc_status(void)
    own (a jump: the page strip, Find, a key pressed once) draws at once. A
    page being drawn that left the view stops (drawn again when it is wanted
    again) */
-static unsigned long view_rest_at, view_moved_at;
+static EPDOC unsigned long view_rest_at, view_moved_at;
 /* (the bss after them where 2.32 had it, mod 256: 8 bytes and 248) */
 static char view_pad[248] __attribute__((used));
 
@@ -2146,4 +2209,52 @@ void doc_set_name(const char *n)
 		strncpy(name, n, sizeof name - 1);
 		name[sizeof name - 1] = '\0';
 	}
+}
+
+/* a new document's first values (epdoc.h: the block is zero before); -1
+   no memory for its paths */
+int doc_doc_init(void)
+{
+	if (!(dp = calloc(1, sizeof *dp)))
+		return -1;
+	rpage = -1;
+	rthumb = -1;
+	draw_page = -1;
+	retried_page = -1;
+	retried_obj = -1;
+	return 0;
+}
+
+/* its paths given back (epdoc_free, the document closed) */
+void doc_doc_free(void)
+{
+	free(dp);
+	dp = NULL;
+}
+
+/* why the last open failed (DOC_WHY_PASSWORD: it needs a password, or
+   another than the one given) */
+int doc_open_why(void)
+{
+	return open_why;
+}
+
+/* the document open: printing and copying its text allowed (the author's
+   restrictions, decided 1 Dec 2026: honoured unless opened with the
+   owner's password) */
+int doc_may_print(void)
+{
+	return !doc || pdf_may_print(doc);
+}
+
+int doc_may_copy(void)
+{
+	return !doc || pdf_may_copy(doc);
+}
+
+/* the open document is encrypted (a protected PDF): no page editing yet
+   (decided 1 Dec 2026: a saved copy would have no password) */
+int doc_encrypted(void)
+{
+	return doc && doc->encrypted;
 }

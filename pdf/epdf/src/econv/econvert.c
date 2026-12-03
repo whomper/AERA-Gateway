@@ -56,6 +56,8 @@
 #include "scrpens.h"
 #include "translate.h"
 #include "charset.h"
+#include "askpass.h"
+#include "pdf.h"
 
 extern const char app_version[];
 short vdi_h, cw, ch, desk_x, desk_y, desk_w, desk_h, planes, gl_wchar, gl_hchar;	/* (scr_w, scr_h: src/gem/gemui.c) */
@@ -832,6 +834,9 @@ static char gate_why[80];
 
 static char gate_wrap[200];		/* a photo's one-page PDF while it is sent */
 
+/* a protected PDF's password while its file converts, NULL none (pw_ask) */
+static const char *job_password;
+
 static int on_the_gateway(const char *in, const char *out, char *err, int errlen)
 {
 	PGOPT po;
@@ -887,6 +892,7 @@ static int on_the_gateway(const char *in, const char *out, char *err, int errlen
 	}
 	conn_stop = 0;
 	pf_idle = gate_idle;
+	po.password = job_password;	/* (a protected PDF's: X-PDF-Password, never the query) */
 	r = pg_convert(gate_host, gate_port, &po, in, out, gate_progress, NULL, err, errlen);
 	pf_idle = NULL;
 	if (in == gate_wrap)
@@ -930,6 +936,56 @@ static int tr_direct(void *u, const char *to, const char *utf8, long len, char *
 	return 0;
 }
 
+/* a protected PDF (decided 1 Dec 2026): the job, on its own stack, asks
+   the main loop (which may call the AES) through these, and waits a turn;
+   the main loop warns once a file ("The optimised copy of NAME won't need
+   a password..."), asks with the family's prompt and answers. The password
+   is the job's while it converts that file, then wiped */
+static int pw_want = -1;		/* the file the job wants a password for, -1 none */
+static int pw_again;			/* the last one was wrong */
+static int pw_answered;			/* 1 a password given, 0 the file passed over */
+static char pw_utf8[384];		/* its UTF-8 (the reader's and the Gateway's) */
+
+static void pw_wipe(void)
+{
+	askpass_wipe(pw_utf8, sizeof pw_utf8);
+	job_password = NULL;
+	pdf_password(NULL);
+}
+
+/* the main loop's half: the job asked (pw_want); warned, then asked */
+static void pw_ask(void)
+{
+	char typed[128], *u;
+	long n = 0;
+	int i = pw_want;
+	const char *name = base_of(files[i].path);
+
+	pw_want = -1;
+	pw_answered = 0;
+	if (!pw_again &&
+	    alert(2, "[2][The optimised copy of %.40s won't need a password: anyone with the file can read it.][ Convert |Cancel]",
+		  name) != 1)
+		return;
+	log_event("password-asked", pw_again ? "again" : "first", NULL);	/* (that it was asked, nothing of it) */
+	if (askpass("EConvert", name, typed, sizeof typed, pw_again) != 1)
+		return;
+	u = atari_to_utf8(typed, (long)strlen(typed), &n);
+	askpass_wipe(typed, sizeof typed);
+	if (!u)
+		return;
+	askpass_wipe(pw_utf8, sizeof pw_utf8);
+	snprintf(pw_utf8, sizeof pw_utf8, "%.*s", (int)(n < (long)sizeof pw_utf8 ? n : (long)sizeof pw_utf8 - 1), u);
+	askpass_wipe(u, n);
+	free(u);
+	pw_answered = 1;
+}
+
+static int needs_password(const char *err)
+{
+	return strstr(err, "needs a password") != NULL;
+}
+
 static void worker(void)
 {
 	for (;;) {
@@ -941,8 +997,11 @@ static void worker(void)
 			char outp[200], err[120];
 			int r;
 
+			int tries = 0;
+
 			if (files[i].state == 1)
 				continue;
+again:
 			cur = i;
 			cur_done = 0;
 			cur_total = 1000;
@@ -952,7 +1011,7 @@ static void worker(void)
 				out_folders(outp);
 				memset(&st, 0, sizeof st);
 				r = on_the_gateway(files[i].path, outp, err, sizeof err);
-				goto done_one;
+				goto converted;
 			}
 			cv_defaults(&o);	/* (a 68030's: the window allows This Atari only there) */
 			o.pages = pages_set;
@@ -977,8 +1036,22 @@ static void worker(void)
 			o.turn = turn;
 			out_path_of(i, outp, sizeof outp);
 			out_folders(outp);
+			pdf_password(job_password);	/* (a protected PDF's, when one was given) */
 			r = cv_convert(files[i].path, outp, &o, &st, err, sizeof err);
-done_one:
+converted:
+			if (r == -1 && needs_password(err) && !stop_now) {
+				/* asked in the main loop's turn (the AES), then again */
+				pw_again = tries++ > 0;
+				pw_want = i;
+				while (pw_want >= 0)
+					coro_switch(&work_co, &main_co);
+				if (pw_answered) {
+					job_password = pw_utf8;
+					goto again;
+				}
+				snprintf(err, sizeof err, "needs a password");
+			}
+			pw_wipe();
 			files[i].state = r == 0 ? 1 : r == -2 ? 3 : 2;
 			files[i].out_bytes = r == 0 ? file_size(outp) : 0;
 			if (r == 0)
@@ -2777,6 +2850,10 @@ int main(void)
 			if (!drawn) {
 				slice_end = tos_ms() + 15;	/* (the turns' own granularity takes it to some 40) */
 				coro_switch(&main_co, &work_co);
+				if (pw_want >= 0) {
+					pw_ask();	/* (a protected PDF: warned and asked, here on the main stack) */
+					fresh = 3;
+				}
 				if (work_done)
 					fresh = 3;	/* (the window and its alert in a turn of their own) */
 				continue;

@@ -38,6 +38,7 @@
 #include "epdf.h"
 #include "strip.h"
 #include "bidi.h"
+#include "epdoc.h"
 
 #define PIC_W 96			/* a preview's width (#97: EConvert's /Thumb) */
 #define PAD 6				/* the box's place in its cell, across */
@@ -79,11 +80,11 @@ typedef struct {
 #define C_MARK		8
 #define C_ALL		(C_GROUND | C_FRAME | C_INSIDE)
 
-static COLUMN col;
+static COLUMN col EPDOC;
 /* the pages selected: a byte each while any is (page editing) */
-static unsigned char *sel;
-static long sel_n, sel_count, anchor = -1;
-static int focus;
+static unsigned char *sel EPDOC;
+static EPDOC long sel_n, sel_count, anchor;
+static int focus EPDOC;
 static void col_all_due(void);
 static int col_parts = C_ALL;		/* what col_draw draws (the redraw callback's) */
 static int col_line = -1;		/* C_INSIDE: the line of words to draw (-1 all); */
@@ -897,4 +898,11 @@ long strip_grid_hit(const GRECT *area, short mx, short my)
 			return i;
 	}
 	return -1;
+}
+
+/* a new document's strip's first values (epdoc.h) */
+int strip_doc_init(void)
+{
+	anchor = -1;
+	return 0;
 }

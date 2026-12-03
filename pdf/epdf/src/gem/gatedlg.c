@@ -12,9 +12,15 @@
  *            (pictures also made for this screen's pens, the default);
  *            Page previews: each converted page carries a small picture
  *            of itself, for EPDF's page strip
- *   Gateway  (EPDF) how Open on the Gateway has a PDF converted: Whole
- *            pages, Photos, Optimise for, Page previews (EConvert's)
- *   Secure   the Gateway's address and port, in EWeb's words (6.1, 7.4)
+ *   Optimisation  (EPDF) how Open on the Gateway has a PDF converted:
+ *            Whole pages, Photos, Optimise for, Page previews (EConvert's)
+ *   Gateway  the Gateway's address and port, in EWeb's words (6.1, 7.4;
+ *            the family's name for the page since 2 Dec 2026, Secure before)
+ *
+ * A row of air above Cancel and OK (the family's Settings standard, 2 Dec
+ * 2026): settings_crowded, the pages' objects in it or outside the pages'
+ * area, is logged at the first drawing ("settings-crowded N", 0 is right)
+ * for the rigs.
  *
  * The address holds more than it shows (5.4). Cancel, Esc and Undo put
  * every value back (settings.c); the caller's own only change on OK.
@@ -107,12 +113,12 @@ static void page_conv(SETTINGS *s, short x, short y, void *user)
 	set_tick(s, x, set_y(s, 4), "Write a log", &settings_log);
 }
 
-/* EPDF's Gateway page: how Open on the Gateway has a PDF converted (decided
+/* EPDF's Optimisation page: how Open on the Gateway has a PDF converted (decided
    20 Nov 2026: EConvert's choices; by default as before: Automatic, 256
    colours, Faster display, previews with the page strip) */
 static GWCONV gw_edit;
 
-static void page_gateway(SETTINGS *s, short x, short y, void *user)
+static void page_optimise(SETTINGS *s, short x, short y, void *user)
 {
 	static const char *const pages[] = { "Automatic", "None", "Mono", "Colour", "Mono and colour" };
 	static const char *const photos[] = { "256 colours (fast)", "JPEG (small)" };
@@ -131,7 +137,7 @@ static void page_gateway(SETTINGS *s, short x, short y, void *user)
 	set_tick(s, x, set_y(s, 5), "Keep the original pages", &gw_edit.keep);	/* (decided 29 Nov 2026) */
 }
 
-static void page_secure(SETTINGS *s, short x, short y, void *user)
+static void page_gateway(SETTINGS *s, short x, short y, void *user)
 {
 	(void)user;
 	set_text(s, x, y, "Gateway");
@@ -152,6 +158,8 @@ static void drawn(OBJECT *tree, short band)
 	if (placed)
 		return;
 	placed = 1;
+	snprintf(at, sizeof at, "%d", settings_crowded);
+	log_event("settings-crowded", at, 0);
 	snprintf(at, sizeof at, "%d %d", tree[0].ob_x, tree[0].ob_y);
 	log_event("dialog", "settings", at);
 }
@@ -176,9 +184,10 @@ static int check(SETTINGS *s, void *user)
 
 static int run(int with_tr, char *host, int hostcap, unsigned short *port)
 {
-	static const SET_PAGE both[] = { { "General", page_general }, { "Gateway", page_gateway }, { "Secure", page_secure } };
-	static const SET_PAGE conv[] = { { "General", page_conv }, { "Secure", page_secure } };
-	static const SET_PAGE secure[] = { { "Secure", page_secure } };
+	static const SET_PAGE both[] = { { "General", page_general }, { "Optimisation", page_optimise },
+					 { "Gateway", page_gateway } };
+	static const SET_PAGE conv[] = { { "General", page_conv }, { "Gateway", page_gateway } };
+	static const SET_PAGE secure[] = { { "Gateway", page_gateway } };
 	long p;
 	int ok;
 
@@ -197,6 +206,7 @@ static int run(int with_tr, char *host, int hostcap, unsigned short *port)
 		d.pages = with_tr == 1 ? both : with_tr == 2 ? conv : secure;
 		d.npages = with_tr == 1 ? 3 : with_tr ? 2 : 1;
 		d.height = 16;		/* (the settings alone since 30 Nov 2026: their words in the guide) */
+		d.list_w = 14;		/* ("Optimisation" whole: 12 characters, the family's list 13) */
 		d.user = with_tr == 1 ? (void *)1 : NULL;
 		d.check = check;
 		port_obj = -1;

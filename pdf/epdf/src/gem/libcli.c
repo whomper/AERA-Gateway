@@ -1,0 +1,678 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Copyright (C) 2026 AERA | Erez Yaary */
+/*
+ * libcli.c - EPDF's side of the Library (libcli.h; docs/LIBRARY.md), in
+ * epdflib.ovl. One session with the Library a run, opened in turns the
+ * first time the family dialog asks whether the Library is there
+ * (lib_ready: never waiting), kept while it answers, opened again after a
+ * failure no sooner than 30 s on.
+ *
+ * Every exchange runs on a small stack of its own (coro.S): conn.c's waits
+ * call pf_idle, which hands the machine back when the slice is up. The
+ * dialog's own calls (a folder, a search) are slices in a loop under the
+ * busy bee, as a folder on a floppy is read; opening and storing are the
+ * main loop's turns (lib_slice), with the status bar's words.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "tos.h"
+#include "gem.h"
+#include "plat.h"
+#include "conn.h"
+#include "repo.h"
+#include "coro.h"
+#include "charset.h"
+#include "ctime.h"
+#include "pigate.h"
+#include "scrsize.h"
+#include "scrpens.h"
+#include "gemui.h"
+#include "alert.h"
+#include "docview.h"
+#include "epdf.h"
+#include "gatedlg.h"
+#include "libcli.h"
+
+void log_event(const char *what, const char *a, const char *b);	/* (epdf.c's) */
+
+#define LIB_STACK (12L * 1024)
+#define PREFIX "LIB:"
+
+static CORO main_co, job_co;
+static char *stack;
+static int started;
+static REPO *rp;
+static int state;			/* 0 not asked, 1 connecting, 2 there, 3 failed */
+static unsigned long failed_at, slice_end;
+static char host[64], pass[64], cache[160];
+static unsigned short port = 2121;
+
+/* the request on the job's stack */
+enum { Q_NONE, Q_CONNECT, Q_LIST, Q_FIND, Q_FETCH, Q_STORE, Q_EDIT, Q_COPY };
+static int q, q_done, q_rc, q_kind;
+static char q_path[400], q_words[FP_NAMEW + 1], q_local[256], q_kept[24], q_err[200];
+static int q_from;
+static long q_total, q_id, q_ver, q_base;
+static DLIST *q_dl;
+static char q_pw[384];
+static char q_to[400], q_list[2048];
+static const char *q_files[4];
+static char q_file[4][200];
+static int q_nfiles;
+static int q_pw_on;
+static long w_done, w_of;
+static int w_phase;			/* 1 the Pi makes it, 2 it comes, 3 it goes */
+
+/* how the Pi makes the documents for this Atari (Settings' Optimisation) */
+static int c_pages, c_photos, c_optimise = 1, c_previews, c_keep, c_thumbs;
+static int save_optimised;
+static char save_title[FP_LONG];
+
+static void pw_wipe(void)
+{
+	volatile char *v = q_pw;
+	int k;
+	for (k = 0; k < (int)sizeof q_pw; k++)
+		v[k] = 0;
+	q_pw_on = 0;
+}
+
+static void idle(void)
+{
+	if (tos_ms() >= slice_end)
+		coro_switch(&job_co, &main_co);
+}
+
+/* ---- the variant: pigate's options as the Library's lines ---- */
+
+static int sz_page = 640, sz_pic = 640, sz_pen_n, sz_col;
+static unsigned char (*sz_rgb)[3];
+
+static void measure(void)
+{
+	short w, h;
+	DOCVIEW *v = doc_view();
+
+	scr_work_size(NAME | CLOSER | FULLER | MOVER | SIZER | UPARROW | DNARROW | VSLIDE, 8, &w, &h);
+	sz_page = w;
+	scr_work_size(NAME | CLOSER | FULLER | MOVER | SIZER | UPARROW | DNARROW | VSLIDE, 0, &w, &h);
+	sz_pic = w;
+	sz_col = v && v->pic_w > 0 ? v->pic_w : sz_pic;
+	if (planes <= 8 && !sz_rgb)
+		sz_rgb = malloc(256 * sizeof *sz_rgb);
+	sz_pen_n = sz_rgb && c_optimise ? scr_pens(vdi_h, planes, sz_rgb) : 0;
+}
+
+/* the options pdfgate's query would carry, each its own line, a long value
+   (pens) given again in pieces under 480 characters (LIBRARY.md); the
+   options the Library has (translate never: the Library doesn't translate) */
+static char vline[16][500];
+
+static int variant_lines(char *buf, int n, const char **line, int most)
+{
+	static const char *const pg[] = { NULL, "none", "mono", "colouronly", "colour" };
+	static const char *const ok[] = { "pages", "photos", "pictures", "page_width", "picture_width", "double", "pens",
+					  "column", "aspect", "thumbs", "keep" };
+	PGOPT o;
+	char *p, *e;
+	int k = 0, i;
+
+	memset(&o, 0, sizeof o);
+	o.pages = c_pages > GWP_AUTO && c_pages <= GWP_BOTH ? pg[c_pages] : planes >= 4 ? "colouronly" : "mono";
+	o.photos = c_photos ? "jpeg" : "indexed";	/* (the Library takes it since AERA-Gateway 1.70) */
+	o.pictures = "screen";
+	o.page_w = sz_page;
+	o.pic_w = sz_pic;
+	o.page_double = -1;
+	o.thumbs = c_previews == GWV_ON || (c_previews == GWV_STRIP && c_thumbs);
+	o.keep = c_keep;
+	if (sz_pen_n >= 2) {
+		o.pen_n = sz_pen_n;
+		o.pen_rgb = (const unsigned char (*)[3])sz_rgb;
+		o.pen_col = sz_col;
+		o.pen_aspect = pix_aspect;
+	}
+	if (pg_query(&o, "", buf, n) < 0)
+		return 0;
+	for (p = buf + 1; *p && k < most; p = e) {
+		char *eq;
+		e = strchr(p, '&');
+		if (e)
+			*e++ = 0;
+		else
+			e = p + strlen(p);
+		eq = strchr(p, '=');
+		if (!eq)
+			continue;
+		for (i = 0; i < (int)(sizeof ok / sizeof ok[0]); i++)
+			if ((int)strlen(ok[i]) == eq - p && !strncmp(p, ok[i], (size_t)(eq - p)))
+				break;
+		if (i == (int)(sizeof ok / sizeof ok[0]))
+			continue;
+		/* a value of more than 470: "pens=PART" lines, joined by the Pi */
+		{
+			int nl = (int)(eq - p), at = 0, vl = (int)strlen(eq + 1);
+			do {
+				int part = vl - at > 470 ? 470 : vl - at;
+				if (k >= most || k >= 16)
+					return k;
+				snprintf(vline[k], sizeof vline[k], "%.*s=%.*s", nl, p, part, eq + 1 + at);
+				line[k] = vline[k];
+				k++;
+				at += part;
+			} while (at < vl);
+		}
+	}
+	return k;
+}
+
+/* ---- the job ---- */
+
+static void ent(const REPO_ENT *e, void *u)
+{
+	DT t;
+	unsigned short date = 0, time = 0;
+	(void)u;
+	if (e->mtime != CT_NONE) {
+		ct_split(e->mtime, &t);
+		date = (unsigned short)((t.year - 1980) << 9 | t.mon << 5 | t.day);
+		time = (unsigned short)(t.hour << 11 | t.min << 5);
+	}
+	dl_add_doc(q_dl, e->name, e->pages, 0, date, time, e->dir);
+}
+
+static void hit(const REPO_HIT *h, void *u)
+{
+	char p[400], *s;
+	(void)u;
+	snprintf(p, sizeof p, "%s", h->path);
+	for (s = p; *s; s++)
+		if (*s == '/')
+			*s = '\\';
+	dl_add_doc(q_dl, p, h->pages, h->hit, 0, 0, 0);
+}
+
+static void work(long done, long of)
+{
+	w_phase = ftp_progress ? 2 : 1;	/* (the bytes while RETR runs, else the Pi's pages) */
+	w_done = done;
+	w_of = of;
+}
+
+/* the dialog's path ("LIB:\Manuals\x.pdf", "\Manuals\") as the Library's ("/Manuals/x.pdf"); the last
+   part in the Atari's set when atari_last (a name typed to save as) */
+static void lib_path(const char *in, char *out, int n, int atari_last)
+{
+	const char *p = !strncmp(in, PREFIX, 4) ? in + 4 : in, *last = strrchr(p, '\\');
+	int k = 0;
+	for (; *p && k < n - 1; p++) {
+		if (atari_last && last && p == last + 1) {
+			long len;
+			char *u = atari_to_utf8(p, (long)strlen(p), &len);
+			if (u) {
+				snprintf(out + k, (size_t)(n - k), "%s", u);
+				free(u);
+				return;
+			}
+		}
+		out[k++] = *p == '\\' ? '/' : *p;
+	}
+	out[k] = 0;
+	if (k > 1 && out[k - 1] == '/')
+		out[k - 1] = 0;		/* (a folder: "/Manuals") */
+	if (!out[0])
+		snprintf(out, (size_t)n, "/");
+}
+
+static void job(void)
+{
+	for (;;) {
+		char vb[2200];
+		const char *lines[16];
+		int n;
+
+		q_err[0] = 0;
+		switch (q) {
+		case Q_CONNECT:
+			if (rp)
+				repo_close(rp);
+			rp = repo_open(host, port, pass, q_err, sizeof q_err);
+			if (rp) {
+				snprintf(rp->cache, sizeof rp->cache, "%s", cache);
+				n = variant_lines(vb, sizeof vb, lines, 16);
+				q_rc = repo_variant(rp, lines, n, 0);
+				if (q_rc != 1)
+					snprintf(q_err, sizeof q_err, "%s", rp->err);
+			} else
+				q_rc = 0;
+			break;
+		case Q_LIST:
+			q_rc = repo_list(rp, q_path, REPO_BY_NAME, 0, ent, 0);
+			break;
+		case Q_FIND:
+			q_rc = repo_search(rp, q_path, q_words, q_from, 50, hit, 0, &q_total);
+			break;
+		case Q_FETCH:
+			if (q_pw_on) {		/* (the variant again, its password last: this PREPARE's alone) */
+				n = variant_lines(vb, sizeof vb, lines, 16);
+				q_rc = repo_variant(rp, lines, n, q_pw);
+				pw_wipe();
+				if (q_rc != 1)
+					break;
+			}
+			w_phase = 1;
+			q_rc = repo_fetch(rp, q_path, q_kind, work, q_local, sizeof q_local, &q_id, &q_ver);
+			break;
+		case Q_STORE:
+			w_phase = 3;
+			q_rc = repo_store(rp, q_local, q_path, q_base, q_kept, sizeof q_kept, &q_id, &q_ver);
+			break;
+		case Q_EDIT:
+			w_phase = 3;
+			q_rc = repo_edit(rp, q_path, q_base, q_files, q_nfiles, q_list, work, q_kept, sizeof q_kept, &q_id, &q_ver);
+			break;
+		case Q_COPY:
+			/* a Library document stored again under another name: its master fetched (the
+			   variant original: the master as it is, LIBRARY.md) and stored there, then the
+			   variant set again */
+			w_phase = 3;
+			q_rc = repo_variant(rp, lines, 0, 0);
+			if (q_rc == 1) {
+				snprintf(q_local, sizeof q_local, "%slc.pdf", cache);
+				ftp_progress = 0;
+				q_rc = ftp_get(rp->f, q_path, q_local, 0, -1, 0, 0) == 1 ? 1 : 0;
+				if (q_rc == 1)
+					q_rc = repo_store(rp, q_local, q_to, q_base, q_kept, sizeof q_kept, &q_id, &q_ver);
+				pf_remove(q_local);
+				q_local[0] = 0;
+			}
+			n = variant_lines(vb, sizeof vb, lines, 16);
+			if (repo_variant(rp, lines, n, 0) != 1 && q_rc == 1)
+				q_rc = 0;
+			break;
+		}
+		if (rp && q_rc != 1 && !q_err[0])
+			snprintf(q_err, sizeof q_err, "%s", rp->err);
+		pw_wipe();
+		q_done = 1;
+		coro_switch(&job_co, &main_co);
+	}
+}
+
+static int slice(int ms)
+{
+	void (*was)(void) = pf_idle;
+	if (!q || q_done)
+		return 1;
+	slice_end = tos_ms() + (unsigned long)ms;
+	pf_idle = idle;		/* (the Gateway's job has its own: given back after) */
+	coro_switch(&main_co, &job_co);
+	pf_idle = was;
+	return q_done;
+}
+
+static int begin(int what)
+{
+	if (q && !q_done)
+		return 0;
+	if (!stack && !(stack = malloc(LIB_STACK)))
+		return 0;
+	if (!started) {
+		coro_start(&job_co, stack, LIB_STACK, job);
+		started = 1;
+	}
+	q = what;
+	q_done = 0;
+	q_rc = 0;
+	w_phase = 0;
+	w_done = w_of = 0;
+	conn_stop = 0;
+	return 1;
+}
+
+/* a request run to its end, the dialog waiting under the busy bee */
+static int run(int what)
+{
+	if (!begin(what))
+		return 0;
+	graf_mouse(BUSYBEE, 0);
+	while (!slice(100))
+		;
+	graf_mouse(ARROW, 0);
+	q = Q_NONE;
+	return q_rc;
+}
+
+static void lost(void)
+{
+	/* the session gone (a failure on the line): opened again on the next ask */
+	if (rp && !ftp_alive(rp->f)) {
+		repo_close(rp);
+		rp = 0;
+		state = 3;
+		failed_at = tos_ms();
+	}
+	alert(1, "[1][The Library isn't answering.|Check that the Gateway is on.][ OK ]");
+}
+
+/* ---- the place ---- */
+
+static int p_ready(void)
+{
+	if (state == 2)
+		return 1;
+	if (!host[0])
+		return 0;
+	if (state == 0 || (state == 3 && tos_ms() - failed_at > 30000UL)) {
+		static int net_ready;
+
+		if (q && !q_done)
+			return 0;
+		if (!net_ready && !(net_ready = net_init())) {	/* (STinG or MiNTnet: none, no Library) */
+			state = 3;
+			failed_at = tos_ms();
+			log_event("library", "failed", "no network");
+			return 0;
+		}
+		measure();	/* (the AES's, here on the main stack) */
+		if (!begin(Q_CONNECT))
+			return 0;
+		state = 1;
+		log_event("library", "connecting", host);
+	}
+	if (state == 1 && q == Q_CONNECT && slice(10)) {
+		q = Q_NONE;
+		state = q_rc == 1 ? 2 : 3;
+		failed_at = tos_ms();
+		log_event("library", state == 2 ? "there" : "failed", state == 2 ? "" : q_err);
+	}
+	return state == 2;
+}
+
+static int p_list(const char *dir, DLIST *d)
+{
+	char b[48];
+	lib_path(dir, q_path, sizeof q_path, 0);
+	q_dl = d;
+	if (run(Q_LIST) != 1) {
+		log_event("library-list", "failed", q_err);
+		lost();
+		return -1;
+	}
+	snprintf(b, sizeof b, "%d", d->n);
+	log_event("library-list", q_path, b);
+	return 0;
+}
+
+static int p_find(const char *dir, const char *words, int from, DLIST *d, long *total)
+{
+	char b[48];
+	lib_path(dir, q_path, sizeof q_path, 0);
+	snprintf(q_words, sizeof q_words, "%s", words);
+	q_from = from;
+	q_dl = d;
+	if (run(Q_FIND) != 1) {
+		log_event("library-find", "failed", q_err);
+		lost();
+		return -1;
+	}
+	*total = q_total;
+	snprintf(b, sizeof b, "%d of %ld from %d", d->n, q_total, from);
+	log_event("library-find", q_path, b);
+	return 0;
+}
+
+/* a name as the system font draws it: the Atari's character for each one it has, '_' for the rest */
+static void p_shown(const char *name, char *out, int n)
+{
+	const unsigned char *s = (const unsigned char *)name;
+	int k = 0;
+	while (*s && k < n - 1) {
+		unsigned long u = *s++;
+		int more = u >= 0xf0 ? 3 : u >= 0xe0 ? 2 : u >= 0xc0 ? 1 : 0;
+		char a[4];
+		if (u >= 0x80) {
+			u &= more == 3 ? 0x07 : more == 2 ? 0x0f : 0x1f;
+			while (more-- > 0 && (*s & 0xc0) == 0x80)
+				u = u << 6 | (*s++ & 0x3f);
+		}
+		if (uni_to_atari(u, a) == 1 && (unsigned char)a[0] >= 32)
+			out[k++] = a[0];
+		else
+			out[k++] = '_';
+	}
+	out[k] = 0;
+}
+
+static const char *p_note(void)
+{
+	return save_optimised ? "Kept: this optimised copy, as it is" : "Kept: the original, made for each Atari";
+}
+
+static const char *p_propose(void)
+{
+	return save_title;
+}
+
+static const FP_PLACE place = {
+	"Library", "Lib", PREFIX, "Find", "%ld found, best first. Esc: back to %s",
+	"\\/:*?\"<>|", "[1][A name in the Library can't|have \\ / : * ? \" < or >.][ OK ]",
+	p_ready, p_list, p_find, p_shown, p_note, p_propose
+};
+
+/* ---- EPDF's calls ---- */
+
+void lib_setup(const char *h, unsigned short p, const char *pw, const char *dir)
+{
+	if (strcmp(h ? h : "", host) && rp) {	/* (another Gateway: a new session) */
+		repo_close(rp);
+		rp = 0;
+	}
+	snprintf(host, sizeof host, "%s", h ? h : "");
+	snprintf(pass, sizeof pass, "%s", pw ? pw : "");
+	snprintf(cache, sizeof cache, "%s%s", dir, dir[0] && dir[strlen(dir) - 1] != '\\' ? "\\" : "");
+	if (p)
+		port = p;
+	if (!rp)
+		state = 0;
+}
+
+void lib_set_conv(int pages, int photos, int optimise, int previews, int keep, int thumbs)
+{
+	if (c_pages == pages && c_photos == photos && c_optimise == optimise && c_previews == previews && c_keep == keep &&
+	    c_thumbs == thumbs)
+		return;			/* (as it was: the session's variant stands) */
+	c_pages = pages;
+	c_photos = photos;
+	c_optimise = optimise;
+	c_previews = previews;
+	c_keep = keep;
+	c_thumbs = thumbs;
+	if (state == 2)
+		state = 0;	/* (the variant set again on the next ask) */
+}
+
+const FP_PLACE *lib_place(void)
+{
+	return host[0] ? &place : 0;
+}
+
+void lib_set_save(int optimised_only, const char *title)
+{
+	save_optimised = optimised_only;
+	snprintf(save_title, sizeof save_title, "%s", title ? title : "");
+}
+
+int lib_open(const char *path, const char *password)
+{
+	if (state != 2 || !begin(Q_FETCH))
+		return 0;
+	lib_path(path, q_path, sizeof q_path, 0);
+	q_kind = 0;
+	pw_wipe();
+	if (password && password[0]) {
+		snprintf(q_pw, sizeof q_pw, "%s", password);
+		q_pw_on = 1;
+		q_kind = 1;		/* (protected: its copy never kept for another opening) */
+	}
+	log_event("library-open", q_path, q_kind ? "with its password" : "");
+	return 1;
+}
+
+int lib_store(const char *local, const char *path, long base)
+{
+	if (state != 2 || !begin(Q_STORE))
+		return 0;
+	lib_path(path, q_path, sizeof q_path, 1);
+	snprintf(q_local, sizeof q_local, "%s", local);
+	q_base = base;
+	log_event("library-store", q_path, base ? "replacing" : "new");
+	return 1;
+}
+
+int lib_edit(const char *path, long base, const char *const *files, int nfiles, const char *list)
+{
+	int i;
+	if (state != 2 || nfiles > 4 || !begin(Q_EDIT))
+		return 0;
+	lib_path(path, q_path, sizeof q_path, 0);
+	q_base = base;
+	q_nfiles = nfiles;
+	for (i = 0; i < nfiles; i++) {
+		snprintf(q_file[i], sizeof q_file[i], "%s", files[i]);
+		q_files[i] = q_file[i];
+	}
+	snprintf(q_list, sizeof q_list, "%s", list);
+	log_event("library-edit", q_path, NULL);
+	return 1;
+}
+
+int lib_copy(const char *from, const char *to, long base)
+{
+	if (state != 2 || !begin(Q_COPY))
+		return 0;
+	lib_path(from, q_path, sizeof q_path, 0);
+	lib_path(to, q_to, sizeof q_to, 1);
+	q_base = base;
+	log_event("library-copy", q_path, q_to);
+	return 1;
+}
+
+int lib_busy(void)
+{
+	return q && !q_done ? (q == Q_STORE || q == Q_EDIT || q == Q_COPY ? LIBJ_STORE : LIBJ_OPEN) : LIBJ_NONE;
+}
+
+int lib_slice(int ms)
+{
+	return slice(ms);
+}
+
+static void size_words(char *s, size_t n, long bytes)
+{
+	if (bytes >= 1024L * 1024L)
+		snprintf(s, n, "%ld.%ld MB", bytes / (1024L * 1024L), bytes % (1024L * 1024L) * 10 / (1024L * 1024L));
+	else
+		snprintf(s, n, "%ld KB", (bytes + 1023) / 1024);
+}
+
+/* the status bar's words (the screens of 2 Dec 2026); the bar adds the
+   share and the time left */
+const char *lib_words(char *w, int n, long *done, long *total)
+{
+	char a[16], b[16];
+	*done = w_done;
+	*total = w_of > 0 ? w_of : 0;
+	if (q == Q_STORE || q == Q_COPY || (q == Q_EDIT && !(w_of > 0))) {
+		snprintf(w, (size_t)n, "Storing in the Library");
+		*done = *total = 0;
+	} else if (q == Q_EDIT)
+		snprintf(w, (size_t)n, "Storing in the Library: step %ld of %ld", w_done, w_of);
+	else if (w_phase == 1 && w_of > 0)
+		snprintf(w, (size_t)n, "Making it for this Atari: page %ld of %ld", w_done, w_of);
+	else if (w_phase == 2 && w_of > 0) {
+		size_words(a, sizeof a, w_done);
+		size_words(b, sizeof b, w_of);
+		snprintf(w, (size_t)n, "Opening from the Library: %s of %s", a, b);
+	} else {
+		snprintf(w, (size_t)n, "Opening from the Library");
+		*done = *total = 0;
+	}
+	return w;
+}
+
+int lib_result(char *local, int nlocal, long *id, long *ver, char *kept, int nkept, char *why, int nwhy)
+{
+	int rc = q_rc;
+	if (!q_done)
+		return 0;
+	if (local)
+		snprintf(local, (size_t)nlocal, "%s", q_local);
+	if (id)
+		*id = q_id;
+	if (ver)
+		*ver = q_ver;
+	if (kept)
+		snprintf(kept, (size_t)nkept, "%s", q_kept);
+	if (why)
+		snprintf(why, (size_t)nwhy, "%s", q_err);
+	if (rc == 0 && rp && !ftp_alive(rp->f)) {
+		repo_close(rp);
+		rp = 0;
+		state = 3;
+		failed_at = tos_ms();
+	}
+	q = Q_NONE;
+	return rc;
+}
+
+void lib_stop(void)
+{
+	if (q && !q_done)
+		conn_stop = 1;
+}
+
+void lib_title(const char *path, char *out, int n)
+{
+	const char *b = strrchr(path, '\\');
+	char t[FP_LONG];
+	size_t k;
+	snprintf(t, sizeof t, "%s", b ? b + 1 : path);
+	k = strlen(t);
+	if (k > 4 && !strcasecmp(t + k - 4, ".pdf"))
+		t[k - 4] = 0;
+	p_shown(t, out, n);
+}
+
+void lib_close(void)
+{
+	if (rp)
+		repo_close(rp);
+	rp = 0;
+	state = 0;
+}
+
+/* ftp.c's platform calls that EPDF.PRG doesn't have: a transfer's buffer
+   from the heap (a Library copy is a few hundred KB), and no file dates */
+void *pf_bigbuf(long want, long *got, int *tt)
+{
+	long n = want > 32768L ? 32768L : want < 4096 ? 4096 : want;
+	void *p = malloc(n);
+	*got = p ? n : 0;
+	if (tt)
+		*tt = 0;
+	return p;
+}
+
+void pf_bigfree(void *p)
+{
+	free(p);
+}
+
+int pf_settime_h(int h, const PFTIME *t)
+{
+	(void)h;
+	(void)t;
+	return -1;
+}

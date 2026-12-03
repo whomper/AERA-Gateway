@@ -3,7 +3,8 @@
 /*
  * The menu bar in the guidelines' order (3.1): the Desk menu under the
  * program's name, File, Edit, View, Page, Options, Help; built by
- * common/ui/mbar.c. Options as the family's (EMail's, EWeb's): Settings...
+ * common/ui/mbar.c, and a Window menu after Page (several documents,
+ * decided 1 Dec 2026, as EWeb's). Options as the family's (EMail's, EWeb's): Settings...
  * first, Font..., a line, then the ticks; Help: the program's help and
  * Keys... (the hub's review, 9 Nov 2026).
  */
@@ -25,6 +26,10 @@ static const MBAR_ITEM file_items[] = {
 	{ "-", NULL, CMD_NONE },
 	{ "Print...", "^P", CMD_PRINT },	/* through NVDI (decided 21 Nov 2026); ^P the family's */
 	{ "-", NULL, CMD_NONE },
+	/* several documents, each in its window (decided 1 Dec 2026): the
+	   family's Close window, Next window, Quit after a line (3.1, 3.2) */
+	{ "Close window", "^U", CMD_CLOSE },
+	{ "Next window", "^W", CMD_NEXTWIN },
 	{ "Quit", "^Q", CMD_QUIT },
 	{ NULL, NULL, CMD_NONE }
 };
@@ -82,12 +87,18 @@ static const MBAR_ITEM help_items[] = {
 	{ NULL, NULL, CMD_NONE }
 };
 
+/* (padded to a title's whole length, so the menu is built that wide and a
+   name is written into it in place: epdf.c's wins_menu) */
+MBAR_ITEM menu_win_items[WIN_MENU + 1] = { { "No window                              ", NULL, CMD_WIN },
+					   { NULL, NULL, CMD_NONE } };
+
 static const MBAR_TITLE titles[] = {
 	{ " EPDF ", desk_items },
 	{ " File ", file_items },
 	{ " Edit ", edit_items },
 	{ " View ", view_items },
 	{ " Page ", page_items },
+	{ " Window ", menu_win_items },
 	{ " Options ", options_items },
 	{ " Help ", help_items },
 	{ NULL, NULL }

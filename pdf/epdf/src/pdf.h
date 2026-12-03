@@ -123,7 +123,13 @@ typedef struct pdoc {
 	POBJ *root;
 	int repaired;			/* the table was rebuilt by scanning the file */
 	PCRYPT *crypt;
-	int encrypted;			/* 0 no, 1 yes and opened, 2 needs a password / unsupported */
+	int encrypted;			/* 0 no, 1 yes and opened, 2 needs a password (another, when one
+					   was given: pdf_password), 3 a handler not supported */
+	/* an encrypted one opened: with the owner's password (the author's
+	   restrictions lifted), and its /P (ISO 32000 table 22: bit 3, 4,
+	   print; bit 5, 16, copy) */
+	int crypt_owner;
+	long crypt_p;
 	/* objects */
 	PARENA doc_a;			/* what lives as long as the document (trailer, root) */
 	PARENA a;			/* what lives for a page */
@@ -178,6 +184,16 @@ typedef struct pdoc {
 
 /* ------------------------------------------------------------------ files */
 int pdf_open(PDOC *d, const char *path);	/* 0 ok; sets err */
+/* the password the next opens try (decided 1 Dec 2026: password-protected
+   PDFs): as the user's, then as the owner's; NULL or "" the empty one.
+   In UTF-8: revisions 5 and 6 take it so, 2 to 4 in PDFDocEncoding
+   (Latin-1's letters; '?' past them). Kept until changed; pdf_password(NULL)
+   forgets it (its bytes cleared) */
+void pdf_password(const char *pw);
+/* a document opened may be printed, and its text copied (its /P, or the
+   owner's password) */
+int pdf_may_print(const PDOC *d);
+int pdf_may_copy(const PDOC *d);
 /* the same with the stop hook set from the start: an open that takes long
    (an AES-256 file's key) calls it between pieces, and fails when it says
    stop */

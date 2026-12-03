@@ -41,6 +41,11 @@ typedef struct {
 	   the original pages"; AERA-Gateway with it only: an older one refuses
 	   it, "no option keep", and is asked again without); 0 not asked */
 	int keep;
+	/* a protected PDF's password, UTF-8 (decided 1 Dec 2026; docs/PI-GATEWAY.md):
+	   sent as X-PDF-Password (Base64), never in the query; NULL none. A
+	   Gateway answering 401 (none, or a wrong one) gives -1 and an err
+	   holding "needs a password" */
+	const char *password;
 } PGOPT;
 
 /* where the job is, for the progress bar (PG_SEND, PG_WORK, PG_RECV), and

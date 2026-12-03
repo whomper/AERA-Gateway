@@ -29,11 +29,22 @@ int doc_open(const char *path, int cols, int lines_mode, const char *cache);
    the file can't be read; doc_opening() 1 meanwhile */
 #define DOC_OPENED (-2)
 #define DOC_FAILED (-3)
+/* why an open failed (doc_open_why): a password is needed (or another
+   than the one given: pdf_password), or an encryption this can't read */
+#define DOC_WHY_PASSWORD 1
+#define DOC_WHY_CRYPT 2
+int doc_open_why(void);
+/* the open document's author's restrictions (decided 1 Dec 2026): 0 when
+   it may not be printed, or its text not copied */
+int doc_may_print(void);
+int doc_may_copy(void);
+int doc_encrypted(void);	/* page editing refused for it (decided 1 Dec 2026) */
 int doc_opening(void);
 void doc_close(void);
 int doc_is_open(void);
 const char *doc_path(void);
 const char *doc_name(void);
+void doc_title(char *out, int n);	/* its /Info /Title, the Atari's set, as a name in the Library may be */
 void doc_set_name(const char *n);	/* the name shown (an edit file's: the document's own) */
 /* View > Translate: each page's translation (doc.c keeps them, in memory
    only), the page's state */
@@ -152,6 +163,10 @@ void doc_set_pages(int on);
 /* textwin.c: the window */
 int win_open(short x, short y, short w, short h);
 void win_close(void);
+/* several documents (epdoc.h): the window's handle changed when it was
+   made again (a zoom; -1 none), and a closed document's title given back */
+extern void (*win_handle_moved)(short was, short now);
+void win_doc_free(void);
 short win_handle(void);
 int win_iconified(void);
 int win_rows(void);

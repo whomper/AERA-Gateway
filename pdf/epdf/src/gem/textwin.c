@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "epdoc.h"
 #include "tos.h"
 #include "gemui.h"
 #include "text.h"
@@ -48,18 +49,22 @@ static unsigned long t_mark;
    every start 65 ms on an ST, 30 on a Falcon). The window is made again
    at its place when a zoom starts and when it ends (remake) */
 #define WKIND_ZOOM (WKIND | LFARROW | RTARROW | HSLIDE)
-static int kind_zoom;			/* the window has the horizontal bar */
+static int kind_zoom EPDOC;			/* the window has the horizontal bar */
 #define MARGIN 8
 
-static short win = -1;
-static int iconified;
-static GRECT whole;			/* the work area: the text's and the status bar's */
-static short bar_h;			/* the status bar's height, at the foot (0: too low a window) */
-static GRECT work;			/* the text's area, as last laid out (whole, less the bar) */
-static short cols, rows;		/* the text's columns, the rows that show whole */
-static int sliders_due;
-static char wname[96];
-static char bar_base[112];		/* the status bar's first words: the page, and the status after it */
+static short win EPDOC;
+static int iconified EPDOC;
+static GRECT whole EPDOC;			/* the work area: the text's and the status bar's */
+static short bar_h EPDOC;			/* the status bar's height, at the foot (0: too low a window) */
+static GRECT work EPDOC;			/* the text's area, as last laid out (whole, less the bar) */
+static EPDOC short cols, rows;		/* the text's columns, the rows that show whole */
+static int sliders_due EPDOC;
+/* the window's title: the AES keeps its address (WF_NAME), so each
+   window's is a block of its own on the heap (win_doc_init), never the
+   switched block */
+#define WNAME_N 96
+static char *wname EPDOC;
+static char bar_base[112] EPDOC;		/* the status bar's first words: the page, and the status after it */
 static void bar_compose(void);
 static void bar_laid(void);
 static void ahead_again(void);
@@ -84,7 +89,7 @@ int win_cols(void)
 	return cols;
 }
 
-static int strip_due;			/* the page strip to draw with the next win_draw_all (laid out again) */
+static int strip_due EPDOC;			/* the page strip to draw with the next win_draw_all (laid out again) */
 
 static void work_from(void)
 {
@@ -131,17 +136,17 @@ static void place(short *x, short *y, short *w, short *h)
 
 void win_title(void)
 {
-	if (win < 0)
+	if (win < 0 || !wname)
 		return;
 	if (doc_is_open())
-		snprintf(wname, sizeof wname, " EPDF - %s ", doc_name());
+		snprintf(wname, WNAME_N, " EPDF - %s ", doc_name());
 	else
-		snprintf(wname, sizeof wname, " EPDF ");
+		snprintf(wname, WNAME_N, " EPDF ");
 	wind_set_str(win, WF_NAME, wname);
 }
 
 /* the status bar's first words: the page at the top, then a status */
-static char status[64];				/* (after the page, until the next key) */
+static char status[64] EPDOC;				/* (after the page, until the next key) */
 
 void win_status(const char *st)
 {
@@ -161,12 +166,14 @@ void win_status(const char *st)
 
 static void strip_moved(long p);
 
+/* what win_info last showed (win_doc_init: nothing yet) */
+static EPDOC long was_page, was_pages;
+static int was_opening EPDOC;
+static char was_status[sizeof status] EPDOC;
+
 void win_info(void)
 {
 	DOCVIEW *v = doc_view();
-	static long was_page = -2, was_pages = -2;
-	static int was_opening = -1;
-	static char was_status[sizeof status] = "\377";
 	long p = v ? dv_page_at_top(v) : -1;
 
 	if (win < 0)
@@ -193,8 +200,8 @@ void win_info(void)
 /* what the sliders were set to: TOS 1.04's AES draws the slider at each
    wind_set, 40 ms on an ST, so each is set only when it changes (a line
    scrolled set both again: the 80 ms turn after the key) */
-static short sl_size = -1, sl_pos = -1, sl_px = -1;	/* sl_px: the place in the bar's pixels */
-static short hs_size = -1, hs_pos = -1;			/* the horizontal one's */
+static EPDOC short sl_size, sl_pos, sl_px;	/* sl_px: the place in the bar's pixels */
+static EPDOC short hs_size, hs_pos;			/* the horizontal one's */
 extern short gl_hchar;
 static void zoom_sliders(void);
 static int remake(int zoomed);
@@ -486,7 +493,7 @@ static void enlarge_icon(const GRECT *c, short x, short y)
 /* "Drawing a sharper page... 40%" across a page's picture at x, y, w wide
    (decided 10 Nov 2026): a
    black band with white words, a row high */
-static int band_pct = -1;		/* the per cent the band shows */
+static int band_pct EPDOC;		/* the per cent the band shows */
 
 static void sharper_band(const GRECT *c, short x, short y, short w, long obj)
 {
@@ -885,14 +892,14 @@ static int overlap(const GRECT *a, const GRECT *b, GRECT *o)
  * ground, the line's new part.
  */
 #define BAR_CELLS 160
-static char bar_now[BAR_CELLS + 1], bar_want[BAR_CELLS + 1];	/* its words as drawn, as wanted, padded */
-static short bar_rib_now, bar_rib_want;	/* the bar's part filled, in PB_FULLths (progbar.h) */
-static int bar_due;			/* something to draw */
-static char bar_job[112];		/* the job's words, "" none */
-static long bar_p = -1;			/* the job's thousandths, -1 not known */
-static int job_kind, job_on;		/* the job running; its words shown */
-static unsigned long job_t0, job_since, idle_since, bar_drawn, eta_at;
-static long job_p0, eta_s = -1;
+static EPDOC char bar_now[BAR_CELLS + 1], bar_want[BAR_CELLS + 1];	/* its words as drawn, as wanted, padded */
+static EPDOC short bar_rib_now, bar_rib_want;	/* the bar's part filled, in PB_FULLths (progbar.h) */
+static int bar_due EPDOC;			/* something to draw */
+static char bar_job[112] EPDOC;		/* the job's words, "" none */
+static long bar_p EPDOC;			/* the job's thousandths, -1 not known */
+static EPDOC int job_kind, job_on;		/* the job running; its words shown */
+static EPDOC unsigned long job_t0, job_since, idle_since, bar_drawn, eta_at;
+static EPDOC long job_p0, eta_s;
 
 static short bar_y(void) { return (short)(whole.y + whole.h - bar_h); }
 static short bar_tx(void) { return (short)(whole.x + MARGIN); }
@@ -1205,12 +1212,12 @@ static struct {
 	   is ready (decided 8 Nov 2026) */
 	MFDB pre;			/* the page's picture as View > Pages shows it, enlarged */
 	int pre_heap;
-} zoom;
+} zoom EPDOC;
 
 /* View > Zoom in and Zoom out's steps (decided 8 Nov 2026: keypad + and -,
    100 to 400 %; a click on a page still goes to 200 % and back) */
 static const short zsteps[] = { 100, 150, 200, 300, 400 };
-static int zoom_failed_at;		/* the size that couldn't be made (this document): not offered again */
+static int zoom_failed_at EPDOC;		/* the size that couldn't be made (this document): not offered again */
 #define NZSTEPS (int)(sizeof zsteps / sizeof zsteps[0])
 
 static void zoom_pre_free(void)
@@ -2092,8 +2099,8 @@ void win_goto_page(long n)
  * comes or a picture is made.
  */
 #define AHEAD_PAGES 3
-static int ahead_due;			/* the view moved: look ahead again */
-static long ahead_page = -1, ahead_pos;	/* the page looked at, and where in its text; -1 from the view's */
+static int ahead_due EPDOC;			/* the view moved: look ahead again */
+static EPDOC long ahead_page, ahead_pos;	/* the page looked at, and where in its text; -1 from the view's */
 
 int win_ahead_due(void)
 {
@@ -2498,14 +2505,19 @@ int win_open(short x, short y, short w, short h)
    without: its work area from wind_calc and its sliders set before it
    opens (each wind_set on an open window draws the slider again: 40 ms on
    an ST), so it is drawn once, by the redraw the AES sends; 1 when it was */
+/* the window's handle changed (remake), or -1 now: the program's set of
+   windows told (epdf.c's winset) */
+void (*win_handle_moved)(short was, short now);
+
 static int remake(int zoomed)
 {
-	short x, y, w, h, nw, k;
+	short x, y, w, h, nw, k, was;
 
 	if (win < 0 || iconified || !zoomed == !kind_zoom)
 		return 0;
 	k = icon_kind(zoomed ? WKIND_ZOOM : WKIND);
 	wind_get(win, WF_CURRXYWH, &x, &y, &w, &h);
+	was = win;
 	wind_update(BEG_UPDATE);
 	wind_close(win);
 	wind_delete(win);
@@ -2517,6 +2529,8 @@ static int remake(int zoomed)
 	}
 	win = nw;
 	kind_zoom = zoomed;
+	if (win_handle_moved)
+		win_handle_moved(was, win);	/* (the program's set of windows: epdf.c) */
 	if (win < 0) {
 		wind_update(END_UPDATE);
 		return 1;
@@ -2666,4 +2680,32 @@ int win_message(const short *msg)
 long win_grid_page(short mx, short my)
 {
 	return strip_grid_on() ? strip_grid_hit(&work, mx, my) : -1;
+}
+
+/* a new document's window's first values (epdoc.h: the block is zero
+   before); its title's block of its own (NULL: no memory, the window has
+   no title) */
+int win_doc_init(void)
+{
+	win = -1;
+	sl_size = sl_pos = sl_px = -1;
+	hs_size = hs_pos = -1;
+	band_pct = -1;
+	bar_p = -1;
+	eta_s = -1;
+	ahead_page = -1;
+	was_page = was_pages = -2;
+	was_opening = -1;
+	was_status[0] = '\377';
+	if (!(wname = malloc(WNAME_N)))
+		return -1;
+	wname[0] = 0;
+	return 0;
+}
+
+/* a closed document's window: its title's block (win_doc_init) */
+void win_doc_free(void)
+{
+	free(wname);
+	wname = NULL;
 }
