@@ -418,7 +418,9 @@ sudo aera-gateway install ftp --no-library
   it builds a new one from the listed masters' pages (an edit saved under a
   new name, decided 2 Dec 2026: never from the Atari's variant), the
   originals unchanged. Deleted documents and folders go to
-  `.aera/trash`. A file that isn't a PDF is kept as a plain file
+  `.aera/trash`, and so does a master a STOR or SITE EDIT replaces: the
+  document's last 5 replaced versions are kept there, older ones removed
+  for good (decided 3 Dec 2026). A file that isn't a PDF is kept as a plain file
   (decided 1 Dec 2026): listed as any file, without the AERA facts, never
   indexed, searched or made into variants. `--library-other refuse`
   refuses it instead (`553 the Library keeps PDFs`).

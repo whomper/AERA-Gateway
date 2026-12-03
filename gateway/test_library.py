@@ -872,6 +872,39 @@ class LibraryTest(unittest.TestCase):
         f.delete("/Letter.pdf")
         self.assertEqual(len(os.listdir(trash)), 3)         # (a name of its own)
 
+    def test_a_replaced_master_goes_to_the_trash(self):
+        """a STOR or SITE EDIT over a master keeps the one it replaced in the
+        trash, the document's last 5 (decided 3 Dec 2026); older ones are
+        removed for good, and a deleted document's stay"""
+        f = self.ftp()
+        trash = os.path.join(self.root, ".aera", "trash")
+        d = self.lib.doc("/Letter.pdf")
+        for n in range(2, 8):
+            self.store(f, "/Letter.pdf", pdf("dear friend, take %d" % n), n - 1)
+        token = f.sendcmd("SITE EDIT BEGIN").split()[1]
+        f.sendcmd("SITE BASE 7")
+        conn = f.transfercmd("SITE EDIT %s /Letter.pdf" % token)
+        conn.sendall(b"M 1\r\n")
+        conn.close()
+        self.assertEqual(f.voidresp(), "226 stored %d 8 master" % d["id"])
+        kept = sorted(os.listdir(trash))
+        self.assertEqual(len(kept), 5)
+        self.assertTrue(all(n.endswith(" Letter.pdf") for n in kept), kept)
+        got = set()
+        for n in kept:
+            with open(os.path.join(trash, n), "rb") as g:
+                got.add(g.read())
+        self.assertEqual(got, {pdf("dear friend, take %d" % n) for n in range(3, 8)})     # (1 and 2 gone)
+        with open(os.path.join(self.root, "Letter.pdf"), "rb") as g:
+            self.assertIn(b"TITLE: edited", g.read())
+        f.delete("/Letter.pdf")
+        self.assertEqual(len(os.listdir(trash)), 6)
+        self.store(f, "/Letter.pdf", pdf("a new letter"), 0)                # (a new document: its own count)
+        self.store(f, "/Letter.pdf", pdf("a new letter, again"), 1)
+        self.assertEqual(len(os.listdir(trash)), 7)
+        self.store(f, "/New.pdf", pdf("new"), 0)                           # (nothing replaced: nothing kept)
+        self.assertEqual(len(os.listdir(trash)), 7)
+
     # ---- editing
     def test_edit(self):
         f = self.ftp()

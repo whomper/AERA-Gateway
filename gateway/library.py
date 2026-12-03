@@ -44,6 +44,7 @@ CR_LF = re.compile(r"[\r\n]")
 # "Long names"): up to 127 characters of UTF-8 as given, without the
 # characters a PC or a Mac can't take in a name (the share), nor control ones
 NAME_MOST = 127
+VERSIONS_KEPT = 5               # a document's replaced masters kept in the trash (decided 3 Dec 2026)
 NAME_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
 TOKEN = re.compile(r"[0-9a-f]{16}")
 EDIT_FILE = re.compile(r"/\.aera/edit/([0-9a-f]{16})-([1-9][0-9]{0,2})\.pdf")
@@ -237,6 +238,8 @@ class Library:
             cols = [r[1] for r in self.db.execute("PRAGMA table_info(docs)")]
             if "sha" not in cols:
                 self.db.execute("ALTER TABLE docs ADD COLUMN sha TEXT")     # (a move known by its contents)
+            self.db.execute("CREATE TABLE IF NOT EXISTS versions (doc INTEGER NOT NULL, file TEXT NOT NULL, "
+                            "at REAL NOT NULL)")     # (a document's replaced masters in the trash)
             if "locked" not in cols:
                 self.db.execute("ALTER TABLE docs ADD COLUMN locked INTEGER DEFAULT 0")   # (needs a password)
             for doc, vp in self.db.execute("SELECT id, path FROM docs WHERE plain = 1").fetchall():
@@ -403,6 +406,7 @@ class Library:
         t.join(LOGIN_WAIT)
 
     def forget(self, doc):
+        self.db.execute("DELETE FROM versions WHERE doc = ?", (doc,))     # (its files stay in the trash)
         self.db.execute("DELETE FROM docs WHERE id = ?", (doc,))
         self.db.execute("DELETE FROM text WHERE doc = ?", (doc,))
         self.drop_variants(doc)
@@ -584,6 +588,36 @@ class Library:
             for (doc,) in self.db.execute("SELECT id FROM docs WHERE path = ? OR substr(path, 1, ?) = ?",
                                           (vpath, len(pre), pre)).fetchall():
                 self.forget(doc)
+            self.db.commit()
+
+    def put_in_place(self, vpath, tmp, real):
+        """a stored or edited master put in place of the one there (under the
+        lock): the one it replaces kept in the trash, the document's last
+        VERSIONS_KEPT there, older ones removed for good (decided 3 Dec
+        2026). The new one takes the name at once (the old one is linked
+        into the trash first), so nobody sees the name missing"""
+        d = self.doc(vpath)
+        if os.path.isfile(real):
+            dest = self.trash_name(os.path.basename(real))
+            try:
+                os.link(real, dest)
+            except OSError:
+                shutil.copy2(real, dest)        # (a file system without hard links)
+            if d is not None:
+                self.db.execute("INSERT INTO versions (doc, file, at) VALUES (?, ?, ?)",
+                                (d["id"], os.path.basename(dest), time.time()))
+        os.replace(tmp, real)
+        now = time.time()
+        os.utime(real, (now, now))              # (the Pi's time: the index tells changes made elsewhere)
+        if d is not None:
+            old = self.db.execute("SELECT rowid, file FROM versions WHERE doc = ? ORDER BY at DESC, rowid DESC "
+                                  "LIMIT -1 OFFSET ?", (d["id"], VERSIONS_KEPT)).fetchall()
+            for rowid, name in old:
+                try:
+                    os.remove(os.path.join(self.root, AERA, "trash", name))
+                except OSError:
+                    pass
+                self.db.execute("DELETE FROM versions WHERE rowid = ?", (rowid,))
             self.db.commit()
 
     def trash_name(self, name):
@@ -1200,9 +1234,7 @@ class LibraryCommands:
                 raise LibError(553, "the Library keeps PDFs")
             with self.lib.lock:
                 self.lib_check_base(vp, base)
-                os.replace(tmp, real)
-                now = time.time()
-                os.utime(real, (now, now))              # (the Pi's time: the index tells changes made elsewhere)
+                self.lib.put_in_place(norm(vp), tmp, real)
                 doc, ver = self.lib.record(norm(vp), real)
             kind = self.lib.finish(doc, real)
         finally:
@@ -1299,9 +1331,7 @@ class LibraryCommands:
                 raise LibError(451, "pdfedit: %s" % (err.decode("utf-8", "replace").strip()[-200:] or "it stopped"))
             with self.lib.lock:
                 self.lib_check_base(vp, base)
-                os.replace(tmp, real)
-                now = time.time()
-                os.utime(real, (now, now))
+                self.lib.put_in_place(norm(vp), tmp, real)
                 doc, ver = self.lib.record(norm(vp), real)
             kind = self.lib.finish(doc, real)
         finally:
