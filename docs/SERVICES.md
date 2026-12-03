@@ -1176,7 +1176,7 @@ network (ClaudeST 2.3 or later on the Atari), its key and chats kept.
 
 Lines of TAB-separated fields in the Atari's character set; the bridge
 converts to and from Unicode. On the network, ClaudeST connects to
-`GATEWAY_IP:2323` (Options > Settings > Network); one Atari at a time.
+`GATEWAY_IP:2323` (Options > Settings... > Gateway); one Atari at a time.
 The requests (`HELLO`, `LIST`, `OPEN`, `NEW`, `SEND`, `ATTACH`...) and the
 one-letter answers are in ClaudeST's `PROTOCOL.md`.
 
