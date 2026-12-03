@@ -912,6 +912,7 @@ class DavFtpTest(Base):
             sock = self.pi.read("/etc/systemd/system/%s.socket" % name)
             self.assertIn("ListenStream=/run/%s.sock\n" % name, sock)
             self.assertIn("SocketGroup=aera-word-users\nSocketMode=0660", sock)
+            self.assertIn("RemoveOnStop=yes\n", sock)
             svc = self.pi.read("/etc/systemd/system/%s@.service" % name)
             for want in ("ExecStart=/usr/bin/python3 /opt/aera-gateway/wordconv.py", "DynamicUser=yes",
                          "User=aera-wordconv", "PrivateNetwork=yes", "ProtectSystem=strict", "ProtectHome=yes",

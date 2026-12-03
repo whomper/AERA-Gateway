@@ -51,7 +51,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.71"                         # AERA-Gateway's release: the Release workflow tags it vX.Y
+VERSION = "1.72"                         # AERA-Gateway's release: the Release workflow tags it vX.Y
 HERE = os.path.dirname(os.path.realpath(__file__))
 PROG = sys.argv[0] if sys.argv[0].endswith("aera-gateway") else "aera-gateway"   # as typed, for advice
 OPT = "/opt/aera-gateway"                   # the gateways' code on the Pi
@@ -322,7 +322,8 @@ def word_units(bg):
         "[Unit]", "Description=aera-word's socket: Word files made PDFs%s" %
         (" (the Library's background work)" if bg else ""), "",
         "[Socket]", "ListenStream=/run/%s.sock" % name, "Accept=yes",
-        "SocketUser=root", "SocketGroup=" + WORD_GROUP, "SocketMode=0660", "MaxConnections=4", "",
+        "SocketUser=root", "SocketGroup=" + WORD_GROUP, "SocketMode=0660", "MaxConnections=4",
+        "RemoveOnStop=yes", "",
         "[Install]", "WantedBy=sockets.target", ""])
     service = ["[Unit]", "Description=aera-word: one Word file made a PDF by LibreOffice", "",
                "[Service]",
@@ -356,6 +357,7 @@ def word_off(pi):
         pi.run("systemctl", "disable", "--now", name + ".socket", check=False, out="hide", errors=False)
         pi.remove("%s/%s.socket" % (UNITS, name))
         pi.remove("%s/%s@.service" % (UNITS, name))
+        pi.remove("/run/%s.sock" % name)
     if there:
         pi.run("systemctl", "daemon-reload")
 

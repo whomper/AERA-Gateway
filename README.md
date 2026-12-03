@@ -67,7 +67,12 @@ Gateway's address from Options > Settings... > Gateway (`LIBPORT=` in
 EPDF's settings for a port other than 2121). EFTP reaches it by logging
 in as `library`. A JPEG in the Library opens in EPDF as a one-page PDF,
 and can be inserted into another document; other pictures stay as they
-are.
+are. Word files (.doc, .docx) open in EPDF too, made PDFs by LibreOffice
+on the Pi, and their text is found by the Library's search; EConvert and
+EPDF can send one to the Gateway to convert. `install pdf` installs
+LibreOffice (about 400 MB) for them; `install pdf --no-word` leaves it
+out. A document replaced by a save keeps its last 5 versions in the
+Library's trash.
 
 With `install ftp --library /srv/library --share`, the
 Library's folder is also shared with the PCs and Macs at home, as
