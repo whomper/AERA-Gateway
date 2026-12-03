@@ -441,7 +441,9 @@ sudo aera-gateway install ftp --no-library
   pt, turned upright by its EXIF orientation), cached as any variant. A
   STOR or SITE EDIT over it is refused before the data,
   `553 a picture: save it under another name`, so a photo is never
-  replaced by a PDF: EPDF asks for another name. Other pictures (PNG, GIF)
+  replaced by a PDF: EPDF asks for another name. Named by `L ID` in an
+  edit's page list (EPDF's Insert PDF...), its page comes from aerapdf
+  with `--keep-original`, the JPEG kept in it as it is. Other pictures (PNG, GIF)
   stay plain files.
 - **Log (7.3):** who logged in and what was done (stored, prepared,
   searched, moved to the trash), never a path, a name or the words

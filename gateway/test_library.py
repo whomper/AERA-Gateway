@@ -13,6 +13,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -748,10 +749,37 @@ class LibraryTest(unittest.TestCase):
         d = self.lib.doc("/Harbour.jpg")
         self.assertEqual((d["plain"], d["kind"], d["pages"]), (0, "picture", 1))
 
+    def test_a_picture_inserted_in_an_edit(self):
+        """L ID naming a picture in SITE EDIT's page list: its page is the
+        PDF aerapdf makes of it, with the JPEG kept (decided 3 Dec 2026)"""
+        self.put("Harbour.jpg", b"\xff\xd8\xff\xe0" + b"z" * 100)
+        self.lib.scan()
+        self.lib.index_waiting()
+        pic = self.lib.doc("/Harbour.jpg")
+        f = self.ftp()
+        token = f.sendcmd("SITE EDIT BEGIN").split()[1]
+        f.sendcmd("SITE BASE 1")
+        conn = f.transfercmd("SITE EDIT %s /Letter.pdf" % token)
+        conn.sendall(b"M 1\r\nL %d 1\r\n" % pic["id"])
+        conn.close()
+        while True:
+            final = f.getline()
+            if not final.startswith("112 "):        # (aerapdf at work)
+                break
+        self.assertEqual(final, "226 stored %d 2 master" % self.lib.doc("/Letter.pdf")["id"])
+        with open(os.path.join(self.root, "Letter.pdf")) as g:
+            pages = [l for l in g.read().splitlines() if l.startswith("PAGE: ")]
+        self.assertEqual(pages[0], "PAGE: from Letter.pdf 1")
+        self.assertRegex(pages[1], r"^PAGE: from %d-1-[0-9a-f]{16}\.pdf 1$" % pic["id"])
+        self.assertIn("--keep-original", self.aerapdf_runs()[-1])
+        with open(os.path.join(self.root, "Harbour.jpg"), "rb") as g:
+            self.assertTrue(g.read().startswith(b"\xff\xd8\xff"))       # (the photo as it was)
+
     @unittest.skipUnless(os.environ.get("AERAPDF"), "the real aerapdf: AERAPDF=pdf/aerapdf (CI's Python 3.12)")
     def test_real_picture(self):
         """the real aerapdf this release carries makes a JPEG (made here,
-        wider than tall) a one-page PDF through PREPARE"""
+        wider than tall) a one-page PDF, and pdfedit puts its page in an
+        edit"""
         from PIL import Image
         Image.new("RGB", (400, 300), (200, 30, 30)).save(os.path.join(self.root, "Red.jpg"), quality=85)
         self.tools = None
@@ -773,6 +801,18 @@ class LibraryTest(unittest.TestCase):
         box = [float(x) for x in re.search(rb"/MediaBox\s*\[([^\]]*)\]", got).group(1).split()]
         self.assertEqual((box[2] - box[0], box[3] > box[1]), (842, True))     # (its longer side 842 pt)
         self.assertLess(box[3] - box[1], 842)
+        # inserted in an edit (pdfedit and pdftext beside aerapdf): the
+        # photo's page after a document's, the JPEG kept in it
+        tools = os.path.dirname(a)
+        src, _ = self.lib.make_variant(d, {"keep": "1"}, lambda *a: None)
+        with open(src, "rb") as f:
+            self.assertIn(b"/DCTDecode", f.read())
+        edited = os.path.join(self.d, "edited.pdf")
+        subprocess.run([os.path.join(tools, "pdfedit"), edited, out, "1", src, "1"], check=True,
+                       stdout=subprocess.DEVNULL)
+        head = subprocess.run([os.path.join(tools, "pdftext"), "--index", edited], check=True,
+                              capture_output=True).stdout.split(b"\n", 1)[0]
+        self.assertTrue(head.startswith(b"pages 2 "), head)
 
     def test_an_edit_over_a_picture_is_refused(self):
         self.put("Harbour.jpg", b"\xff\xd8\xff\xe0" + b"z" * 100)
