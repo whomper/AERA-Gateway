@@ -65,7 +65,9 @@ sudo aera-gateway install ftp --library /srv/library [--library-password]
 In EPDF, File > Open... shows the Library beside the drives, at the
 Gateway's address from Options > Settings... > Gateway (`LIBPORT=` in
 EPDF's settings for a port other than 2121). EFTP reaches it by logging
-in as `library`.
+in as `library`. A JPEG in the Library opens in EPDF as a one-page PDF,
+and can be inserted into another document; other pictures stay as they
+are.
 
 With `install ftp --library /srv/library --share`, the
 Library's folder is also shared with the PCs and Macs at home, as
