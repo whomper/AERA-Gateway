@@ -59,7 +59,7 @@ UNITS = "/etc/systemd/system"
 OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put them
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
-         "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py")
+         "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 
@@ -296,6 +296,68 @@ def load(src, script):
 
 
 TRANSLATE_GROUP = "aera-translate"       # who may use translategate's local socket
+# Word files made PDFs by LibreOffice (decided 3 Dec 2026): aera-word, two
+# sockets (one for a document someone waits for, one for the Library's
+# background work at the lowest priority), its users in this group
+WORD_GROUP = "aera-word-users"
+WORD_USER = "aera-wordconv"             # the conversions' user (systemd's DynamicUser)
+WORD_UNITS = ("aera-word", "aera-word-bg")
+WORD_PACKAGES = ("libreoffice-writer-nogui", "fonts-crosextra-carlito", "fonts-crosextra-caladea",
+                 "fonts-liberation2")
+
+
+def join_word(pi, user):
+    """user (pdfgate, eftpgate) may use aera-word's sockets"""
+    if not pi.ok("getent", "group", WORD_GROUP):
+        pi.run("groupadd", "--system", WORD_GROUP)
+    pi.run("usermod", "-a", "-G", WORD_GROUP, user)
+
+
+def word_units(bg):
+    """(aera-word's socket unit, its service): one LibreOffice a connection,
+    as a user of its own, with no network and nothing of the Pi's to write
+    but its own state; bg: at the lowest priority"""
+    name = WORD_UNITS[1 if bg else 0]
+    socket_unit = "\n".join([
+        "[Unit]", "Description=aera-word's socket: Word files made PDFs%s" %
+        (" (the Library's background work)" if bg else ""), "",
+        "[Socket]", "ListenStream=/run/%s.sock" % name, "Accept=yes",
+        "SocketUser=root", "SocketGroup=" + WORD_GROUP, "SocketMode=0660", "MaxConnections=4", "",
+        "[Install]", "WantedBy=sockets.target", ""])
+    service = ["[Unit]", "Description=aera-word: one Word file made a PDF by LibreOffice", "",
+               "[Service]",
+               "ExecStart=/usr/bin/python3 %s/wordconv.py" % OPT,
+               "StandardInput=socket", "StandardOutput=socket", "StandardError=journal",
+               "DynamicUser=yes", "User=" + WORD_USER, "StateDirectory=aera-word",
+               "RuntimeMaxSec=150", "MemoryMax=768M", "TasksMax=128",
+               "PrivateNetwork=yes", "PrivateTmp=yes", "PrivateDevices=yes",
+               "ProtectSystem=strict", "ProtectHome=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
+               "ProtectControlGroups=yes", "NoNewPrivileges=yes", "LockPersonality=yes"]
+    if bg:
+        service += ["Nice=19", "IOSchedulingClass=idle", "CPUSchedulingPolicy=idle"]
+    return socket_unit, "\n".join(service + [""])
+
+
+def word_on(pi):
+    for bg, name in enumerate(WORD_UNITS):
+        socket_unit, service = word_units(bool(bg))
+        pi.write("%s/%s.socket" % (UNITS, name), socket_unit)
+        pi.write("%s/%s@.service" % (UNITS, name), service)
+    pi.run("systemctl", "daemon-reload")
+    for name in WORD_UNITS:
+        pi.run("systemctl", "enable", name + ".socket", out="hide")
+        pi.run("systemctl", "restart", name + ".socket", check=False)
+
+
+def word_off(pi):
+    """aera-word's units gone (LibreOffice and the fonts stay installed)"""
+    there = [n for n in WORD_UNITS if pi.exists("%s/%s.socket" % (UNITS, n))]
+    for name in there:
+        pi.run("systemctl", "disable", "--now", name + ".socket", check=False, out="hide", errors=False)
+        pi.remove("%s/%s.socket" % (UNITS, name))
+        pi.remove("%s/%s@.service" % (UNITS, name))
+    if there:
+        pi.run("systemctl", "daemon-reload")
 
 
 def join_translate(pi, user):
@@ -745,6 +807,8 @@ class Ftp(Gateway):
             return
         if self.hash:
             pi.write(self.LIBRARY_PASSWORD, self.hash + "\n", 0o640, owner="root:eftpgate")
+        if pi.ok("getent", "group", WORD_GROUP):
+            join_word(pi, self.name)            # (the Library's Word files, through aera-word)
         pi.makedirs(ns.library)
         if self.share:
             self.share_on(pi, ns.library)
@@ -1337,6 +1401,10 @@ class Pdf(Gateway):
     def options(self, ap):
         super().options(ap)
         ap.add_argument("--port", type=int, help="the port on the Pi (8380 is the default)")
+        ap.add_argument("--no-word", dest="no_word", action="store_true", default=None,
+                        help="no LibreOffice (about 400 MB): Word files aren't taken, nor shown in the Library")
+        ap.add_argument("--word", dest="no_word", action="store_false",
+                        help="Word files made PDFs by LibreOffice, installed here (the default)")
         ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every request")
         ap.add_argument("--no-verbose", dest="verbose", action="store_false")
 
@@ -1344,6 +1412,8 @@ class Pdf(Gateway):
         super().apply(ns, o)
         if o.port is not None:
             ns.port = o.port
+        if o.no_word is not None:
+            ns.no_word = o.no_word
         if o.verbose is not None:
             ns.verbose = o.verbose
 
@@ -1365,7 +1435,16 @@ class Pdf(Gateway):
         return h.hexdigest()
 
     def prepare(self, pi, ns):
-        """aerapdf built from pdf/, unless the one there is from the same pdf/"""
+        """aerapdf built from pdf/, unless the one there is from the same pdf/;
+        LibreOffice and the fonts Word's documents are laid out in, unless
+        --no-word"""
+        self.ns = ns
+        if not ns.no_word:
+            need = [pkg for pkg in WORD_PACKAGES if not pi.ok("dpkg", "-s", pkg)]
+            if need:
+                heading("Installing LibreOffice and its fonts, for Word files (about 400 MB)")
+                pi.run("apt-get", "update", "-qq")
+                pi.run("apt-get", "install", "-y", "-qq", "--no-install-recommends", *need)
         self.built = None
         self.source = self.pdf_sum()
         if all(pi.exists("%s/%s" % (self.PDF_DIR, f)) for f in self.PROGRAMS) and \
@@ -1389,8 +1468,15 @@ class Pdf(Gateway):
     def before_start(self, pi):
         """aerapdf, its fonts and which EPDF it is from, in place before
         pdfgate starts; translategate's socket open to it (aerapdf's
-        translator)"""
+        translator); aera-word's units, or none with --no-word"""
         join_translate(pi, self.name)
+        if self.ns.no_word:
+            word_off(pi)
+        else:
+            join_word(pi, self.name)
+            if pi.ok("id", "eftpgate"):
+                join_word(pi, "eftpgate")      # (the Library's Word files)
+            word_on(pi)
         if not self.built or self.built == "kept":
             self.built = None
             return
@@ -1411,11 +1497,13 @@ class Pdf(Gateway):
 
     def after_remove(self, pi):
         pi.rmtree(self.PDF_DIR)
+        word_off(pi)
 
     def args(self, ns):
         out = ["--port", str(ns.port)] + super().args(ns)
         out += self.kept(ns, "aerapdf", "fonts", "source", "max_mb", "time", "memory_mb", "jobs", "tmp",
                          "translator")
+        out += ["--no-word"] if ns.no_word else []
         out += ["-v"] if ns.verbose else []
         return out + ns.extra
 

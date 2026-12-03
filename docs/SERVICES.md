@@ -447,8 +447,26 @@ sudo aera-gateway install ftp --no-library
   edit's page list (EPDF's Insert PDF...), its page comes from aerapdf
   with `--keep-original`, the JPEG kept in it as it is. Other pictures (PNG, GIF)
   stay plain files.
+- **A Word file** (`.doc` with OLE's bytes, or `.docx` that is a zip with
+  `word/document.xml`; decided 3 Dec 2026) is a document of its own where
+  aera-word is installed (`install pdf` without `--no-word`), whatever
+  `--library-other` says; without it, a plain file. Every Word file is made
+  a PDF in the background by aera-word's background socket, one at a time
+  at the lowest priority, and that PDF's text is indexed (its pages found
+  by SITE SEARCH); one that fails is marked and not tried again until it
+  changes. MLSD gives it `AERA.kind=word`, and `AERA.pages=N` once made. A
+  RETR without a variant sends it as it is; with one, PREPARE takes its PDF
+  from the cache (`.aera/variants/ID-VER-word.pdf`, gone with its variants
+  when it changes) or has it made at once, before any background work
+  (which gives way, LibreOffice stopped), with 112 lines meanwhile; aerapdf
+  then makes the variant as for any PDF. When it can't:
+  `451 no LibreOffice on the Gateway`, `451 LibreOffice couldn't read it`,
+  `451 the Word file took too long`. A STOR or SITE EDIT over it is refused
+  before the data, `553 a Word file: save it under another name`; named by
+  `L ID` in an edit's page list, its pages are its PDF's.
 - **Log (7.3):** who logged in and what was done (stored, prepared,
-  searched, moved to the trash), never a path, a name or the words
+  searched, moved to the trash, a Word file made a PDF and how long it
+  took, how many Word files wait), never a path, a name or the words
   searched for.
 - **Needs:** standard Python 3 and SQLite's FTS5 (both Python's own);
   `install pdf`'s aerapdf, pdftext and pdfedit in `/opt/aera-gateway-pdf`.
@@ -763,6 +781,7 @@ sudo aera-gateway install pdf [--allow ATARI_IP]
 | Option | What it does |
 |---|---|
 | `--port N` | another port (8380 by default) |
+| `--no-word` / `--word` | no LibreOffice: Word files aren't taken, nor shown in the Library (on by default; kept on update) |
 | `-v` / `--no-verbose` | log every request (never its query, which names the file) |
 
 It installs gcc and make if missing and builds aerapdf (a few minutes on a
@@ -770,7 +789,25 @@ Raspberry Pi), with its fonts, in `/opt/aera-gateway-pdf`; an update builds
 it again only when `pdf/` has changed. Only from AERA-Gateway itself (an
 app's copy of `gateway/` has no `pdf/`).
 
-Command line: `pdfgate.py [--port 8380] [--bind 0.0.0.0] [--allow IP] [--max-mb 64] [--time 600] [--memory-mb 768] [--jobs 1] [--tmp DIR] [-v]`.
+**Word files (decided 3 Dec 2026).** Unless `--no-word`, it also installs
+LibreOffice's Writer without its desktop (`libreoffice-writer-nogui`, with
+`--no-install-recommends`; about 400 MB) and the fonts Word's documents are
+laid out in: `fonts-crosextra-carlito` and `fonts-crosextra-caladea`
+(Calibri's and Cambria's widths) and `fonts-liberation2` (Arial's, Times'
+and Courier's). LibreOffice (MPL 2.0) is only run, as a program, by
+**aera-word**: `wordconv.py` started by systemd for one connection on
+`/run/aera-word.sock` (a document someone waits for) or
+`/run/aera-word-bg.sock` (the Library's background work, `Nice=19`,
+`IOSchedulingClass=idle`), sockets for the group `aera-word-users`
+(pdfgate and eftpgate). Each conversion runs as a user of its own
+(`DynamicUser`), with no network (`PrivateNetwork`), nothing of the Pi's to
+write but its state (its LibreOffice profile, made once and copied for
+each), 768 MB and 120 s; the document comes in on the socket and the PDF
+goes back on it, so it never sees the Library. LibreOffice's macro
+security stays at its default: an unsigned macro never runs. Remove pdf
+takes aera-word's units; LibreOffice and the fonts stay installed.
+
+Command line: `pdfgate.py [--port 8380] [--bind 0.0.0.0] [--allow IP] [--max-mb 64] [--time 600] [--memory-mb 768] [--jobs 1] [--tmp DIR] [--no-word] [-v]`.
 
 ### How the Atari talks to it
 
@@ -836,7 +873,10 @@ the conversion's time didn't reach comes untranslated.
 | 400 | `pdfgate: K V?` / `pdfgate: name?` / `pdfgate: translate=V` | a value it doesn't take |
 | 411 | `pdfgate: no length` | no Content-Length |
 | 413 | `pdfgate: the PDF is over 64 MB` | too big |
-| 415 | `pdfgate: not a PDF` | it doesn't start `%PDF-` |
+| 415 | `pdfgate: not a PDF` | it doesn't start `%PDF-`, and isn't a Word file |
+| 503 | `pdfgate: no LibreOffice on the Gateway` | a Word file, with `--no-word` or without aera-word |
+| 422 | `pdfgate: LibreOffice couldn't read it` | a Word file LibreOffice can't make a PDF |
+| 504 | `pdfgate: the Word file took too long` | LibreOffice took over 120 s |
 | 400 | `pdfgate: the password isn't Base64` | `X-PDF-Password` isn't Base64 |
 | 401 | `pdfgate: the PDF needs a password` | a protected PDF without its password, or with a wrong one |
 | 503 | `pdfgate: no aerapdf` | the converter isn't there |

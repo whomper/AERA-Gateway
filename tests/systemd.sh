@@ -317,6 +317,42 @@ r = ask(b"POST /convert HTTP/1.1\r\nHost: x\r\nContent-Length: 4\r\n\r\nnope")
 assert r.startswith(b"HTTP/1.1 415") and r.endswith(b"pdfgate: not a PDF\n"), r
 print("ok: /version, a PDF converted byte for byte as aerapdf does directly, keep=1 with its original pages, a refusal")
 PY
+echo "-- Word files through aera-word, the real LibreOffice (decided 3 Dec 2026)"
+for p in libreoffice-writer-nogui fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation2; do
+    dpkg -s "$p" > /dev/null 2>&1 || fail "install pdf didn't install $p"
+done
+for u in aera-word aera-word-bg; do
+    systemctl is-active --quiet "$u.socket" || fail "$u.socket isn't listening"
+    [ "$(stat -c '%a %G' /run/$u.sock)" = "660 aera-word-users" ] || fail "/run/$u.sock is open to others"
+done
+id -nG pdfgate | grep -qw aera-word-users || fail "pdfgate isn't in aera-word-users"
+python3 - "$GW" <<'PY'
+import socket, sys
+sys.path.insert(0, sys.argv[1])
+import test_word
+doc = test_word.docx(["Minutes of the harbour committee", "A second paragraph"])
+s = socket.create_connection(("127.0.0.1", 8380), timeout=200)
+s.sendall(b"POST /convert?pages=mono&name=Minutes.docx HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n" % len(doc) + doc)
+r = b""
+while True:
+    b = s.recv(65536)
+    if not b:
+        break
+    r += b
+at = r.rfind(b"HTTP/1.1 200")
+assert at >= 0, r[-300:]
+assert r[at:].partition(b"\r\n\r\n")[2].startswith(b"%PDF-"), r[at:at + 300]
+# aera-word itself, as eftpgate uses it: no network inside
+c = socket.socket(socket.AF_UNIX)
+c.connect("/run/aera-word.sock")
+c.sendall(b"not a Word file")
+c.shutdown(socket.SHUT_WR)
+got = c.recv(200)
+assert got == b"error LibreOffice couldn't read it\n", got
+print("ok: a .docx made here converted through pdfgate (LibreOffice, then aerapdf); aera-word refuses the rest")
+PY
+systemctl cat aera-word@.service | grep -q "^PrivateNetwork=yes" || fail "aera-word has the network"
+systemctl cat aera-word-bg@.service | grep -q "^IOSchedulingClass=idle" || fail "aera-word-bg isn't at the lowest priority"
 sleep 1
 ! journalctl -u pdfgate --no-pager | grep -qi "wilhelmina" || fail "the PDF's name is in the journal"
 journalctl -u pdfgate --no-pager | grep -q "127.0.0.1 200, " || fail "no log line for the conversion"
@@ -438,6 +474,34 @@ open("/tmp/aera-share-doc", "w").write(doc)
 print("ok: written through the share, in MLSD and SITE SEARCH within a minute")
 PY
 smbclient //127.0.0.1/Library -N -c "rename Shared/Dropped.pdf Shared/Moved.pdf" > /dev/null || fail "rename over the share"
+python3 - "$GW" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import test_word
+open("/tmp/aera-minutes.docx", "wb").write(test_word.docx(["The harbour committee met on Tuesday", "two"]))
+PY
+smbclient //127.0.0.1/Library -N -m SMB3 -c "put /tmp/aera-minutes.docx Shared/Minutes.docx" > /dev/null || fail "a .docx through the share"
+python3 - <<'PY'
+import ftplib, time
+for _ in range(180):            # (found, then made a PDF in the background, its text indexed)
+    f = ftplib.FTP()
+    f.connect("127.0.0.1", 2121, timeout=60)
+    f.login("library", "tea at four")
+    rows, found = [], []
+    f.retrlines("MLSD /Shared", rows.append)
+    f.retrlines("SITE SEARCH 0 50 harbour committee", found.append)
+    f.quit()
+    row = next((r for r in rows if r.endswith(" Minutes.docx")), "")
+    if "AERA.kind=word;AERA.pages=1" in row and any(r.endswith("\t/Shared/Minutes.docx") for r in found):
+        break
+    time.sleep(1)
+else:
+    raise SystemExit("FAIL: a Word file in the Library wasn't made a PDF and indexed in 3 minutes: %r" % row)
+print("ok: a .docx in the Library made a PDF in the background, its text found by SITE SEARCH")
+PY
+id -nG eftpgate | grep -qw aera-word-users || fail "eftpgate isn't in aera-word-users"
+journalctl -u eftpgate --no-pager | grep -q "made a Word file a PDF" || fail "no log line for the Word file"
+! journalctl -u eftpgate --no-pager | grep -qi "minutes" || fail "the Word file's name is in the journal"
 python3 - <<'PY'
 import ftplib, re, time
 doc = open("/tmp/aera-share-doc").read()
@@ -518,6 +582,7 @@ print("ok: a PDF converted and translated (translate=de), through translategate'
 PY
 "$GW/aera-gateway" remove pdf
 [ ! -e /etc/systemd/system/pdfgate.service ] || fail "remove pdf left its unit"
+[ ! -e /etc/systemd/system/aera-word.socket ] && [ ! -e /run/aera-word.sock ] || fail "remove pdf left aera-word"
 [ ! -e /opt/aera-gateway-pdf ] || fail "remove pdf left aerapdf"
 [ -e /opt/aera-gateway/translate-phrases.tsv ] || fail "translate-phrases.tsv isn't in /opt"
 python3 - <<'PY'

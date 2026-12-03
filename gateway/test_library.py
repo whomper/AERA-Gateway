@@ -24,6 +24,7 @@ import unittest.mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import eftpgate  # noqa: E402
 import library  # noqa: E402
+import test_word  # noqa: E402
 
 # the stand-ins: a "PDF" here is %PDF- and lines "TITLE: ..." and "PAGE: ..."
 PDFTEXT = r'''#!/usr/bin/env python3
@@ -127,7 +128,9 @@ class LibraryTest(unittest.TestCase):
                                library=self.root, library_password_file=pwfile,
                                library_other=kw.get("other", "keep"), library_cache_mb=kw.get("cache_mb", 1024),
                                aerapdf=os.path.join(self.tools, "aerapdf"), pdftext=os.path.join(self.tools, "pdftext"),
-                               pdfedit=os.path.join(self.tools, "pdfedit"), pdf_fonts=self.d)
+                               pdfedit=os.path.join(self.tools, "pdfedit"), pdf_fonts=self.d,
+                               word_socket=os.path.join(self.d, "word.sock"),
+                               word_socket_bg=os.path.join(self.d, "word-bg.sock"))
         if getattr(self, "srv", None):
             self.srv.shutdown()
             self.srv.server_close()
@@ -813,6 +816,116 @@ class LibraryTest(unittest.TestCase):
         head = subprocess.run([os.path.join(tools, "pdftext"), "--index", edited], check=True,
                               capture_output=True).stdout.split(b"\n", 1)[0]
         self.assertTrue(head.startswith(b"pages 2 "), head)
+
+    def word_on(self):
+        """aera-word (a stand-in) on the test's sockets"""
+        fg = test_word.StandIn(os.path.join(self.d, "word.sock"))
+        bg = test_word.StandIn(os.path.join(self.d, "word-bg.sock"))
+        self.addCleanup(fg.close)
+        self.addCleanup(bg.close)
+        return fg, bg
+
+    def test_word_files(self):
+        """with aera-word, a .docx or .doc is a document (decided 3 Dec 2026):
+        made a PDF in the background at the lowest priority and its text
+        indexed, listed AERA.kind=word with its pages, sent as it is without
+        a variant, and through aerapdf from LibreOffice's PDF with one; a
+        store or edit over it refused, and its pages taken into an edit"""
+        fg, bg = self.word_on()
+        self.put("Minutes.docx", test_word.docx(["the committee met", "the harbour wall"]))
+        self.put("Old.doc", test_word.OLE + b"an old one")
+        self.put("Not one.doc", b"some words")
+        self.lib.scan()
+        self.lib.index_waiting()
+        d = self.lib.doc("/Minutes.docx")
+        self.assertEqual((d["kind"], d["pages"], d["conv"]), ("word", None, 0))
+        self.lib.convert_waiting(threading.Event())
+        self.assertEqual((len(bg.seen), len(fg.seen)), (2, 0))             # (the background's socket)
+        d = self.lib.doc("/Minutes.docx")
+        self.assertEqual((d["pages"], d["conv"]), (2, 1))
+        self.assertEqual(self.lib.doc("/Old.doc")["pages"], 1)
+        self.assertEqual(self.lib.search("/", "harbour wall", 0, 50)[1][0][4], "/Minutes.docx")
+        f = self.ftp()
+        rows, _ = self.lines(f, "MLSD /")
+        row = {r.split("; ", 1)[1]: r.split("; ", 1)[0] for r in rows}
+        self.assertIn("AERA.id=%d;AERA.ver=1;AERA.kind=word;AERA.pages=2" % d["id"], row["Minutes.docx"])
+        self.assertNotIn("AERA.", row["Not one.doc"])
+        with open(os.path.join(self.root, "Minutes.docx"), "rb") as g:
+            self.assertEqual(self.get(f, "RETR /Minutes.docx"), g.read())
+        f.sendcmd("SITE VARIANT pages=mono")
+        prelim, final = self.ask(f, "SITE PREPARE /Minutes.docx")
+        got = self.get(f, "RETR /Minutes.docx")
+        self.assertEqual(final, "200 ready %d 1 %d" % (d["id"], len(got)))
+        self.assertTrue(got.startswith(b"%PDF-1.4\nPAGE: the committee met\nPAGE: the harbour wall\n\nVARIANT"))
+        self.assertTrue(self.aerapdf_runs()[-1][-2].endswith("/%d-1-word.pdf" % d["id"]))
+        self.assertEqual(len(fg.seen), 0)                                   # (from the cache)
+        f.sendcmd("SITE BASE 1")
+        with self.assertRaises(ftplib.error_perm) as e:
+            f.storbinary("STOR /Minutes.docx", io.BytesIO(pdf("edited")))
+        self.assertEqual(str(e.exception), "553 a Word file: save it under another name")
+        token = f.sendcmd("SITE EDIT BEGIN").split()[1]
+        f.sendcmd("SITE BASE 1")
+        conn = f.transfercmd("SITE EDIT %s /Letter.pdf" % token)
+        conn.sendall(b"M 1\r\nL %d 2\r\n" % d["id"])
+        conn.close()
+        self.assertTrue(f.voidresp().startswith("226 stored"))
+        with open(os.path.join(self.root, "Letter.pdf")) as g:
+            self.assertIn("PAGE: from %d-1-word.pdf 2" % d["id"], g.read())
+
+    def test_a_word_file_made_when_asked(self):
+        """not made yet: PREPARE has it made at once (the waiting socket,
+        112 lines), and the background finds it done"""
+        fg, bg = self.word_on()
+        self.put("Minutes.docx", test_word.docx(["one page"]))
+        self.lib.scan()
+        self.lib.index_waiting()
+        f = self.ftp()
+        f.sendcmd("SITE VARIANT pages=mono")
+        prelim, final = self.ask(f, "SITE PREPARE /Minutes.docx")
+        self.assertTrue(final.startswith("200 ready"), final)
+        self.assertEqual((len(fg.seen), len(bg.seen)), (1, 0))
+        self.lib.convert_waiting(threading.Event())
+        self.assertEqual(len(bg.seen), 0)
+        self.assertEqual(self.lib.doc("/Minutes.docx")["pages"], 1)
+
+    def test_a_word_file_that_fails(self):
+        """LibreOffice can't read it: PREPARE answers its words (451), and it
+        isn't tried again until it changes"""
+        fg, bg = self.word_on()
+        fg.error = bg.error = "LibreOffice couldn't read it"
+        self.put("Broken.docx", test_word.docx(["x"]))
+        self.lib.scan()
+        self.lib.index_waiting()
+        self.lib.convert_waiting(threading.Event())
+        self.assertEqual(self.lib.doc("/Broken.docx")["conv"], 2)
+        self.lib.convert_waiting(threading.Event())
+        self.assertEqual(len(bg.seen), 1)                                   # (not again)
+        f = self.ftp()
+        f.sendcmd("SITE VARIANT pages=mono")
+        prelim, final = self.ask(f, "SITE PREPARE /Broken.docx")
+        self.assertEqual(final, "451 LibreOffice couldn't read it")
+        fg.error = bg.error = None
+        time.sleep(0.01)
+        self.put("Broken.docx", test_word.docx(["x", "now whole"]))
+        self.lib.scan()
+        self.lib.index_waiting()
+        self.lib.convert_waiting(threading.Event())
+        d = self.lib.doc("/Broken.docx")
+        self.assertEqual((d["version"], d["conv"], d["pages"]), (2, 1, 2))
+
+    def test_without_libreoffice_word_files_are_plain(self):
+        """no aera-word: a Word file is a plain file (no AERA.id, so EPDF
+        doesn't offer it), and becomes a document once aera-word is there"""
+        self.put("Minutes.docx", test_word.docx(["x"]))
+        self.lib.scan()
+        self.lib.index_waiting()
+        f = self.ftp()
+        rows, _ = self.lines(f, "MLSD /")
+        self.assertNotIn("AERA.", next(r for r in rows if r.endswith(" Minutes.docx")))
+        self.word_on()
+        self.start()
+        d = self.lib.doc("/Minutes.docx")
+        self.assertEqual((d["plain"], d["kind"]), (0, "word"))
 
     def test_an_edit_over_a_picture_is_refused(self):
         self.put("Harbour.jpg", b"\xff\xd8\xff\xe0" + b"z" * 100)
