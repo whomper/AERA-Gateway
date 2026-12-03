@@ -1268,6 +1268,10 @@ class LibraryCommands:
                 if o is None:
                     raise LibError(550, "no Library document %s" % m.group(3))
                 src = self.lib.real(o["path"])
+                if is_picture(src):
+                    # (a photo inserted, decided 3 Dec 2026: its page from
+                    # aerapdf, the JPEG kept in it as it is)
+                    src, _ = self.lib.make_variant(o, {"keep": "1"}, lambda done, total: self.reply(112, "work"))
             if not os.path.isfile(src):
                 raise LibError(550, "the page list names a file that isn't there")
             if args and args[-2] == src:
