@@ -51,12 +51,30 @@ nano compose.yml && docker compose up -d
 `GATEWAY_IP` is the Gateway's address on your home network, `ATARI_IP` the
 Atari's; each Atari program takes `GATEWAY_IP` and its service's port.
 
+## The Library
+
+The family's documents, kept on the Pi: searched, and sent to the Atari
+optimised by the same converter as EPDF's. eftpgate serves it on the
+FTP port, 2121 (not pdfgate's 8380), once it is turned on, after `pdf`:
+
+```
+sudo aera-gateway install pdf
+sudo aera-gateway install ftp --library /srv/library [--library-password]
+```
+
+In EPDF, File > Open... shows the Library beside the drives, at the
+Gateway's address from Options > Settings... > Gateway (`LIBPORT=` in
+EPDF's settings for a port other than 2121). EFTP reaches it by logging
+in as `library`.
+
 With `install ftp --library /srv/library --share`, the
 Library's folder is also shared with the PCs and Macs at home, as
 `\\GATEWAY_IP\Library` (Windows) or `smb://GATEWAY_IP/Library` (Mac), by
 Samba. **The share has no password: anyone on the home network can open
 and change the Library through it.** Files copied in show on the Atari
 within a minute. `--no-share` takes the share off again.
+
+## The Gateway's browser
 
 With `install web --browser`, EWeb can open a page in the Gateway's own
 Chromium (View > Through the Gateway's browser): for sites behind
