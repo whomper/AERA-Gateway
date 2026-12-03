@@ -885,7 +885,9 @@ class Ftp(Gateway):
             "",
             "Then give your FTPS and SFTP sites their real server names in File > Sites."] +
             (["", "The Library is in %s. In EPDF on the Atari, File > Open... shows it beside the drives" % ns.library,
-              "once the Gateway's address is set (EFTP: log in as library on this Gateway)."] if ns.library else []) +
+              "once the Gateway's address is set (EFTP: log in as library on this Gateway)."] if ns.library else
+             ["", "The Library (the family's documents, for EPDF) is off. To turn it on, after pdf:",
+              "   sudo %s install ftp --library /srv/library" % PROG]) +
             (["", "It is shared with the PCs and Macs at home, without a password: anyone on the home",
               "network can open and change it, at \\\\%s\\Library (Windows) or smb://%s/Library (Mac)."
               % (ip, ip)] if getattr(self, "share", False) else []))

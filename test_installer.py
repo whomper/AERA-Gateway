@@ -592,6 +592,8 @@ class DavFtpTest(Base):
             self.assertIn("In %s on the Atari, %s" % (app, page), told, gw.key)
             self.assertIn("   Address:     192.168.1.50", told, gw.key)
             self.assertNotIn("   Gateway:", told, gw.key)
+        self.assertIn("The Library (the family's documents, for EPDF) is off. To turn it on",
+                      ag.Ftp().tell(ns, "192.168.1.50"))
         told = ag.Translate().tell(ns, "192.168.1.50")
         self.assertIn("For Translate in EMail, EPDF and EWeb", told)
         self.assertIn(page, told)
