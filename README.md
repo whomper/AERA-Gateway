@@ -70,7 +70,7 @@ and can be inserted into another document; other pictures stay as they
 are. Word files (.doc, .docx) open in EPDF too, made PDFs by LibreOffice
 on the Pi, and their text is found by the Library's search; EConvert and
 EPDF can send one to the Gateway to convert. `install pdf` installs
-LibreOffice (about 400 MB) for them; `install pdf --no-word` leaves it
+LibreOffice (about 300 MB) for them; `install pdf --no-word` leaves it
 out. A document replaced by a save keeps its last 5 versions in the
 Library's trash.
 

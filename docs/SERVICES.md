@@ -791,7 +791,7 @@ app's copy of `gateway/` has no `pdf/`).
 
 **Word files (decided 3 Dec 2026).** Unless `--no-word`, it also installs
 LibreOffice's Writer without its desktop (`libreoffice-writer-nogui`, with
-`--no-install-recommends`; about 400 MB) and the fonts Word's documents are
+`--no-install-recommends`; about 300 MB with the fonts and what they need: 287 MB on bookworm, 323 MB on bullseye) and the fonts Word's documents are
 laid out in: `fonts-crosextra-carlito` and `fonts-crosextra-caladea`
 (Calibri's and Cambria's widths) and `fonts-liberation2` (Arial's, Times'
 and Courier's). LibreOffice (MPL 2.0) is only run, as a program, by
