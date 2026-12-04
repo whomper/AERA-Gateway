@@ -150,8 +150,6 @@ class FakePi(ag.Pi):
             rc = 0 if c[2] in self.debs else 1
         elif c[:2] == ["apt-get", "install"]:
             self.debs.update(x for x in c[2:] if not x.startswith("-"))
-        elif c[:4] == ["ip", "-o", "route", "get"]:
-            text = "%s via 192.168.1.1 dev wlan0 src 192.168.1.50 uid 0\n" % c[4]
         elif c[:2] == ["hostname", "-I"]:
             text = "192.168.1.50 fd00::10\n"
         elif c == ["hostname"]:
@@ -625,7 +623,7 @@ class DavFtpTest(Base):
         conf = self.pi.read("/etc/samba/smb.conf")
         self.assertTrue(conf.startswith(ag.Ftp.SMB_MARK))
         for line in ("[Library]", "path = /srv/library", "read only = no", "guest only = yes",
-                     "force user = aera-library", "server min protocol = SMB2", "bind interfaces only = yes",
+                     "force user = aera-library", "server min protocol = SMB2", "hosts deny = ALL",
                      "hosts allow = 127. 10. 172.16.0.0/255.240.0.0 192.168.", "veto files = /.aera/",
                      "load printers = no", "disable netbios = yes"):
             self.assertIn(line, conf)
@@ -636,13 +634,14 @@ class DavFtpTest(Base):
         self.assertIn(("chown", "-R", "aera-library:aera-library", self.pi.path("/srv/library")), self.pi.cmds)
         self.assertNotIn(("chown", "-R", "eftpgate:eftpgate", self.pi.path("/srv/library")), self.pi.cmds)
         self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
-        self.assertIn("   interfaces = lo wlan0\n", conf)
-        # at boot, smbd waits for the network and wlan0's address before binding to it (a share
-        # lost after a restart, 4 Dec 2026: smbd had started before Wi-Fi was up)
+        # a restart needs no step by hand (the share lost at each restart, 4 Dec 2026: smbd bound to
+        # wlan0 alone had started before Wi-Fi had its address): every address, a late one too, the
+        # home network's by hosts allow; smbd after the network, and started again should it fail
+        self.assertNotIn("bind interfaces only", conf)
+        self.assertNotIn("interfaces =", conf)
         dropin = self.pi.read("/etc/systemd/system/smbd.service.d/aera-library.conf")
-        for line in ("Wants=network-online.target", "After=network-online.target", "TimeoutStartSec=150",
-                     "ExecStartPre=/bin/sh -c \"for i in $(seq 90); do ip -o addr show dev wlan0 2>/dev/null "
-                     "| grep -q ' inet' && exit 0; sleep 1; done; exit 0\""):
+        for line in ("Wants=network-online.target", "After=network-online.target", "Restart=on-failure",
+                     "RestartSec=5"):
             self.assertIn(line + "\n", dropin)
         self.assertLess(self.pi.cmds.index(("systemctl", "daemon-reload")),
                         self.pi.cmds.index(("systemctl", "restart", "smbd.service")))

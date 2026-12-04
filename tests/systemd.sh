@@ -468,12 +468,30 @@ grep -q "anyone on the home" "$W/share.out" || fail "--share didn't say who may 
 systemctl is-active --quiet smbd || fail "smbd isn't running"
 listens 445
 testparm -s 2>/dev/null | grep -q "^\[Library\]" || fail "no [Library] in Samba's settings"
-systemctl show smbd -p After | grep -q network-online.target || fail "smbd doesn't wait for the network at boot"
-systemctl show smbd -p ExecStartPre | grep -q "ip -o addr show dev" || fail "smbd doesn't wait for its interface's address"
+command -v smbclient >/dev/null || { apt-get update -qq && apt-get install -y -qq smbclient >/dev/null; }
+systemctl show smbd -p After | grep -q network-online.target || fail "smbd doesn't start after the network"
+[ "$(systemctl show smbd -p Restart --value)" = on-failure ] || fail "smbd isn't started again when it fails"
+# an address that comes after smbd started (Wi-Fi slow at boot: the share was lost at each restart,
+# 4 Dec 2026) is served at once, with nothing typed: a new interface's address, smbd untouched
+modprobe dummy 2>/dev/null || true
+ip link add aera-late0 type dummy && ip link set aera-late0 up
+ip addr add 10.231.0.1/24 dev aera-late0
+smbclient //10.231.0.1/Library -N -m SMB3 -c ls > "$W/late.out" 2>&1 || { cat "$W/late.out"; fail "an address that came after smbd isn't served"; }
+ip link del aera-late0
+# smbd killed: started again by itself
+pid=$(systemctl show smbd -p MainPID --value)
+kill -9 "$pid"
+for i in $(seq 30); do
+    [ "$(systemctl show smbd -p MainPID --value)" != "$pid" ] && systemctl is-active --quiet smbd && break
+    sleep 1
+done
+systemctl is-active --quiet smbd || fail "smbd wasn't started again after it died"
+for i in $(seq 15); do smbclient //127.0.0.1/Library -N -m SMB3 -c ls > /dev/null 2>&1 && break; sleep 1; done
+smbclient //127.0.0.1/Library -N -m SMB3 -c ls > /dev/null 2>&1 || fail "the share didn't come back after smbd died"
+ok "the share: a late address served, smbd back by itself after it died"
 ! testparm -s 2>/dev/null | grep -q "^\[homes\]\|^\[printers\]" || fail "another share than the Library"
 [ "$(stat -c %U /srv/library)" = aera-library ] || fail "the folder isn't the share's"
 id -nG eftpgate | grep -qw aera-library || fail "eftpgate isn't in the share's group"
-command -v smbclient >/dev/null || { apt-get update -qq && apt-get install -y -qq smbclient >/dev/null; }
 python3 "$GW/../tests/pdf/small-pdf.py" "$W/Dropped.pdf" 2
 smbclient //127.0.0.1/Library -N -m SMB3 -c "mkdir Shared; put $W/Dropped.pdf Shared/Dropped.pdf" \
   > "$W/smb.out" 2>&1 || { cat "$W/smb.out"; fail "a guest couldn't write to the share"; }

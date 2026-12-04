@@ -375,16 +375,20 @@ sudo aera-gateway install ftp --no-library
   `Library` with the PCs and Macs at home, **without a password: anyone on
   the home network can open and change it**. Guests only, read and write;
   the home network's addresses only (not `--allow`, which names the
-  Atari), on the Pi's home interface only, SMB2 or newer, port 445; no
+  Atari; `hosts allow`, and the firewall where there is ufw), SMB2 or
+  newer, port 445; no
   other share (no home folders, no printers); `.aera` never through it.
   While shared, the folder belongs to the user `aera-library` (the share's
   guest), eftpgate is in its group, and each can change what the other
   made. Samba's own settings, if it had any, are kept in
   `/etc/samba/smb.conf.before-aera` and come back with `--no-share`.
-  At boot smbd waits for the network, and for the home interface's
-  address (up to 90 s), before it binds to it
-  (`/etc/systemd/system/smbd.service.d/aera-library.conf`; decided 4 Dec
-  2026): one started before Wi-Fi was up listened nowhere until restarted.
+  A restart needs no step by hand (decided 4 Dec 2026; before, smbd bound
+  to the home interface alone could start before Wi-Fi had its address,
+  and listened nowhere until restarted): smbd listens on every address of
+  the Pi's, so one that comes late is served at once, starts after the
+  network and is started again should it fail
+  (`/etc/systemd/system/smbd.service.d/aera-library.conf`, gone with the
+  share).
 - **The folder** is a folder of the Pi's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
   the install makes it eftpgate's. Files and folders copied in by other

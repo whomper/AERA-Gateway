@@ -51,7 +51,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.72"                         # AERA-Gateway's release: the Release workflow tags it vX.Y
+VERSION = "1.73"                         # AERA-Gateway's release: the Release workflow tags it vX.Y
 HERE = os.path.dirname(os.path.realpath(__file__))
 PROG = sys.argv[0] if sys.argv[0].endswith("aera-gateway") else "aera-gateway"   # as typed, for advice
 OPT = "/opt/aera-gateway"                   # the gateways' code on the Pi
@@ -726,9 +726,9 @@ class Ftp(Gateway):
     SMB_BEFORE = "/etc/samba/smb.conf.before-aera"
     SMB_OURS = "/etc/samba/.installed-by-aera-gateway"     # Samba came with the share: it goes off with it
     SMB_MARK = "# AERA-Gateway: the Library shared on the home network"
-    # smbd at boot only once the home network's interface has its address:
-    # it binds to that interface alone (bind interfaces only), and one started
-    # before Wi-Fi or Ethernet was up listened nowhere until it was restarted
+    # smbd after the network at boot, and started again should it stop (a
+    # share lost at each restart, 4 Dec 2026: smbd bound to the home interface
+    # alone had started before Wi-Fi had its address, and listened nowhere)
     SMB_DROPIN = "/etc/systemd/system/smbd.service.d/aera-library.conf"
     SHARE_USER = "aera-library"         # the share's guest, and the folder's owner while shared
     SMB_PORT = "445"
@@ -873,22 +873,13 @@ class Ftp(Gateway):
         say("The Library's share is off.")
 
     def smb_dropin(self, pi):
-        """smbd after the network is up, and its interface's address there
-        (up to 90 seconds; started anyway after that, as before)"""
-        dev = self.lan(pi)
-        wait = ("for i in $(seq 90); do ip -o addr show dev %s 2>/dev/null | grep -q ' inet' && exit 0; "
-                "sleep 1; done; exit 0" % dev) if re.fullmatch(r"[\w.@:-]+", dev) and not re.fullmatch(
-                r"[0-9.]+", dev) else "exit 0"
+        """smbd after the network is up, and started again if it fails: no
+        step by hand after a restart, however slowly Wi-Fi comes"""
         return "\n".join([
-            "# Written by aera-gateway install ftp --share (decided 4 Dec 2026): smbd binds to the",
-            "# home network's interface alone, so it starts once that interface has its address.",
+            "# Written by aera-gateway install ftp --share (decided 4 Dec 2026): the Library's share",
+            "# back by itself after a restart.",
             "[Unit]", "Wants=network-online.target", "After=network-online.target", "",
-            "[Service]", "ExecStartPre=/bin/sh -c \"%s\"" % wait, "TimeoutStartSec=150", ""])
-
-    def lan(self, pi):
-        """the network interface the home network is on (the default route's)"""
-        m = re.search(r"\bdev (\S+)", pi.out("ip", "-o", "route", "get", "1.1.1.1") or "")
-        return m.group(1) if m else pi.ip()
+            "[Service]", "Restart=on-failure", "RestartSec=5", ""])
 
     def smb_conf(self, pi, folder):
         return "\n".join([
@@ -898,10 +889,11 @@ class Ftp(Gateway):
             "   server string = AERA Gateway",
             "   server role = standalone server",
             "   workgroup = WORKGROUP",
-            "   # the home network only (guideline 7.3), on its interface only",
-            "   interfaces = lo %s" % self.lan(pi),
-            "   bind interfaces only = yes",
+            "   # the home network only (guideline 7.3), by its addresses: smbd listens on every",
+            "   # address of the Pi's, so one that comes after it started (Wi-Fi slow at boot) is",
+            "   # served at once, without a restart (decided 4 Dec 2026)",
             "   hosts allow = 127. 10. 172.16.0.0/255.240.0.0 192.168.",
+            "   hosts deny = ALL",
             "   server min protocol = SMB2",
             "   smb ports = %s" % self.SMB_PORT,
             "   disable netbios = yes",
