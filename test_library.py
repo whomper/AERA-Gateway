@@ -294,6 +294,42 @@ class LibraryTest(unittest.TestCase):
         self.assertTrue(f.sendcmd("MLST /Letter.pdf").startswith("250"))
         self.assertEqual(f.size("/Letter.pdf"), len(pdf("dear friend")))
 
+    def test_names_with_spaces(self):
+        """a folder whose name has a space, or ends in one, listed and then
+        opened (4 Dec 2026: MLSD took only its first word, and every command
+        dropped a name's last spaces): only the line end isn't the name's"""
+        os.makedirs(os.path.join(self.root, "Trips", "Photos only"))
+        self.put("Trips/Photos only/p.heic", b"not a document")
+        self.put("Trailing /In it.pdf", pdf("trailing"))
+        self.lib.scan()
+        self.lib.index_waiting()
+        f = self.ftp()
+        rows, _ = self.lines(f, "MLSD /Trips")
+        self.assertEqual([r.split("; ", 1)[1] for r in rows], ["Photos only"])
+        rows, resp = self.lines(f, "MLSD /Trips/Photos only")
+        self.assertEqual(([r.split("; ", 1)[1] for r in rows], resp[:3]), (["p.heic"], "226"))
+        names, _ = self.lines(f, "NLST /Trips/Photos only")
+        self.assertEqual(names, ["p.heic"])
+        lines, _ = self.lines(f, "LIST -la /Trips/Photos only")         # (LIST's flags, then the path whole)
+        self.assertTrue(lines[0].endswith(" p.heic"), lines)
+        rows, _ = self.lines(f, "MLSD /")
+        self.assertIn("Trailing ", [r.split("; ", 1)[1] for r in rows])
+        rows, _ = self.lines(f, "MLSD /Trailing ")
+        self.assertEqual([r.split("; ", 1)[1] for r in rows], ["In it.pdf"])
+        with self.assertRaises(ftplib.error_perm):
+            self.lines(f, "MLSD /Trailing")                               # (another name)
+        f.cwd("/Trailing ")
+        self.assertEqual(f.pwd(), "/Trailing ")
+        rows, _ = self.lines(f, "MLSD")
+        self.assertEqual([r.split("; ", 1)[1] for r in rows], ["In it.pdf"])
+        f.sendcmd("SITE VARIANT pages=mono")
+        prelim, final = self.ask(f, "SITE PREPARE /Trailing /In it.pdf")
+        self.assertTrue(final.startswith("200 ready"), final)
+        self.assertIn(b"PAGE: trailing", self.get(f, "RETR /Trailing /In it.pdf"))
+        f.sendcmd("SITE VARIANT RESET")
+        self.assertTrue(self.store(f, "/Trailing /New one .pdf", pdf("new"), 0).startswith("226"))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "Trailing ", "New one .pdf")))
+
     def test_inside_root_only(self):
         os.symlink("/etc/hostname", os.path.join(self.root, "host.pdf"))
         f = self.ftp()

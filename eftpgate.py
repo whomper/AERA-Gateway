@@ -691,6 +691,8 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
         return str(getattr(e, "strerror", None) or e)
 
     def path(self, arg):
+        if getattr(self, "libb", None) is not None:
+            return self.lpath(arg)      # (the Library: a name's own spaces kept, 4 Dec 2026)
         p = arg.strip() or "."
         return posixpath.normpath(posixpath.join(self.cwd, p)).replace("//", "/")
 
