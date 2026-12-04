@@ -965,6 +965,13 @@ class LibraryCommands:
     eftpgate's own. The session gives reply(), data(), path(), note(),
     self.back (a LibraryBackend), self.rest and self.rnfr"""
 
+    def lpath(self, arg):
+        """the Library's path for a command's argument: only its line end is
+        not its own, so a name may end (or start) with a space (RFC 3659; a
+        folder named so was listed and then refused, 4 Dec 2026)"""
+        p = arg if arg.strip() else "."
+        return posixpath.normpath(posixpath.join(self.cwd, p)).replace("//", "/")
+
     def lib_setup(self, lib):
         self.lib = lib
         self.variant = {}               # the session's variant: {} is "original", the masters
@@ -1042,8 +1049,12 @@ class LibraryCommands:
         return dirs + files
 
     def lib_listing(self, arg, line):
-        args = [a for a in arg.split() if not a.startswith("-")]
-        vp = self.path(args[0] if args else ".")
+        # (LIST's flags, "-la" and the like, before the path; the path whole,
+        # spaces and all: a folder with a space in its name was listed and then
+        # refused, 4 Dec 2026)
+        while arg.startswith("-"):
+            _, _, arg = arg.partition(" ")
+        vp = self.lpath(arg)
         self.lib.scan_if_due()
         self.send_lines([line(e) for e in self.lib_entries(vp)])
 
@@ -1059,7 +1070,7 @@ class LibraryCommands:
             time.strftime("%b %d %H:%M", time.gmtime(e[2].st_mtime)), e[1]))
 
     def lib_MLST(self, arg):
-        vp = self.path(arg)
+        vp = self.lpath(arg)
         parent, name = posixpath.split(vp)
         for e in self.lib_entries(parent or "/"):
             if e[1] == name:
@@ -1084,13 +1095,13 @@ class LibraryCommands:
             raise LibError(553, "that name is the system's")
 
     def lib_MKD(self, arg):
-        vp = self.path(arg)
+        vp = self.lpath(arg)
         self.lib_new_name(vp)
         os.mkdir(self.back.check(vp))
         self.reply(257, '"%s" made' % vp.replace('"', '""'))
 
     def lib_RMD(self, arg):
-        vp = self.path(arg)
+        vp = self.lpath(arg)
         real = self.back.check(vp)
         if real == self.lib.root:
             raise LibError(550, "not the Library itself")
@@ -1104,7 +1115,7 @@ class LibraryCommands:
         self.reply(250, "folder deleted")
 
     def lib_DELE(self, arg):
-        vp = self.path(arg)
+        vp = self.lpath(arg)
         real = self.back.check(vp)
         if not os.path.isfile(real):
             raise LibError(550, "no such document")
@@ -1117,7 +1128,7 @@ class LibraryCommands:
         if not self.rnfr:
             raise LibError(503, "RNFR first")
         a, self.rnfr = self.rnfr, None
-        b = self.path(arg)
+        b = self.lpath(arg)
         self.lib_new_name(b)
         ra, rb = self.back.check(a), self.back.check(b)
         if not os.path.exists(ra):
@@ -1130,11 +1141,11 @@ class LibraryCommands:
 
     # ---- SITE
     def lib_SITE(self, arg):
-        word, _, rest = arg.strip().partition(" ")
+        word, _, rest = arg.lstrip().partition(" ")
         fn = getattr(self, "site_" + word.upper(), None)
         if fn is None:
             raise LibError(504, "SITE SORT, SEARCH, VARIANT, PREPARE, BASE or EDIT")
-        fn(rest.strip())
+        fn(rest)                        # (a path's own spaces kept: each SITE takes its words itself)
 
     def site_SORT(self, arg):
         w = arg.lower().split()
@@ -1210,7 +1221,7 @@ class LibraryCommands:
             wipe(password)
 
     def lib_prepare(self, arg, password):
-        vp = self.path(arg)
+        vp = self.lpath(arg)
         self.back.check(vp)
         d = self.lib.doc(vp)
         if d is None:
@@ -1237,7 +1248,7 @@ class LibraryCommands:
 
     # ---- sending
     def lib_RETR(self, arg):
-        vp = self.path(arg)
+        vp = self.lpath(arg)
         real = self.back.check(vp)
         rest, self.rest = self.rest, 0
         if self.variant:
@@ -1316,7 +1327,7 @@ class LibraryCommands:
             raise LibError(553, "a Word file: save it under another name")
 
     def lib_STOR(self, arg):
-        vp = self.path(arg)
+        vp = self.lpath(arg)
         rest, self.rest = self.rest, 0
         base, self.base = self.base, None
         if rest:
@@ -1365,7 +1376,7 @@ class LibraryCommands:
             return
         if len(w) < 2 or not TOKEN.fullmatch(w[0]) or w[0] != self.edit_token:
             raise LibError(501, "SITE EDIT BEGIN, then SITE EDIT TOKEN path")
-        token, vp = w[0], self.path(w[1])
+        token, vp = w[0], self.lpath(w[1])
         base, self.base = self.base, None
         real = self.back.check(vp)
         d = self.lib.doc(vp)
