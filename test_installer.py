@@ -623,7 +623,7 @@ class DavFtpTest(Base):
         conf = self.pi.read("/etc/samba/smb.conf")
         self.assertTrue(conf.startswith(ag.Ftp.SMB_MARK))
         for line in ("[Library]", "path = /srv/library", "read only = no", "guest only = yes",
-                     "force user = aera-library", "server min protocol = SMB2", "bind interfaces only = yes",
+                     "force user = aera-library", "server min protocol = SMB2", "hosts deny = ALL",
                      "hosts allow = 127. 10. 172.16.0.0/255.240.0.0 192.168.", "veto files = /.aera/",
                      "load printers = no", "disable netbios = yes"):
             self.assertIn(line, conf)
@@ -634,6 +634,17 @@ class DavFtpTest(Base):
         self.assertIn(("chown", "-R", "aera-library:aera-library", self.pi.path("/srv/library")), self.pi.cmds)
         self.assertNotIn(("chown", "-R", "eftpgate:eftpgate", self.pi.path("/srv/library")), self.pi.cmds)
         self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
+        # a restart needs no step by hand (the share lost at each restart, 4 Dec 2026: smbd bound to
+        # wlan0 alone had started before Wi-Fi had its address): every address, a late one too, the
+        # home network's by hosts allow; smbd after the network, and started again should it fail
+        self.assertNotIn("bind interfaces only", conf)
+        self.assertNotIn("interfaces =", conf)
+        dropin = self.pi.read("/etc/systemd/system/smbd.service.d/aera-library.conf")
+        for line in ("Wants=network-online.target", "After=network-online.target", "Restart=on-failure",
+                     "RestartSec=5"):
+            self.assertIn(line + "\n", dropin)
+        self.assertLess(self.pi.cmds.index(("systemctl", "daemon-reload")),
+                        self.pi.cmds.index(("systemctl", "restart", "smbd.service")))
         self.assertIn("UMask=0002", self.unit("eftpgate"))
         self.assertIn(("192.168.0.0/16", "445"), self.pi.rules)            # (the home network, not --allow)
         self.assertIn("anyone on the home", self.out)
@@ -643,12 +654,14 @@ class DavFtpTest(Base):
         self.assertEqual(self.run_ag("update"), 0, self.err)
         self.assertTrue(self.pi.read("/etc/samba/smb.conf").startswith(ag.Ftp.SMB_MARK))
         self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
+        self.assertTrue(self.pi.exists("/etc/systemd/system/smbd.service.d/aera-library.conf"))
         # off: Samba's own settings back, and Samba, which came with the share, stopped
         self.pi.cmds.clear()
         self.assertEqual(self.run_ag("install", "ftp", "--no-share"), 0, self.err)
         self.assertEqual(self.pi.read("/etc/samba/smb.conf"), "[global]\n   workgroup = MINE\n")
         self.assertIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
         self.assertFalse(self.pi.exists("/etc/samba/smb.conf.before-aera"))
+        self.assertFalse(self.pi.exists("/etc/systemd/system/smbd.service.d/aera-library.conf"))
         self.assertIn("--library /srv/library", self.execstart("eftpgate"))
         self.assertIn(("chown", "-R", "eftpgate:eftpgate", self.pi.path("/srv/library")), self.pi.cmds)
         # on again, then remove ftp: off, and with no settings of Samba's own, Samba stopped
