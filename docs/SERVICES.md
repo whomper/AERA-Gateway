@@ -381,6 +381,10 @@ sudo aera-gateway install ftp --no-library
   guest), eftpgate is in its group, and each can change what the other
   made. Samba's own settings, if it had any, are kept in
   `/etc/samba/smb.conf.before-aera` and come back with `--no-share`.
+  At boot smbd waits for the network, and for the home interface's
+  address (up to 90 s), before it binds to it
+  (`/etc/systemd/system/smbd.service.d/aera-library.conf`; decided 4 Dec
+  2026): one started before Wi-Fi was up listened nowhere until restarted.
 - **The folder** is a folder of the Pi's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
   the install makes it eftpgate's. Files and folders copied in by other

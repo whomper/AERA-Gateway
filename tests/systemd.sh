@@ -468,6 +468,8 @@ grep -q "anyone on the home" "$W/share.out" || fail "--share didn't say who may 
 systemctl is-active --quiet smbd || fail "smbd isn't running"
 listens 445
 testparm -s 2>/dev/null | grep -q "^\[Library\]" || fail "no [Library] in Samba's settings"
+systemctl show smbd -p After | grep -q network-online.target || fail "smbd doesn't wait for the network at boot"
+systemctl show smbd -p ExecStartPre | grep -q "ip -o addr show dev" || fail "smbd doesn't wait for its interface's address"
 ! testparm -s 2>/dev/null | grep -q "^\[homes\]\|^\[printers\]" || fail "another share than the Library"
 [ "$(stat -c %U /srv/library)" = aera-library ] || fail "the folder isn't the share's"
 id -nG eftpgate | grep -qw aera-library || fail "eftpgate isn't in the share's group"

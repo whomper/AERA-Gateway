@@ -150,6 +150,8 @@ class FakePi(ag.Pi):
             rc = 0 if c[2] in self.debs else 1
         elif c[:2] == ["apt-get", "install"]:
             self.debs.update(x for x in c[2:] if not x.startswith("-"))
+        elif c[:4] == ["ip", "-o", "route", "get"]:
+            text = "%s via 192.168.1.1 dev wlan0 src 192.168.1.50 uid 0\n" % c[4]
         elif c[:2] == ["hostname", "-I"]:
             text = "192.168.1.50 fd00::10\n"
         elif c == ["hostname"]:
@@ -634,6 +636,16 @@ class DavFtpTest(Base):
         self.assertIn(("chown", "-R", "aera-library:aera-library", self.pi.path("/srv/library")), self.pi.cmds)
         self.assertNotIn(("chown", "-R", "eftpgate:eftpgate", self.pi.path("/srv/library")), self.pi.cmds)
         self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
+        self.assertIn("   interfaces = lo wlan0\n", conf)
+        # at boot, smbd waits for the network and wlan0's address before binding to it (a share
+        # lost after a restart, 4 Dec 2026: smbd had started before Wi-Fi was up)
+        dropin = self.pi.read("/etc/systemd/system/smbd.service.d/aera-library.conf")
+        for line in ("Wants=network-online.target", "After=network-online.target", "TimeoutStartSec=150",
+                     "ExecStartPre=/bin/sh -c \"for i in $(seq 90); do ip -o addr show dev wlan0 2>/dev/null "
+                     "| grep -q ' inet' && exit 0; sleep 1; done; exit 0\""):
+            self.assertIn(line + "\n", dropin)
+        self.assertLess(self.pi.cmds.index(("systemctl", "daemon-reload")),
+                        self.pi.cmds.index(("systemctl", "restart", "smbd.service")))
         self.assertIn("UMask=0002", self.unit("eftpgate"))
         self.assertIn(("192.168.0.0/16", "445"), self.pi.rules)            # (the home network, not --allow)
         self.assertIn("anyone on the home", self.out)
@@ -643,12 +655,14 @@ class DavFtpTest(Base):
         self.assertEqual(self.run_ag("update"), 0, self.err)
         self.assertTrue(self.pi.read("/etc/samba/smb.conf").startswith(ag.Ftp.SMB_MARK))
         self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
+        self.assertTrue(self.pi.exists("/etc/systemd/system/smbd.service.d/aera-library.conf"))
         # off: Samba's own settings back, and Samba, which came with the share, stopped
         self.pi.cmds.clear()
         self.assertEqual(self.run_ag("install", "ftp", "--no-share"), 0, self.err)
         self.assertEqual(self.pi.read("/etc/samba/smb.conf"), "[global]\n   workgroup = MINE\n")
         self.assertIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
         self.assertFalse(self.pi.exists("/etc/samba/smb.conf.before-aera"))
+        self.assertFalse(self.pi.exists("/etc/systemd/system/smbd.service.d/aera-library.conf"))
         self.assertIn("--library /srv/library", self.execstart("eftpgate"))
         self.assertIn(("chown", "-R", "eftpgate:eftpgate", self.pi.path("/srv/library")), self.pi.cmds)
         # on again, then remove ftp: off, and with no settings of Samba's own, Samba stopped

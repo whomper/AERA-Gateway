@@ -726,6 +726,10 @@ class Ftp(Gateway):
     SMB_BEFORE = "/etc/samba/smb.conf.before-aera"
     SMB_OURS = "/etc/samba/.installed-by-aera-gateway"     # Samba came with the share: it goes off with it
     SMB_MARK = "# AERA-Gateway: the Library shared on the home network"
+    # smbd at boot only once the home network's interface has its address:
+    # it binds to that interface alone (bind interfaces only), and one started
+    # before Wi-Fi or Ethernet was up listened nowhere until it was restarted
+    SMB_DROPIN = "/etc/systemd/system/smbd.service.d/aera-library.conf"
     SHARE_USER = "aera-library"         # the share's guest, and the folder's owner while shared
     SMB_PORT = "445"
 
@@ -836,6 +840,9 @@ class Ftp(Gateway):
             pi.write(self.SMB_BEFORE, old)
         pi.makedirs("/etc/samba")
         pi.write(self.SMB_CONF, self.smb_conf(pi, folder))
+        pi.makedirs(os.path.dirname(self.SMB_DROPIN))
+        pi.write(self.SMB_DROPIN, self.smb_dropin(pi))
+        pi.run("systemctl", "daemon-reload")
         pi.run("systemctl", "disable", "--now", "nmbd.service", check=False, out="hide", errors=False)
         pi.run("systemctl", "enable", "smbd.service", out="hide")
         pi.run("systemctl", "restart", "smbd.service")
@@ -850,6 +857,9 @@ class Ftp(Gateway):
             pi.remove(self.SMB_BEFORE)
         else:
             pi.remove(self.SMB_CONF)
+        if pi.exists(self.SMB_DROPIN):
+            pi.remove(self.SMB_DROPIN)
+            pi.run("systemctl", "daemon-reload")
         if pi.exists(self.SMB_OURS) or not pi.exists(self.SMB_CONF):
             # (Samba came for the share, its package's own example settings and all: off with it)
             for u in ("smbd", "nmbd"):
@@ -861,6 +871,19 @@ class Ftp(Gateway):
                 pi.run("ufw", "delete", "allow", "from", who, "to", "any", "port", self.SMB_PORT, "proto", "tcp",
                        check=False, out="hide", errors=False)
         say("The Library's share is off.")
+
+    def smb_dropin(self, pi):
+        """smbd after the network is up, and its interface's address there
+        (up to 90 seconds; started anyway after that, as before)"""
+        dev = self.lan(pi)
+        wait = ("for i in $(seq 90); do ip -o addr show dev %s 2>/dev/null | grep -q ' inet' && exit 0; "
+                "sleep 1; done; exit 0" % dev) if re.fullmatch(r"[\w.@:-]+", dev) and not re.fullmatch(
+                r"[0-9.]+", dev) else "exit 0"
+        return "\n".join([
+            "# Written by aera-gateway install ftp --share (decided 4 Dec 2026): smbd binds to the",
+            "# home network's interface alone, so it starts once that interface has its address.",
+            "[Unit]", "Wants=network-online.target", "After=network-online.target", "",
+            "[Service]", "ExecStartPre=/bin/sh -c \"%s\"" % wait, "TimeoutStartSec=150", ""])
 
     def lan(self, pi):
         """the network interface the home network is on (the default route's)"""
