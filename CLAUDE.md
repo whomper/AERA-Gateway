@@ -60,7 +60,14 @@ sessions stay as they are.)
   webgate's pictures; `install web --browser` adds Chromium, Xvfb and
   xdotool (decided 20 Oct 2026); `install web` adds gcc and
   make, if missing, to build aerapens from `pens/` (21 Oct 2026) and
-  aerajsc from `jsc/` (26 Oct 2026). No other packages on the Pi.
+  aerajsc from `jsc/` (26 Oct 2026); `install ftp --share` adds Samba
+  (2 Dec 2026); `install pdf` adds LibreOffice's Writer without its
+  desktop and the fonts carlito, caladea and liberation2, unless
+  `--no-word` (3 Dec 2026); `install video`, when EVideo's service comes,
+  adds ffmpeg, yt-dlp's standalone ARM build (checked against its
+  SHA2-256SUMS, in `/opt/videogate/bin`) and Deno, both kept current by a
+  daily `yt-dlp -U` timer run as their own user, a failed update keeping
+  the old file (5 Dec 2026). No other packages on the Pi.
 - **Security (guideline 7.3):** the home network only, or `--allow`; no
   connection back home without `--allow-local`, and only to the address
   that was checked; TLS 1.2 or newer with certificate and name checks.
