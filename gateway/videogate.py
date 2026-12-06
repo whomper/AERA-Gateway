@@ -274,7 +274,8 @@ def probe(url, height=0):
     (the smallest at least that high, else the largest): a dict"""
     checked_url(url)
     sel = "bv*[height>=%d][protocol^=http]/bv*[protocol^=http]/b[protocol^=http]/bv*/b" % height if height else "b/bv*"
-    args = [Config.ytdlp, "--no-config", "--no-playlist", "--no-warnings", "-J", "-f", sel, "-S", "+res,+br"]
+    args = [Config.ytdlp, "--no-config", "--no-playlist", "--playlist-items", "1", "--no-warnings", "-J",
+            "-f", sel, "-S", "+res,+br"]
     if Config.proxy:
         args += ["--proxy", Config.proxy.url]
     args += ["--", url]
@@ -297,7 +298,45 @@ def probe(url, height=0):
         raise Refused(502, "yt-dlp's answer unreadable")
     if not isinstance(info, dict):
         raise Refused(502, "yt-dlp's answer unreadable")
+    return the_video(info)
+
+
+def the_video(info):
+    """the video yt-dlp's answer is about: an address it reads as a list (a
+    playlist, a channel) gives its first entry (probe asks for one)"""
+    if info.get("_type") in ("playlist", "multi_video"):
+        for e in info.get("entries") or []:
+            if isinstance(e, dict):
+                return e
     return info
+
+
+def media_of(info):
+    """where the picture's stream is in yt-dlp's answer, or None: the format
+    chosen at the top, or as one of the downloads or formats it lists, or
+    its manifest (yt-dlp's -J puts it in any of these as its version and the
+    site have it)"""
+    def first_url(lst):
+        if isinstance(lst, list):
+            for f in lst:
+                if isinstance(f, dict) and isinstance(f.get("url"), str) and f["url"]:
+                    return f["url"]
+        return None
+    for m in (info.get("url"), first_url(info.get("requested_downloads")),
+              first_url(info.get("requested_formats")), info.get("manifest_url")):
+        if isinstance(m, str) and m:
+            return m
+    return None
+
+
+def why_none(info):
+    """what yt-dlp gave where it gave no stream, for the Gateway's log: its
+    kind, the format chosen and how many it listed; no address in it"""
+    fs = [f for f in info.get("formats") or [] if isinstance(f, dict)]
+    protos = sorted(set(str(f.get("protocol")) for f in fs))
+    return "yt-dlp gave %s, format %s (%s), %d formats (%s), %d with an address" % (
+        info.get("_type") or "a video", info.get("format_id") or "none", info.get("protocol") or "-",
+        len(fs), ", ".join(protos[:6]) or "-", sum(1 for f in fs if f.get("url")))
 
 
 def num(v, default=0):
@@ -468,10 +507,9 @@ class Handler(BaseHTTPRequestHandler):
                      (self.client_address[0], host, time.time() - t0, sent[0] // 1024, why))
 
     def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None):
-        media = info.get("url")
-        if not media and isinstance(info.get("requested_formats"), list) and info["requested_formats"]:
-            media = info["requested_formats"][0].get("url")
-        if not media or not isinstance(media, str):
+        media = media_of(info)
+        if not media:
+            aeragate.say("videogate: no stream for that video: " + why_none(info))
             raise Refused(502, "no stream for that video")
         checked_url(media)
         pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par)
