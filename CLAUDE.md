@@ -66,7 +66,11 @@ sessions stay as they are.)
   adds ffmpeg, gcc to build aeravid, yt-dlp's standalone ARM build (checked against its
   SHA2-256SUMS, in `/opt/videogate/bin`) and Deno, both kept current by a
   daily `yt-dlp -U` timer run as their own user, a failed update keeping
-  the old file (5 Dec 2026). No other packages on the Pi.
+  the old file (5 Dec 2026). No other packages on the Pi. Jellyfin (port
+  8096) runs on the Pi but isn't the Gateway's (decided 6 Dec 2026,
+  AERA-Atari standards/LIBRARY.md): the installer, `update-pi.sh` and the
+  Docker image never install, update or remove it or its port, and it is
+  not one of the Gateway's packages; videogate reaches it on 127.0.0.1 only.
 - **Security (guideline 7.3):** the home network only, or `--allow`; no
   connection back home without `--allow-local`, and only to the address
   that was checked; TLS 1.2 or newer with certificate and name checks.
