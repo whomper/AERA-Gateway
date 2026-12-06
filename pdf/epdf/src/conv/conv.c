@@ -745,7 +745,7 @@ typedef struct {
    object (-1: none, the page was in translate_to already or had nothing
    to send), *from its language; -3 the translator failed (CVSTAT's
    tr_fail) or memory */
-static long translate_page(CV *c, const char *txt, long len, char from[8])
+static long translate_page(CV *c, const char *txt, long len, const char *src, long srclen, char from[8])
 {
 	TPARA tp;
 	char *u = NULL, *at;
@@ -753,7 +753,8 @@ static long translate_page(CV *c, const char *txt, long len, char from[8])
 	int rc, k;
 
 	from[0] = 0;
-	if (tp_split(txt, len, &tp))
+	/* (the page's own UTF-8 for what the Atari's set lost: Greek and the like) */
+	if (tp_split_u(txt, len, src, srclen, &tp))
 		return -3;
 	if (tp.nsend == 0) {
 		tp_free(&tp);
@@ -1367,19 +1368,20 @@ static int convert_page(CV *c, long n)
 		}
 	}
 	free(at);
-	ptext_free(&t);
 	textobj = w_new(w);
 	cv_phase = "write";
 	w_stream(w, textobj, "", (const unsigned char *)(txt.s ? txt.s : ""), txt.len);
 	if (c->o->translate_to && c->o->translate) {
-		trobj = translate_page(c, txt.s ? txt.s : "", txt.len, trfrom);
+		trobj = translate_page(c, txt.s ? txt.s : "", txt.len, t.text.s, t.text.len, trfrom);
 		if (trobj == -3) {
+			ptext_free(&t);
 			sb_free(&txt);
 			sb_free(&cont);
 			sb_free(&xo);
 			return -1;
 		}
 	}
+	ptext_free(&t);
 	/* the page's own preview, its /Thumb (ISO 32000 12.3.4; #97, 15
 	   Nov 2026: every page carries one for EPDF's page strip), made from
 	   the page as drawn: the canvas whole here, else as the whole page's

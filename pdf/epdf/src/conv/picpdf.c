@@ -171,6 +171,12 @@ static void wobj(WR *w, int n)
 	wrs(w, b);
 }
 
+/* EPDF passes only a JPEG (PICPDF_JPEG_ONLY): pic_kind_name and libc's labs then stay out of
+   EPDF.PRG, whose overlays would import them and move the code after them off its places */
+#ifdef PICPDF_JPEG_ONLY
+#define labs(v) ((v) < 0 ? -(v) : (v))
+#endif
+
 /* a length in points as "123.45" */
 static void pts(char *b, size_t cap, long hundredths)
 {
@@ -186,7 +192,11 @@ int cv_picture_pdf(int kind, const char *in, const char *out, char *err, int err
 	char b[256], a[32], bb[32], cc[32], dd[32], ee[32], ff[32], W[32], H[32];
 
 	if (kind != PIC_JPEG) {
+#ifdef PICPDF_JPEG_ONLY
+		snprintf(err, (size_t)errlen, "isn't a JPEG this reads");
+#else
 		snprintf(err, (size_t)errlen, "a %s picture can't be converted", pic_kind_name(kind));
+#endif
 		return -1;
 	}
 	memset(&r, 0, sizeof r);

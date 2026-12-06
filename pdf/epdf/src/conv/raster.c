@@ -98,7 +98,7 @@ void rc_clear(RCANVAS *c, uint16_t px)
 #define APAD_S2(n) #n
 #define APAD_S(n) APAD_S2(n)
 #if defined(__m68k__) || defined(__mc68000__)
-#define APAD(n) __asm__ volatile("bra.w 1f\n\t.skip " APAD_S(n) "\n1:")
+#define APAD(n) __asm__ volatile("bra.w 1f\n\t.if " APAD_S(n) "\n\t.skip " APAD_S(n) "\n\t.endif\n1:")	/* (.if: a pad of 0 without the assembler's warning) */
 #else
 #define APAD(n) ((void)0)		/* (the host's build: no 68030 cache) */
 #endif

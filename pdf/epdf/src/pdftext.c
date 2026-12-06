@@ -3367,6 +3367,17 @@ static __attribute__((noinline, noclone)) void ltr_pieces(IX *x, CH *c, long a, 
 	}
 }
 
+/* a gap between the pieces l and r (r to l's right) that is a space
+   between words: a right-to-left line's pieces had one each, so Hebrew
+   set a glyph at a time read "ש ל ו ם" (5 Dec 2026) */
+static int gap_is_space(CH *c, long l, long r, fx gapmin)
+{
+	fx gap = c[r].x - (c[l].x + c[l].dx);
+	fx fs = c[r].fs > c[l].fs ? c[r].fs : c[l].fs;
+
+	return gap > fxmul(fs, gapmin);
+}
+
 /* the line's rightmost letter is Hebrew or Arabic (a right-to-left
    line ends there, as "name@example.com :Email" does) */
 static int rtl_last(IX *x, CH *c, long a, long b)
@@ -3443,7 +3454,8 @@ static void emit_line(IX *x, CH *c, long a, long b, PTEXT *t)
 				long j = i;
 
 				if (rtl_side(x->txt.s + c[i].off, c[i].len)) {
-					if (o->len > from && o->s[o->len - 1] != ' ' && !c[i].sp)
+					if (o->len > from && o->s[o->len - 1] != ' ' && !c[i].sp &&
+					    gap_is_space(c, i, i + 1, gapmin))
 						sb_addc(o, ' ');
 					rtl_piece(o, x->txt.s + c[i].off, c[i].len);
 					i--;
@@ -3451,7 +3463,8 @@ static void emit_line(IX *x, CH *c, long a, long b, PTEXT *t)
 				}
 				while (j > a && !rtl_side(x->txt.s + c[j - 1].off, c[j - 1].len))
 					j--;
-				if (o->len > from && o->s[o->len - 1] != ' ' && !c[j].sp)
+				if (o->len > from && o->s[o->len - 1] != ' ' && !c[j].sp &&
+				    gap_is_space(c, i, i + 1, gapmin))
 					sb_addc(o, ' ');
 				ltr_pieces(x, c, j, i + 1, gapmin, o);
 				i = j - 1;
@@ -3502,7 +3515,9 @@ static void emit_line(IX *x, CH *c, long a, long b, PTEXT *t)
 
 			for (k = i - 1; k >= runstart; k--) {
 				if (!first || runstart > a) {
-					if (o->len && o->s[o->len - 1] != ' ' && !c[k].sp)
+					if (o->len && o->s[o->len - 1] != ' ' && !c[k].sp &&
+					    (first ? gap_is_space(c, runstart - 1, runstart, gapmin) :
+					     gap_is_space(c, k, k + 1, gapmin)))
 						sb_addc(o, ' ');
 				}
 				first = 0;

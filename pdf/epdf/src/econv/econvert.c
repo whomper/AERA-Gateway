@@ -32,6 +32,7 @@
 #include "dd.h"
 #include "progbar.h"
 #include "fsel.h"
+#include "filepick.h"
 #include "picpdf.h"
 #include "pic.h"
 #include "scrsize.h"
@@ -225,6 +226,8 @@ static void settings_read(void)
 		keep_set = v[0] == '1';
 	if ((v = inf_get(&inf, "OPTIMISE")) != NULL)
 		optimise_set = strcmp(v, "size") != 0;
+	if ((v = inf_get(&inf, "SYSFSEL")) != NULL)
+		filepick_system = v[0] == '1';
 	if ((v = inf_get(&inf, "WRITETO")) != NULL && strlen(v) < sizeof out_dir)
 		strcpy(out_dir, v);
 	if ((v = inf_get(&inf, "FOLDER")) != NULL && strlen(v) < sizeof in_dir)
@@ -1880,52 +1883,118 @@ static void redraw_list(void)
 	redraw_obj(B_REMOVE);
 }
 
-static int pick(const char *title, char *dir, long ndir, char *name, long nname)
+/* Add files...: the family dialog (decided 3 Dec 2026, as EPDF's File >
+   Open...): several PDFs and JPEGs at once, a folder chosen in it taken
+   whole as Add folder... takes one; Settings' "Use the system file
+   selector" gives the AES's, a file at a time */
+static const DL_TYPE add_types[] = { { "PDF and JPEG", "PDF JPG JPEG" }, { "PDF files", "PDF" },
+				     { "JPEG files", "JPG JPEG" }, { "All files", "" } };
+static const FP_SPEC add_spec = { "Add files to the batch", "Add", "No folder added from yet", "ECONVERT", add_types, 4 };
+static char (*add_recent)[FP_PATH];
+static int add_stop, add_n;
+
+static void took(const char *p)
 {
-	char path[200];
-	short button;
+	size_t l = strlen(p);
 
-	snprintf(path, sizeof path, "%s\\*.*", dir[0] ? dir : "C:");	/* (PDFs and photos) */
-	if (!fsel_exinput(path, name, &button, title) || (fsel_settle(), !button))	/* (its clicks left: fsel.h) */
-		return 0;
-	{
-		char *s = strrchr(path, '\\');
+	if (add_stop || !l)
+		return;
+	if (p[l - 1] == '\\') {		/* (a folder: its tree, all of it or none) */
+		char d[200];
 
-		if (!s)
-			return 0;
-		*s = '\0';
+		snprintf(d, sizeof d, "%.*s", (int)(l - 1), p);
+		if (add_folder(d) < 0)
+			add_stop = 1;
+		else
+			add_n++;
+		return;
 	}
-	strncpy(dir, path, (size_t)ndir - 1);
-	dir[ndir - 1] = '\0';
-	(void)nname;
-	return 1;
+	if (!listed(p) && too_many(1)) {
+		add_stop = 1;
+		return;
+	}
+	add_n += add_file(p);
 }
 
 static void cmd_add(void)
 {
-	static char name[16];
-	char p[200];
+	char dir[FP_PATH];
 
-	if (working || !pick("Add a PDF or JPEG to the batch", in_dir, sizeof in_dir, name, sizeof name) || !name[0])
+	if (working)
 		return;
-	setting("FOLDER", in_dir, "the folder the file selector shows first");
-	snprintf(p, sizeof p, "%s\\%s", in_dir, name);
-	if (!listed(p) && too_many(1))
+	if (!add_recent && !(add_recent = calloc(FP_RECENT, FP_PATH))) {
+		alert(1, "[1][Not enough memory for the dialog.][ OK ]");
 		return;
-	if (add_file(p)) {
+	}
+	snprintf(dir, sizeof dir, "%s%s", in_dir, in_dir[0] && in_dir[strlen(in_dir) - 1] != '\\' ? "\\" : "");
+	if (in_dir[0] && !add_recent[0][0])
+		snprintf(add_recent[0], FP_PATH, "%s", dir);
+	add_stop = add_n = 0;
+	filepick_run(&add_spec, dir, add_recent, took, NULL);
+	log_event("add-dialog", add_n ? "ok" : "cancel", NULL);
+	{
+		size_t l = strlen(dir);
+
+		if (l > 1 && dir[l - 1] == '\\')
+			dir[l - 1] = '\0';
+		if (dir[0] && strcmp(dir, in_dir) && strlen(dir) < sizeof in_dir) {
+			strcpy(in_dir, dir);
+			setting("FOLDER", in_dir, "the folder the file dialog shows first");
+		}
+	}
+	if (add_n) {
 		texts();
 		redraw_list();
 	}
 }
 
+/* Add folder... and Write to...: the family's folder dialog (filepick_folder,
+   decided 3 Dec 2026), each with its own recent folders; with Settings'
+   "Use the system file selector" the AES's, the folder of the file chosen */
+static const DL_TYPE fold_types[] = { { "PDF and JPEG", "PDF JPG JPEG" }, { "All files", "" } };
+static const FP_SPEC fold_spec = { "Add every PDF and JPEG in a folder", FP_CHOOSE_OK, "No folder added yet", "ECONVERT",
+				   fold_types, 2 };
+static const FP_SPEC out_spec = { "The folder to write to", FP_CHOOSE_OK, "No folder written to yet", "ECONVERT",
+				  fold_types, 2 };
+static char (*fold_recent)[FP_PATH], (*out_recent)[FP_PATH];
+
+/* the dialog at start (a folder without its '\'): 1 with the folder chosen
+   in got (no '\' at its end but a drive's root's "C:\" is "C:") */
+static int choose_folder(const FP_SPEC *spec, char (**recent)[FP_PATH], const char *start, char *got, int n)
+{
+	char dir[FP_PATH], path[FP_PATH];
+	size_t l;
+
+	if (!*recent && !(*recent = calloc(FP_RECENT, FP_PATH))) {
+		alert(1, "[1][Not enough memory for the dialog.][ OK ]");
+		return 0;
+	}
+	snprintf(dir, sizeof dir, "%s%s", start, start[0] && start[strlen(start) - 1] != '\\' ? "\\" : "");
+	if (start[0] && !(*recent)[0][0])
+		snprintf((*recent)[0], FP_PATH, "%s", dir);
+	if (!filepick_folder(spec, dir, *recent, path, sizeof path, NULL))
+		return 0;
+	l = strlen(path);
+	if (l && path[l - 1] == '\\')
+		path[--l] = '\0';
+	if (!l || (int)l >= n)
+		return 0;
+	strcpy(got, path);
+	return 1;
+}
+
 static void cmd_folder(void)
 {
-	char name[16] = "";
+	char d[sizeof in_dir];
+	int r;
 
-	if (working || !pick("Add every PDF and JPEG in a folder", in_dir, sizeof in_dir, name, sizeof name))
+	if (working || !choose_folder(&fold_spec, &fold_recent, in_dir, d, sizeof d))
 		return;
-	setting("FOLDER", in_dir, "the folder the file selector shows first");
-	if (!add_folder(in_dir))	/* (-1: too many, said) */
+	log_event("folder-dialog", d, NULL);
+	strcpy(in_dir, d);
+	setting("FOLDER", in_dir, "the folder the file dialog shows first");
+	r = add_folder(in_dir);
+	if (!r)		/* (-1: too many, said) */
 		alert(1, "[1][No PDF in that folder|could be added.][ OK ]");
 	texts();
 	redraw_list();
@@ -1933,14 +2002,11 @@ static void cmd_folder(void)
 
 static void cmd_out(void)
 {
-	char name[16] = "";
-	char d[160];
+	char d[sizeof out_dir];
 
-	if (working)
+	if (working || !choose_folder(&out_spec, &out_recent, out_dir[0] ? out_dir : in_dir, d, sizeof d))
 		return;
-	strcpy(d, out_dir[0] ? out_dir : in_dir);
-	if (!pick("The folder to write to", d, sizeof d, name, sizeof name))
-		return;
+	log_event("out-dialog", d, NULL);
 	strcpy(out_dir, d);
 	setting("WRITETO", out_dir, "the folder the converted PDFs are written to");
 	texts();
@@ -2167,7 +2233,7 @@ static const MBAR_ITEM help_items[] = { { "EConvert help", "Help", CMD_GUIDE }, 
 static const MBAR_TITLE titles[] = { { " EConvert ", desk_items }, { " File ", file_items }, { " Options ", options_items },
 				     { " Help ", help_items }, { NULL, NULL } };
 
-/* Options > Write a log, or Settings' tick: on or off, kept in LOG= */
+/* Options > Write a log: on or off, kept in LOG= */
 static void log_tick(int on)
 {
 	if (on) {
@@ -2189,11 +2255,13 @@ static int settings_dialog(void)
 
 	if (working)
 		return 0;
-	settings_log = (short)log_on;
+	settings_fsel = filepick_system;
 	if (!gate_dialog_conv(gate_host, (int)sizeof gate_host, &gate_port, &previews_set, &optimise_set, &keep_set))
 		return 0;
-	if (settings_log != log_on)
-		log_tick(settings_log);
+	if (settings_fsel != filepick_system) {	/* (a key once it is changed, 6.1) */
+		filepick_system = settings_fsel;
+		setting("SYSFSEL", filepick_system ? "1" : "0", "1: Add files..., Add folder... and Write to... through the system's file selector");
+	}
 	setting("PREVIEWS", previews_set ? "1" : "0", "1: each page carries a small picture of itself, for EPDF's page strip");
 	setting("KEEPORIG", keep_set ? "1" : "0", "1: each page keeps its original: EPDF zooms it sharp without the original; bigger files");
 	setting("OPTIMISE", optimise_set ? "display" : "size", "display: pictures made for this screen's colours too (bigger files); size: as small as can be");

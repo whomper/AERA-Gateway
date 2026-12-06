@@ -33,6 +33,8 @@
 #include "epdf.h"
 #include "gatedlg.h"
 #include "libcli.h"
+#include "libname.h"
+#include "busy.h"
 
 void log_event(const char *what, const char *a, const char *b);	/* (epdf.c's) */
 
@@ -44,14 +46,14 @@ static char *stack;
 static int started;
 static REPO *rp;
 static int state;			/* 0 not asked, 1 connecting, 2 there, 3 failed */
-static unsigned long failed_at, slice_end;
+static unsigned long failed_at, slice_end, last_ok;
 static char host[64], pass[64], cache[160];
 static unsigned short port = 2121;
 
 /* the request on the job's stack */
 enum { Q_NONE, Q_CONNECT, Q_LIST, Q_FIND, Q_FETCH, Q_STORE, Q_EDIT, Q_COPY };
 static int q, q_done, q_rc, q_kind;
-static char q_path[400], q_words[FP_NAMEW + 1], q_local[256], q_kept[24], q_err[200];
+static char q_path[400], q_words[3 * FP_NAMEW + 1], q_local[256], q_kept[24], q_err[200];
 static int q_from;
 static long q_total, q_id, q_ver, q_base;
 static DLIST *q_dl;
@@ -174,6 +176,9 @@ static void ent(const REPO_ENT *e, void *u)
 	DT t;
 	unsigned short date = 0, time = 0;
 	(void)u;
+	if (!e->dir && e->id <= 0)	/* (listed by the Pi but not in its index: a file copied in moments ago, or
+					   one it doesn't take; opening it would only say "no such document") */
+		return;
 	if (e->mtime != CT_NONE) {
 		ct_split(e->mtime, &t);
 		date = (unsigned short)((t.year - 1980) << 9 | t.mon << 5 | t.day);
@@ -225,27 +230,58 @@ static void lib_path(const char *in, char *out, int n, int atari_last)
 		snprintf(out, (size_t)n, "/");
 }
 
+/* the session opened (again), its variant set: on the job's stack */
+/* the session's opening waits at most this for each of the Gateway's
+   replies (its TCP connect: net_tos's 20 s); a reply that never came held
+   the Library away for a minute (4 Dec 2026). The session's own commands
+   keep ftp_timeout's 60 s: a page made on the Pi takes its time */
+#define LIB_REPLY_S 10
+
+static int connect(char *vb, int nvb, const char **lines)
+{
+	int n, rc;
+	short was = ftp_timeout;
+	if (rp)
+		repo_close(rp);
+	ftp_timeout = LIB_REPLY_S;
+	rp = repo_open(host, port, pass, q_err, sizeof q_err);
+	if (rp) {
+		snprintf(rp->cache, sizeof rp->cache, "%s", cache);
+		n = variant_lines(vb, nvb, lines, 16);
+		rc = repo_variant(rp, lines, n, 0);
+		if (rc != 1)
+			snprintf(q_err, sizeof q_err, "%s", rp->err);
+	} else
+		rc = 0;
+	ftp_timeout = was;
+	if (rp && rp->f && rp->f->c)
+		rp->f->c->timeout_ms = (long)was * 1000L;
+	return rc;
+}
+
+/* the Gateway closes a session left idle (eftpgate: 15 minutes) and a line
+   can drop: a session older than this is opened again before it is used */
+#define LIB_FRESH_MS (10UL * 60 * 1000)
+
 static void job(void)
 {
 	for (;;) {
 		char vb[2200];
 		const char *lines[16];
-		int n;
+		int n, again = 0;
 
 		q_err[0] = 0;
+		if (q != Q_CONNECT && (!rp || !ftp_alive(rp->f) || tos_ms() - last_ok > LIB_FRESH_MS)) {
+			log_event("library", "again", rp ? "idle" : "closed");
+			if (connect(vb, sizeof vb, lines) != 1) {
+				q_rc = 0;
+				goto done;
+			}
+		}
+	retry:
 		switch (q) {
 		case Q_CONNECT:
-			if (rp)
-				repo_close(rp);
-			rp = repo_open(host, port, pass, q_err, sizeof q_err);
-			if (rp) {
-				snprintf(rp->cache, sizeof rp->cache, "%s", cache);
-				n = variant_lines(vb, sizeof vb, lines, 16);
-				q_rc = repo_variant(rp, lines, n, 0);
-				if (q_rc != 1)
-					snprintf(q_err, sizeof q_err, "%s", rp->err);
-			} else
-				q_rc = 0;
+			q_rc = connect(vb, sizeof vb, lines);
 			break;
 		case Q_LIST:
 			q_rc = repo_list(rp, q_path, REPO_BY_NAME, 0, ent, 0);
@@ -257,7 +293,6 @@ static void job(void)
 			if (q_pw_on) {		/* (the variant again, its password last: this PREPARE's alone) */
 				n = variant_lines(vb, sizeof vb, lines, 16);
 				q_rc = repo_variant(rp, lines, n, q_pw);
-				pw_wipe();
 				if (q_rc != 1)
 					break;
 			}
@@ -292,6 +327,21 @@ static void job(void)
 				q_rc = 0;
 			break;
 		}
+		/* a read on a line that dropped under it: the session opened again and
+		   the read made once more, before anyone is told */
+		if (q_rc != 1 && !again && !conn_stop && (q == Q_LIST || q == Q_FIND || q == Q_FETCH) && rp &&
+		    !ftp_alive(rp->f)) {
+			again = 1;
+			log_event("library", "again", "dropped");
+			if (connect(vb, sizeof vb, lines) == 1) {
+				q_err[0] = 0;
+				goto retry;
+			}
+			q_rc = 0;
+		}
+	done:
+		if (q_rc == 1)
+			last_ok = tos_ms();
 		if (rp && q_rc != 1 && !q_err[0])
 			snprintf(q_err, sizeof q_err, "%s", rp->err);
 		pw_wipe();
@@ -331,53 +381,68 @@ static int begin(int what)
 	return 1;
 }
 
-/* a request run to its end, the dialog waiting under the busy bee */
+/* a request run to its end, the dialog waiting under the busy bee; Esc or
+   Undo stops it (common's busy.c, the guidelines' 7.1): a Pi that stopped
+   answering held the dialog for 60 s, then up to 80 more for the session
+   opened again, with no way out but a reset (4 Dec 2026) */
 static int run(int what)
 {
 	if (!begin(what))
 		return 0;
-	graf_mouse(BUSYBEE, 0);
+	busy_bee(1);
 	while (!slice(100))
-		;
-	graf_mouse(ARROW, 0);
+		if (!conn_stop)
+			busy_idle();
+	busy_bee(0);
 	q = Q_NONE;
 	return q_rc;
 }
 
 static void lost(void)
 {
-	/* the session gone (a failure on the line): opened again on the next ask */
-	if (rp && !ftp_alive(rp->f)) {
-		repo_close(rp);
+	/* the session gone (a failure on the line): opened again on the next
+	   ask; stopped with Esc, at once and without a word */
+	int stopped = conn_stop;
+	if (!rp || !ftp_alive(rp->f)) {
+		if (rp)
+			repo_close(rp);
 		rp = 0;
-		state = 3;
+		state = stopped ? 0 : 3;
 		failed_at = tos_ms();
 	}
-	alert(1, "[1][The Library isn't answering.|Check that the Gateway is on.][ OK ]");
+	conn_stop = 0;
+	if (!stopped)
+		alert(1, "[1][The Library isn't answering.|Check that the Gateway is on.][ OK ]");
 }
 
 /* ---- the place ---- */
+
+/* filepick's place: 1 the session answers, 0 it is opening (the drive
+   pop-up shows "Library (connecting...)" greyed), -1 none (no Gateway
+   given, no network, or the last try failed: tried again LIB_AGAIN_MS
+   after it) */
+#define LIB_AGAIN_MS 10000UL
 
 static int p_ready(void)
 {
 	if (state == 2)
 		return 1;
 	if (!host[0])
-		return 0;
-	if (state == 0 || (state == 3 && tos_ms() - failed_at > 30000UL)) {
+		return -1;
+	if (state == 0 || (state == 3 && tos_ms() - failed_at > LIB_AGAIN_MS)) {
 		static int net_ready;
 
 		if (q && !q_done)
-			return 0;
+			return state == 3 ? -1 : 0;
 		if (!net_ready && !(net_ready = net_init())) {	/* (STinG or MiNTnet: none, no Library) */
 			state = 3;
 			failed_at = tos_ms();
 			log_event("library", "failed", "no network");
-			return 0;
+			return -1;
 		}
 		measure();	/* (the AES's, here on the main stack) */
 		if (!begin(Q_CONNECT))
-			return 0;
+			return state == 3 ? -1 : 0;
 		state = 1;
 		log_event("library", "connecting", host);
 	}
@@ -387,7 +452,7 @@ static int p_ready(void)
 		failed_at = tos_ms();
 		log_event("library", state == 2 ? "there" : "failed", state == 2 ? "" : q_err);
 	}
-	return state == 2;
+	return state == 2 ? 1 : state == 1 ? 0 : -1;
 }
 
 static int p_list(const char *dir, DLIST *d)
@@ -409,7 +474,7 @@ static int p_find(const char *dir, const char *words, int from, DLIST *d, long *
 {
 	char b[48];
 	lib_path(dir, q_path, sizeof q_path, 0);
-	snprintf(q_words, sizeof q_words, "%s", words);
+	lib_typed(words, q_words, sizeof q_words);
 	q_from = from;
 	q_dl = d;
 	if (run(Q_FIND) != 1) {
@@ -421,28 +486,6 @@ static int p_find(const char *dir, const char *words, int from, DLIST *d, long *
 	snprintf(b, sizeof b, "%d of %ld from %d", d->n, q_total, from);
 	log_event("library-find", q_path, b);
 	return 0;
-}
-
-/* a name as the system font draws it: the Atari's character for each one it has, '_' for the rest */
-static void p_shown(const char *name, char *out, int n)
-{
-	const unsigned char *s = (const unsigned char *)name;
-	int k = 0;
-	while (*s && k < n - 1) {
-		unsigned long u = *s++;
-		int more = u >= 0xf0 ? 3 : u >= 0xe0 ? 2 : u >= 0xc0 ? 1 : 0;
-		char a[4];
-		if (u >= 0x80) {
-			u &= more == 3 ? 0x07 : more == 2 ? 0x0f : 0x1f;
-			while (more-- > 0 && (*s & 0xc0) == 0x80)
-				u = u << 6 | (*s++ & 0x3f);
-		}
-		if (uni_to_atari(u, a) == 1 && (unsigned char)a[0] >= 32)
-			out[k++] = a[0];
-		else
-			out[k++] = '_';
-	}
-	out[k] = 0;
 }
 
 static const char *p_note(void)
@@ -458,7 +501,7 @@ static const char *p_propose(void)
 static const FP_PLACE place = {
 	"Library", "Lib", PREFIX, "Find", "%ld found, best first. Esc: back to %s",
 	"\\/:*?\"<>|", "[1][A name in the Library can't|have \\ / : * ? \" < or >.][ OK ]",
-	p_ready, p_list, p_find, p_shown, p_note, p_propose
+	p_ready, p_list, p_find, lib_name_shown, p_note, p_propose, "Library (connecting...)"
 };
 
 /* ---- EPDF's calls ---- */
@@ -474,8 +517,9 @@ void lib_setup(const char *h, unsigned short p, const char *pw, const char *dir)
 	snprintf(cache, sizeof cache, "%s%s", dir, dir[0] && dir[strlen(dir) - 1] != '\\' ? "\\" : "");
 	if (p)
 		port = p;
-	if (!rp)
-		state = 0;
+	if (!rp && state != 1)
+		state = 0;	/* (never while it opens: 2.56 set 0 under a connect in flight, which then
+				   had no more turns, and the Library never came; 4 Dec 2026) */
 }
 
 void lib_set_conv(int pages, int photos, int optimise, int previews, int keep, int thumbs)
@@ -561,12 +605,20 @@ int lib_copy(const char *from, const char *to, long base)
 
 int lib_busy(void)
 {
-	return q && !q_done ? (q == Q_STORE || q == Q_EDIT || q == Q_COPY ? LIBJ_STORE : LIBJ_OPEN) : LIBJ_NONE;
+	return q && q != Q_CONNECT && !q_done ? (q == Q_STORE || q == Q_EDIT || q == Q_COPY ? LIBJ_STORE : LIBJ_OPEN) : LIBJ_NONE;
 }
 
 int lib_slice(int ms)
 {
 	return slice(ms);
+}
+
+/* the session opened from EPDF's start, a turn at a time, so the file
+   dialog's first look finds the Library there: 1 while it is opening */
+int lib_warm(void)
+{
+	p_ready();
+	return state == 1;
 }
 
 static void size_words(char *s, size_t n, long bytes)
@@ -642,7 +694,7 @@ void lib_title(const char *path, char *out, int n)
 	k = strlen(t);
 	if (k > 4 && !strcasecmp(t + k - 4, ".pdf"))
 		t[k - 4] = 0;
-	p_shown(t, out, n);
+	lib_name_shown(t, out, n);
 }
 
 void lib_close(void)

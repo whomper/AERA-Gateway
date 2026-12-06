@@ -126,6 +126,73 @@ static signed char *trst EPDOC;		/* each page: TR_* */
 static char (*trfrom)[8] EPDOC;		/* the language it was in ("" not known) */
 static char tr_target[8] EPDOC;		/* the language asked for */
 static long tr_reread EPDOC;			/* a converted PDF's pages read again for their /Translation: left to do */
+/* a page's own words for its translation where the Atari's set lost letters
+   (Greek, Cyrillic...: '?' in the store): one page's UTF-8 as read, kept
+   while Translate is on (the page being read, or one read again for it) */
+static char *usrc EPDOC;
+static long usrc_len EPDOC, usrc_page EPDOC, u_page EPDOC;	/* (u_page: to read again, -1 none) */
+static int usrc_taken EPDOC;
+static char *u_tried EPDOC;			/* each page: read again for it once */
+
+static void usrc_drop(void)
+{
+	free(usrc);
+	usrc = NULL;
+	usrc_len = 0;
+	usrc_page = -1;
+	usrc_taken = 0;
+}
+
+/* the page just read (UTF-8, soft breaks CR) and its text in the store */
+static void usrc_note(long n, const char *u, long ul, const char *a, long al)
+{
+	long qa = 0, qu = 0, i;
+	char *c;
+
+	if (!tr_open || !u_tried || (n != u_page && usrc && !usrc_taken))
+		return;
+	if (n == u_page)
+		u_page = -1;
+	for (i = 0; i < al; i++)
+		qa += a[i] == '?';
+	for (i = 0; i < ul; i++)
+		qu += u[i] == '?';
+	if (qa <= qu || !(c = malloc((size_t)ul)))
+		return;			/* (nothing lost) */
+	memcpy(c, u, (size_t)ul);
+	usrc_drop();
+	usrc = c;
+	usrc_len = ul;
+	usrc_page = n;
+}
+
+/* page n's words as read, for its translation: the UTF-8 (copy it), or NULL
+   (the store's text says it all, or it couldn't be had); *wait 1: the
+   reader is reading it again, ask later */
+const char *doc_page_source(long n, long *len, int *wait)
+{
+	const char *t;
+	long tl;
+
+	*wait = 0;
+	if (!doc || doc->prepared || !tr_open || !u_tried || n < 0 || n >= npages)
+		return NULL;
+	if (usrc_page == n) {
+		usrc_taken = 1;
+		*len = usrc_len;
+		return usrc;
+	}
+	if (u_page == n) {
+		*wait = 1;
+		return NULL;
+	}
+	if (u_tried[n] || !(t = ts_get(&store, n, &tl)) || !memchr(t, '?', (size_t)tl))
+		return NULL;
+	u_tried[n] = 1;
+	u_page = n;
+	*wait = 1;
+	return NULL;
+}
 
 /* a converted PDF the Gateway translated into the language asked for:
    its pages' /Translation shown, nothing asked of translategate */
@@ -516,16 +583,21 @@ int doc_tr_begin(const char *to)
 		return -1;
 	trst = calloc((size_t)npages, 1);
 	trfrom = calloc((size_t)npages, sizeof *trfrom);
-	if (!trst || !trfrom) {
+	u_tried = calloc((size_t)npages, 1);
+	if (!trst || !trfrom || !u_tried) {
 		free(trst);
 		free(trfrom);
+		free(u_tried);
 		trst = NULL;
 		trfrom = NULL;
+		u_tried = NULL;
 		ts_close(&trstore);
 		return -1;
 	}
 	trstore.under = &store;
 	tr_open = 1;
+	usrc_drop();
+	u_page = -1;
 	/* a converted PDF translated into it: its pages read again for their
 	   /Translation, the page in view first (doc_slice) */
 	tr_reread = tr_from_file() ? npages : 0;
@@ -548,8 +620,12 @@ void doc_tr_forget(void)
 	ts_close(&trstore);
 	free(trst);
 	free(trfrom);
+	free(u_tried);
 	trst = NULL;
 	trfrom = NULL;
+	u_tried = NULL;
+	usrc_drop();
+	u_page = -1;
 	tr_open = 0;
 }
 
@@ -1989,7 +2065,7 @@ static long open_done(void)
 
 int doc_pending(void)
 {
-	return opening || (doc && (done < npages || tr_reread > 0));
+	return opening || (doc && (done < npages || tr_reread > 0 || (tr_open && u_page >= 0)));
 }
 
 void doc_want(long page)
@@ -2014,6 +2090,10 @@ long doc_slice(unsigned long ms)
 		coro_switch(&main_co, &read_co);
 		running = NULL;
 		return rdone ? open_done() : -1;
+	}
+	if (rpage < 0 && tr_open && u_page >= 0 && u_page < npages) {
+		rpage = u_page;		/* (read again for its own words: doc_page_source) */
+		rdone = 0;
 	}
 	if (rpage < 0) {
 		/* the next page not yet read, from `next` on and round */
@@ -2062,6 +2142,10 @@ long doc_slice(unsigned long ms)
 			if (rt->text.s[i] == '\v')
 				rt->text.s[i] = '\r';
 		a = rt->text.s && rt->text.len > 0 ? cs_to_atari(rt->text.s, rt->text.len, CS_UTF8, &len) : NULL;
+		if (a)
+			usrc_note(n, rt->text.s, rt->text.len, a, len);
+		else if (n == u_page)
+			u_page = -1;
 	}
 	was_read = ts_have(&store, n);	/* (read again for its /Translation: counted once) */
 	if (ts_put(&store, n, a ? a : "", a ? len : 0) != 0) {

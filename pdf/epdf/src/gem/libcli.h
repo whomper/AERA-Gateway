@@ -48,6 +48,7 @@ int lib_copy(const char *from, const char *to, long base);
 int lib_busy(void);
 /* a slice of it, about ms; 1 once it has ended */
 int lib_slice(int ms);
+int lib_warm(void);		/* the session opening from the start: 1 while it opens */
 /* the status line's words while it runs ("Making it for this Atari: page
    31 of 126", "Opening from the Library", "Storing in the Library"), and
    how far */

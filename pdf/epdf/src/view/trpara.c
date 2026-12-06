@@ -80,9 +80,52 @@ static int grow(char **buf, long *cap, long need)
 	return 0;
 }
 
+/* the page's own UTF-8 for the paragraph t[a, b) (its end left off), where
+   the Atari's set lost letters (a '?' in it: Greek, Cyrillic...): from *up
+   on, the first run of u's lines that the Atari's set makes into t[a, b)
+   exactly (lines of pictures and the like passed over); *up after it.
+   NULL: none, the Atari text is sent as it is */
+static char *u_para(const char *t, long a, long b, const char *u, long un, long *up, long *ul)
+{
+	long k = 1, i, s;
+
+	if (!u || !memchr(t + a, '?', (size_t)(b - a)))
+		return NULL;
+	for (i = a; i < b; i++)
+		if (t[i] == '\r' || t[i] == '\n')
+			k++;
+	for (s = *up; s < un;) {
+		long e = s, j, al;
+		char *at;
+
+		for (j = 0; j < k && e <= un; j++) {
+			e = line_end(u, un, e);
+			if (j + 1 < k)
+				e++;
+		}
+		if (e <= un && (at = cs_to_atari(u + s, e - s, CS_UTF8, &al)) != NULL) {
+			int same = al == b - a && !memcmp(at, t + a, (size_t)al);
+
+			free(at);
+			if (same) {
+				*up = e;
+				*ul = e - s;
+				return (char *)u + s;
+			}
+		}
+		s = line_end(u, un, s) + 1;	/* (on to the next line) */
+	}
+	return NULL;
+}
+
 int tp_split(const char *t, long n, TPARA *p)
 {
-	long i = 0, cap = 0;
+	return tp_split_u(t, n, NULL, 0, p);
+}
+
+int tp_split_u(const char *t, long n, const char *src, long srclen, TPARA *p)
+{
+	long i = 0, cap = 0, up = 0;
 	int scap = 0;
 
 	memset(p, 0, sizeof *p);
@@ -124,11 +167,13 @@ int tp_split(const char *t, long n, TPARA *p)
 		{
 			/* its words in UTF-8, the soft breaks spaces, its end left off */
 			long b = i, k, ul;
-			char *u;
+			char *u, *own;
 
 			while (b > a && (t[b - 1] == '\n' || t[b - 1] == '\r'))
 				b--;
-			if (!(u = atari_to_utf8(t + a, b - a, &ul)))
+			if ((own = u_para(t, a, b, src, srclen, &up, &ul)) != NULL)
+				u = NULL;
+			else if (!(u = atari_to_utf8(t + a, b - a, &ul)))
 				goto bad;
 			if (grow(&p->utf8, &cap, p->ulen + ul + 3)) {
 				free(u);
@@ -136,8 +181,12 @@ int tp_split(const char *t, long n, TPARA *p)
 			}
 			if (p->ulen)
 				p->utf8[p->ulen++] = '\n', p->utf8[p->ulen++] = '\n';	/* (an empty line between) */
-			for (k = 0; k < ul; k++)
-				p->utf8[p->ulen++] = u[k] == '\r' ? ' ' : u[k];
+			{
+				const char *w = own ? own : u;
+
+				for (k = 0; k < ul; k++)
+					p->utf8[p->ulen++] = w[k] == '\r' || w[k] == '\n' || w[k] == '\v' ? ' ' : w[k];
+			}
 			free(u);
 		}
 	}

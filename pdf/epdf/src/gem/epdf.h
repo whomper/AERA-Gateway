@@ -57,6 +57,9 @@ const char *doc_tr_from(long n);
 /* page n's translation (Atari text; NULL with TR_SAME, TR_FAILED, TR_NOTHING) */
 int doc_tr_put(long n, int state, const char *text, long len, const char *from);
 const char *doc_page_original(long n, long *len);	/* the page as read */
+/* its words as read (UTF-8) where the store lost letters, for its translation:
+   NULL none; *wait 1 being read again (doc.c) */
+const char *doc_page_source(long n, long *len, int *wait);
 int doc_tr_from_file(void);
 const char *lang_name(const char *code);	/* epdf.c: "he" -> "Hebrew" */		/* a converted PDF translated into it: nothing to ask */
 const char *doc_tr_file_to(void);
@@ -235,12 +238,16 @@ void font_exit(void);
 /* the system's small font (6x6, the desktop's icon labels) on vdi_h and
    the text drawing told its cell (*w, *h), then the view's font back */
 void font_small(short *w, short *h);
+void font_for_dialog(void);
 void font_back(void);
 int font_gdos(void);
+int font_cells_now(void);
+void filepick_cell(short *w, short *h);
 void font_touch(void);			/* the font told to the VDI again, after a family dialog */
 void font_text(short id, short w, short h);	/* text_font, when the font or cell changed */			/* the view's font is a GDOS one */
 
 /* find.c */
 int find_dialog(char *text);		/* text: 65 bytes; 1 when Find was chosen */
+int goto_dialog(long now, long last, long *page);	/* pages 1..last: 1 and *page (from 1) when Go was chosen */
 
 #endif

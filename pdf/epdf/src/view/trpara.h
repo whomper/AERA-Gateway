@@ -26,6 +26,10 @@ typedef struct {
 
 /* text[0..n) cut up: 0, or -1 (memory). nsend 0: nothing to translate */
 int tp_split(const char *text, long n, TPARA *p);
+/* the same, with the page's text as read (UTF-8, its soft breaks CR, its
+   lines the text's): a paragraph the Atari's set lost letters of ('?':
+   Greek, Cyrillic...) is sent in its own words from it; NULL as tp_split */
+int tp_split_u(const char *text, long n, const char *src, long srclen, TPARA *p);
 /* the translation (UTF-8, the same paragraphs in the same order, an empty
    line between) put in their places: a new text in Atari characters,
    *outlen its bytes; NULL when its paragraphs don't match (or memory) */

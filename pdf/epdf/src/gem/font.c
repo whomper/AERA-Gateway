@@ -23,6 +23,8 @@ static short gdos = FS_UNLOADED;	/* GDOS fonts loaded on vdi_h */
 static char font_nm[FS_NAME] = "System font";
 static char fnt_path[180];		/* EPDF.FNT: the fonts measured once */
 static short saved_cw, saved_ch, pushed;
+static short view_cw, view_ch;		/* the view font's cell (set's) */
+static int in_dialog;			/* font_for_dialog's, till font_back */
 
 /* the system font at a cell height of 8 or 16 */
 static void sys_size(short pt, short *w, short *h)
@@ -75,8 +77,8 @@ static void set(short id, short pt)
 		if (adv > w)
 			w = adv;	/* the cell holds a whole character (EMail's) */
 	}
-	cw = w;
-	ch = h;
+	cw = view_cw = w;
+	ch = view_ch = h;
 	font_text(id, cw, ch);
 	/* a GDOS font: its runs in their cells, its Hebrew letters as it has
 	   them (decided 17 Nov 2026: FreeMono drew TOS's Hebrew codes as other
@@ -200,6 +202,14 @@ void font_sys_pop(void)
 	set(font_id, font_pt);
 }
 
+/* text_at's way (gemui.c): a GDOS font's runs in their cells, its Hebrew as
+   the font has it (text_cells_n), as the view's rows; under font_sys_push
+   the system font's text_n */
+int font_cells_now(void)
+{
+	return font_id != 1 && !pushed;
+}
+
 void font_small(short *w, short *h)
 {
 	vst_font(vdi_h, 1);
@@ -214,8 +224,32 @@ int font_gdos(void)
 	return font_id != 1;
 }
 
+/* the family's file dialog with its list in the view's font (decided 6 Dec
+   2026: the chosen font there too): the list laid out in that font's cell
+   (common's filepick_cell, weak there: other apps keep the AES's), its text
+   through text_cells_n, so a Library folder's Hebrew name is the font's own
+   letters or the system font's in their cells (4 Dec 2026: drawn as text_n
+   in a GDOS font they came out as its accented Latin letters at 0xC2-0xDC).
+   The buttons, fields and pop-ups stay the AES's. font_back() after it */
+void filepick_cell(short *w, short *h)
+{
+	if (in_dialog) {
+		*w = view_cw;
+		/* a row at least the system font's height: the slider's arrows are
+		   its characters, centred in a box a row high */
+		*h = view_ch > gl_hchar ? view_ch : gl_hchar;
+	}
+}
+
+void font_for_dialog(void)
+{
+	if (font_gdos())
+		in_dialog = 1;
+}
+
 void font_back(void)
 {
+	in_dialog = 0;
 	set(font_id, font_pt);
 }
 

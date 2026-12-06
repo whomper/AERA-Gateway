@@ -1154,7 +1154,8 @@ static void glyph_hook(void *u, long prog, int kind, const char *base, int comp,
    same place in a 68030's instruction cache (256 bytes, by its address mod
    256) as before the banded page's code came (item 3, 13 Nov 2026: whole
    pages on Falcon-4:256 2-4 % slower from the shift alone); see
-   tools/rpad.py */
+   tools/rpad.py; NOPs, not zeros, so objdump reads the code after it in step
+   (common's basereg.py and oddaccess.py) */
 #ifndef RPAD_A
 #define RPAD_A 68
 #define RPAD_B 14
@@ -1165,7 +1166,7 @@ static void glyph_hook(void *u, long prog, int kind, const char *base, int comp,
 #define RPAD_S2(n) #n
 #define RPAD_S(n) RPAD_S2(n)
 #if defined(__m68k__) || defined(__mc68000__)
-#define RPAD(n) __asm__ volatile("bra.w 1f\n\t.skip " RPAD_S(n) "\n1:")
+#define RPAD(n) __asm__ volatile("bra.w 1f\n\t.fill " RPAD_S(n) "/2,2,0x4e71\n1:")
 #else
 #define RPAD(n) ((void)0)		/* (the host's build: no 68030 cache) */
 #endif

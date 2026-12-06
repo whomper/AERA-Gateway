@@ -38,6 +38,7 @@
 #include "menu.h"
 #include "strip.h"
 #include "pics.h"
+#include "pic.h"
 #include "dspjpeg.h"
 #include "rdraw.h"
 #include "click.h"
@@ -84,6 +85,7 @@ static GWCONV gwc = { GWP_AUTO, 0, 1, GWV_STRIP, 0 };
 static char open_dir[160] = "";		/* where Open looks first (FOLDER=) */
 static int find_dir EPDOC;			/* a search runs: 1 forwards, -1 back; 0 none */
 static EPDOC_T *gw_owner;		/* the document the Gateway's conversion is of (several documents) */
+static int gw_word;			/* that conversion is a Word document's, opened from File > Open */
 static EPDOC_T *job_owner;		/* the one a print or a page edit is of */
 static void menu_states(void);
 /* a menu item's tick, its tree's own CHECKED bit: seen when its menu drops,
@@ -111,8 +113,8 @@ static int job_running(void);	/* a copy, a search or the Gateway's conversion (D
 #define END_MCTRL 2
 #endif
 
-/* the log (the guidelines' 6.5, D8: Options > Write a log and Settings'
-   tick, LOG= off at first; decided 22 Nov 2026): epdf.log beside EPDF.PRG,
+/* the log (the guidelines' 6.5, D8: Options > Write a log only since 3 Dec
+   2026, LOG= off at first; decided 22 Nov 2026): epdf.log beside EPDF.PRG,
    through common's conn.c (each line written at once, the file closed a
    second after, 256 KB rolling to epdf.old) */
 static int log_on;
@@ -265,7 +267,7 @@ static void setting(const char *name, const char *value, const char *note)
 	settings_write();
 }
 
-/* Options > Write a log, or Settings' tick: on or off, kept in LOG= */
+/* Options > Write a log: on or off, kept in LOG= */
 static void log_tick(int on)
 {
 	if (on) {
@@ -314,6 +316,9 @@ static void ed_reset(void);
 static int ed_quiet;
 
 static void pw_for(const char *path);
+static void photo_mark(const char *p);
+static int photo_tmp(const char *path);
+static void photo_gone(const char *path);
 static void pw_forget_all(void);
 static const char *pw_kept(const char *path);
 
@@ -321,6 +326,7 @@ static void open_here(const char *p)
 {
 	if (!ed_may_close())
 		return;
+	photo_mark(NULL);	/* (open_doc marks a photo again) */
 	if (!ed_quiet) {
 		ed_reset();
 		ed_forget(0);
@@ -420,10 +426,10 @@ static void wins_menu(void)
 	if (!has_menu)
 		return;
 	epdoc_set_title(epdoc_current(), doc_is_open() || doc_opening() ? doc_name() : "");
-	n = winset_menu(&wins, menu_win_items, win_text, win_listed, WIN_MENU, CMD_WIN, win_title_of, &front, &changed);
+	n = winset_menu(&wins, menu_win_items + WIN_FIXED, win_text, win_listed, WIN_MENU, CMD_WIN, win_title_of, &front, &changed);
 	for (i = 0; i < n; i++) {	/* (each its title padded: the menu as wide as a title can be) */
 		snprintf(win_pad[i], WINSET_TITLE, "%-*s", WINSET_TITLE - 1, win_text[i]);
-		menu_win_items[i].text = win_pad[i];
+		menu_win_items[WIN_FIXED + i].text = win_pad[i];
 	}
 	if (n != win_built_n) {
 		menu_rebuild();
@@ -505,11 +511,39 @@ static int new_window(void)
 
 /* a file the user opens (Open..., a drop, VA_START, the command line):
    in the window shown when it has no document, else in a new one */
+static int photo_open(const char *p, char *tmp, int n);
+static int jpeg_name(const char *p);
+
+static int word_file(const char *p);
+static void word_open(const char *p);
+
 static void open_doc(const char *p)
 {
-	if ((doc_is_open() || doc_opening()) && !new_window())
+	char tmp[200];
+	int photo;
+
+	if (word_file(p)) {	/* (a Word document: made a PDF by the Gateway) */
+		word_open(p);
 		return;
-	open_here(p);
+	}
+	photo = photo_open(p, tmp, sizeof tmp);
+
+	if (photo < 0)
+		return;
+	if ((doc_is_open() || doc_opening()) && !new_window()) {
+		if (photo)
+			pf_remove(tmp);
+		return;
+	}
+	if (photo) {	/* (the photo's page, under the photo's name) */
+		const char *b = strrchr(p, '\\');
+
+		open_here(tmp);
+		photo_mark(p);
+		doc_set_name(b ? b + 1 : p);
+		win_title();
+	} else
+		open_here(p);
 	wins_menu();
 }
 
@@ -564,7 +598,13 @@ static int close_window(EPDOC_T *d)
 	tr_stop();
 	ed_close_file();
 	ed_forget(0);
-	doc_close();
+	{
+		char was_path[200];
+
+		snprintf(was_path, sizeof was_path, "%s", doc_is_open() ? doc_path() : "");
+		doc_close();
+		photo_gone(was_path);	/* (a photo's page: never kept) */
+	}
 	winset_remove(&wins, win_handle());
 	win_close();
 	epdoc_free(d);
@@ -667,6 +707,8 @@ static void gateway_end(void)
 		gw_owner = NULL;
 
 	menus_due = 1;			/* (D19: the commands back after the conversion) */
+	if (r != 0)
+		gw_word = 0;
 	snprintf(q, sizeof q, "%d", r);
 	log_event("gateway-done", q, NULL);
 	if (r == 0 && gw_owner) {
@@ -676,10 +718,17 @@ static void gateway_end(void)
 		snprintf(src, sizeof src, "%s", gw_source());
 		epdoc_use(gw_owner);	/* (in the window of the document converted) */
 		open_here(copy);
-		if (doc_is_open() || doc_opening())
+		if (gw_word) {		/* (under the Word document's name: no original to draw from) */
+			const char *b = strrchr(src, '\\');
+
+			if (doc_is_open() || doc_opening())
+				doc_set_name(b ? b + 1 : src);
+			log_event("word-opened", b ? b + 1 : src, NULL);
+		} else if (doc_is_open() || doc_opening())
 			doc_set_original(src);	/* (its name the PDF's: the copy is EPDF's own) */
 		win_title();
 		gw_owner = NULL;
+		gw_word = 0;
 		epdoc_use(was);
 		wins_menu();
 	}
@@ -688,6 +737,49 @@ static void gateway_end(void)
 		      gw_host());
 	else if (r == -1)
 		alert(1, "[1][%.110s][ OK ]", why);
+}
+
+/* a Word document (.doc, .docx; decided 3 Dec 2026): EPDF doesn't read
+   one, the Gateway makes it an optimised PDF (pdfgate's LibreOffice), as
+   Open on the Gateway does a PDF, and the PDF opens under its name */
+static int word_file(const char *p)
+{
+	const char *e = strrchr(p, '.');
+
+	return e && !strchr(e, '\\') && (!strcasecmp(e, ".doc") || !strcasecmp(e, ".docx"));
+}
+
+static void word_open(const char *p)
+{
+	int r;
+
+	if (gw_busy()) {
+		alert(1, "[1][The Gateway is converting another document. Open this one when it is done.][ OK ]");
+		return;
+	}
+	if (!gate_host[0] && (alert(1, "[1][A Word document is made a PDF by the Gateway. Give its address in Settings.][Settings|Cancel]") != 1 ||
+			      !settings_dialog() || !gate_host[0]))
+		return;
+	if ((doc_is_open() || doc_opening()) && !new_window())
+		return;
+	if (!epovl_need(EPOVL_NET_ID))
+		return;
+	gw_set_translate(tr_on() ? tr_to() : "");
+	gw_set_thumbs(strip_on());
+	gw_set_conv(gwc.pages, gwc.photos, gwc.optimise, gwc.previews);
+	gw_set_keep(gwc.keep);
+	gw_set_password(NULL);
+	r = gw_start(p, NULL, gate_host, gate_port);
+	if (r == GW_STARTED) {
+		gw_owner = epdoc_current();
+		gw_word = 1;
+	} else if (r == GW_NO_NETWORK)
+		alert(1, "[1][The Gateway is reached through STinG, MiNTnet or MagiC-Net, and none of them is running.][ OK ]");
+	else if (r == GW_NO_MEMORY)
+		alert(1, "[3][Not enough memory to send it to the Gateway.][ OK ]");
+	menus_due = 1;
+	log_event("word", r == GW_STARTED ? "started" : "not-started", p);
+	wins_menu();
 }
 
 static void opened(void)
@@ -715,6 +807,8 @@ static struct edpaths {
 	long *lib_map, lib_npages, *lib_next, lib_nnext;
 	int lib_nins;
 	char lib_ins[4][200];
+	char photo[200];			/* opened from a JPEG on a disk: its path (the window's name, Save as...'s
+						   folder); the document is photoN.pdf beside EPDF (photo_open) */
 } *edp EPDOC;
 static char ed_title[64] EPDOC;
 static int ed_changed EPDOC;
@@ -927,8 +1021,9 @@ static void lib_save(const char *path)
 	menus_due = 1;
 }
 
-static const DL_TYPE open_types[] = { { "PDF files", "PDF" }, { "All files", "" } };
-static const FP_SPEC open_spec = { "Open a PDF", "Open", "No folder opened from yet", "EPDF", open_types, 2 };
+static const DL_TYPE open_types[] = { { "PDF/JPG/Word files", "PDF JPG JPEG DOC DOCX" }, { "PDF files", "PDF" },
+				       { "JPEG files", "JPG JPEG" }, { "Word files", "DOC DOCX" }, { "All files", "" } };
+static const FP_SPEC open_spec = { "Open a PDF or a photo", "Open", "No folder opened from yet", "EPDF", open_types, 5 };
 #define OPEN_MOST 8
 static char (*picked)[FP_PATH + FP_LONG];
 static int npicked;
@@ -957,7 +1052,9 @@ static void open_dialog(void)
 	filepick_system = settings_fsel;
 	filepick_place = lib_offer();
 	npicked = 0;
+	font_for_dialog();
 	filepick_run(&open_spec, dir, recent, took, NULL);
+	font_back();
 	filepick_place = NULL;
 	free(recent);
 	log_event("open-dialog", npicked ? "ok" : "cancel", NULL);
@@ -1026,7 +1123,9 @@ static void save_optimised(void)
 		alert(1, "[1][Not enough memory for the dialog.][ OK ]");
 		return;
 	}
+	font_for_dialog();
 	r = filepick_save(&save_spec, dir, recent, name, (int)sizeof name, full, (int)sizeof full, NULL);
+	font_back();
 	free(recent);
 	log_event("save-dialog", r ? "ok" : "cancel", filepick_system ? "system" : "family");
 	if (!r)
@@ -1124,6 +1223,105 @@ static void ed_forget(int all)
 		if (all || strcasecmp(p, doc_is_open() ? doc_path() : ""))
 			pf_remove(p);
 	}
+}
+
+/* ---------------------------------------------------------------- a photo
+   (decided 3 Dec 2026: a JPEG opens from a disk as from the Library): made a
+   one-page PDF beside the program by EConvert's picpdf.c (in epdfedit.ovl),
+   photo1.pdf to photo8.pdf, the first not open; removed when its window
+   closes, and every one at the end */
+#define PHOTO_MOST 8
+static int photo_made;
+static unsigned char photo_taken;	/* (bit k-1: photoK.pdf a window's, from its making to its window's close) */
+
+static void photo_path(char *p, size_t n, int k)
+{
+	snprintf(p, n, "%s%sphoto%d.pdf", start_dir, start_dir[0] ? "\\" : "", k);
+}
+
+/* a name that ends in .jpg or .jpeg */
+static int jpeg_name(const char *p)
+{
+	const char *dot = strrchr(p, '.');
+
+	return dot && (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg"));
+}
+
+/* the document opened from a photo at p (NULL: not from one) */
+static void photo_mark(const char *p)
+{
+	if (edp)
+		snprintf(edp->photo, sizeof edp->photo, "%s", p ? p : "");
+}
+
+/* path one of the photos' PDFs */
+static int photo_tmp(const char *path)
+{
+	char t[200];
+	int k;
+
+	for (k = 1; photo_made && k <= PHOTO_MOST; k++) {
+		photo_path(t, sizeof t, k);
+		if (!strcasecmp(t, path))
+			return k;
+	}
+	return 0;
+}
+
+/* path, if it is a photo's page, removed and its name free again */
+static void photo_gone(const char *path)
+{
+	int k = photo_tmp(path);
+
+	if (k) {
+		pf_remove(path);
+		photo_taken &= (unsigned char)~(1 << (k - 1));
+	}
+}
+
+/* p a JPEG (by its first bytes)? Then its page made in tmp: 1; 0 not a JPEG (opened as a PDF); -1 it
+   couldn't be made (said) */
+static int photo_open(const char *p, char *tmp, int n)
+{
+	unsigned char b[3];
+	long size = 0;
+	char why[80];
+	const char *e = strrchr(p, '.');
+	void *h;
+	int k;
+
+	/* a name in .pdf is read as a PDF without a look (one Fopen a document: files.py) */
+	if (e && (e[1] | 0x20) == 'p' && (e[2] | 0x20) == 'd' && (e[3] | 0x20) == 'f' && !e[4])
+		return 0;
+	h = pdf_os_open(p, &size);
+	if (!h)
+		return 0;	/* (open_here says what is wrong) */
+	k = pdf_os_read(h, 0, b, 3) == 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff;
+	pdf_os_close(h);
+	if (!k)
+		return 0;
+	for (k = 1; k <= PHOTO_MOST; k++) {
+		photo_path(tmp, (size_t)n, k);
+		if (!(photo_taken & (1 << (k - 1))) && !doc_open_anywhere(tmp))
+			break;
+	}
+	if (k > PHOTO_MOST) {
+		alert(1, "[1][EPDF shows eight photos at|most: close one first.][ OK ]");
+		return -1;
+	}
+	if (!epovl_need(EPOVL_EDIT_ID))
+		return -1;
+	photo_made = 1;
+	if (cv_picture_pdf(PIC_JPEG, p, tmp, why, sizeof why)) {
+		const char *s = strrchr(p, '\\');
+
+		log_event("photo", "failed", why);
+		alert(1, "[1][%.30s can't be shown:|%.40s.][ OK ]", s ? s + 1 : p, why);
+		return -1;
+	}
+	photo_taken |= (unsigned char)(1 << (k - 1));
+	log_event("photo", p, tmp);
+	return 1;
 }
 
 /* an edit file open (the document's changes): closed before it is removed */
@@ -1375,6 +1573,26 @@ static void insert_pdf(void)
 static const DL_TYPE sv_types[] = { { "PDF files", "PDF" }, { "All files", "" } };
 static const FP_SPEC sv_spec = { "Save the PDF as", "Save", "No folder saved to yet", "EPDF", sv_types, 2 };
 
+/* a Library document's name as a name to save under: the last part of its
+   path (UTF-8) in the Atari's set, in the order it is typed, not as it is
+   shown (doc_name(): Hebrew right to left), without ".pdf"; "" for none */
+static void lib_plain_name(char *out, size_t n)
+{
+	const char *b = strrchr(edp->lib_from, '\\');
+	char *a;
+	long al = 0;
+
+	out[0] = 0;
+	if (!edp->lib_from[0] || !b)
+		return;
+	if ((a = cs_to_atari(b + 1, (long)strlen(b + 1), CS_UTF8, &al)) != NULL) {
+		snprintf(out, n, "%.*s", (int)al, a);
+		free(a);
+		if (strlen(out) > 4 && !strcasecmp(out + strlen(out) - 4, ".pdf"))
+			out[strlen(out) - 4] = 0;
+	}
+}
+
 static int save_doc(int ask)
 {
 	static char name[FP_LONG];
@@ -1386,12 +1604,27 @@ static int save_doc(int ask)
 		return 0;
 	if (!ask && !ed_changed)
 		return 1;
+	if (!ask && (edp->photo[0] || jpeg_name(edp->lib_from)))
+		ask = 1;	/* (a photo's page: kept as a PDF of its own, the photo as it is) */
 	if (!ask && edp->lib_from[0]) {	/* (a Library document: saved there) */
 		lib_save(edp->lib_from);
 		return 1;
 	}
 	if (ask) {
 		snprintf(name, sizeof name, "%s", ed_title[0] ? ed_title : doc_name());
+		if (edp->lib_from[0]) {	/* (its Library name as typed, ".pdf" back) */
+			lib_plain_name(name, sizeof name - 4);
+			if (!jpeg_name(name))
+				strcat(name, ".pdf");
+		}
+		if (jpeg_name(name)) {	/* (a photo: "photo.pdf", the PDF beside it) */
+			char *dot = strrchr(name, '.');
+
+			if ((size_t)(dot - name) + 5 <= sizeof name)
+				strcpy(dot, ".pdf");
+		}
+		if (edp->photo[0])
+			own = edp->photo;
 		s = strrchr(own, '\\');
 		if (s && s - own < FP_PATH - 1)
 			snprintf(dir, sizeof dir, "%.*s", (int)(s - own + 1), own);
@@ -1411,12 +1644,16 @@ static int save_doc(int ask)
 				char *dot;
 
 				snprintf(t, sizeof t, "%s", ed_title[0] ? ed_title : doc_name());
-				if ((dot = strrchr(t, '.')) != NULL && !strcasecmp(dot, ".pdf"))
+				if (edp->lib_from[0])
+					lib_plain_name(t, sizeof t);
+				if ((dot = strrchr(t, '.')) != NULL && (!strcasecmp(dot, ".pdf") || jpeg_name(t)))
 					*dot = 0;
 			}
 			lib_set_save(doc_prepared() && !strcasecmp(doc_original(), doc_path()), t);
 		}
+		font_for_dialog();
 		k = (size_t)filepick_save(&sv_spec, dir, recent, name, (int)sizeof name, full, (int)sizeof full, NULL);
+		font_back();
 		filepick_place = NULL;
 		free(recent);
 		log_event("saveas-dialog", k ? "ok" : "cancel", NULL);
@@ -1590,17 +1827,17 @@ static long find_left EPDOC;			/* pages it may still look at */
    every step of a selection dragged) */
 /* what the menu tree shows (menu_states: set only when it changes); -1 not
    known (a tree just built: menu_rebuild) */
-static signed char ms_was[14] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static signed char ms_was[15] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 static signed char ms_tick = -1, ms_ztick = -1, ms_plural = -1;
 
 static void menu_states(void)
 {
-	static const short cmd[14] = { CMD_COPY, CMD_SELALL, CMD_FIND, CMD_FINDNEXT, CMD_FINDPREV, CMD_PAGES,
+	static const short cmd[15] = { CMD_COPY, CMD_SELALL, CMD_FIND, CMD_FINDNEXT, CMD_FINDPREV, CMD_PAGES,
 				       CMD_SAVEOPT, CMD_ZOOMTOGGLE, CMD_OPEN, CMD_PRINT,
-				       CMD_INSERT, CMD_SAVE, CMD_SAVEAS, CMD_DELPAGE };
+				       CMD_INSERT, CMD_SAVE, CMD_SAVEAS, CMD_DELPAGE, CMD_GOTO };
 	signed char *was = ms_was;
 	DOCVIEW *v = doc_view();
-	signed char now[14], z;
+	signed char now[15], z;
 	/* a job the user started (a copy, a search, the Gateway's conversion):
 	   the commands that would start another are greyed till it ends (D19,
 	   decided 9 Nov 2026) */
@@ -1627,6 +1864,7 @@ static void menu_states(void)
 	now[10] = v && !job && !doc_encrypted();	/* Insert PDF... */
 	now[11] = v && !job && ed_changed;	/* Save: with changes */
 	now[12] = v && !job && !doc_encrypted();	/* Save as... */
+	now[14] = v && doc_pages() > 1;		/* Go to page...: a document of more than one page */
 	{
 		/* Delete page: not the only page, nor every page selected */
 		long np = doc_pages(), sel = strip_selected(NULL, np);
@@ -1646,7 +1884,7 @@ static void menu_states(void)
 			}
 		}
 	}
-	for (i = 0; i < 14; i++)
+	for (i = 0; i < 15; i++)
 		if (now[i] != was[i]) {
 			/* an item's state is its own tree's bit, seen when its menu
 			   drops: set here, no AES call (a copy greys and ungreys ten
@@ -2415,6 +2653,15 @@ static void command(int c)
 	case CMD_LAST:
 		page_step(doc_pages());
 		break;
+	case CMD_GOTO: {		/* a page by its number: 1 to the document's last */
+		DOCVIEW *v = doc_view();
+		long p;
+
+		if (v && doc_pages() > 1 && goto_dialog(dv_page_at_top(v) + 1, doc_pages(), &p))
+			page_step(p - 1 - dv_page_at_top(v));
+		font_touch();
+		break;
+	}
 	case CMD_COPY:
 		if (doc_may_copy())	/* (its author's restriction: greyed, ^C too) */
 			copy();
@@ -2667,7 +2914,6 @@ static int settings_dialog(void)
 	tr_stop();
 
 	snprintf(to, sizeof to, "%s", tr_to());
-	settings_log = (short)log_on;
 	settings_fsel = filepick_system;
 	if (!gate_dialog_tr(gate_host, (int)sizeof gate_host, &gate_port, to, (int)sizeof to, lang_name(to),
 			    pick_language, languages_dialog, &gwc))
@@ -2688,8 +2934,6 @@ static int settings_dialog(void)
 		GW_SET("GWKEEPORIG", gwc.keep ? "1" : "0", "0", "1: Open on the Gateway's copies keep each original page (sharp zoom without the original)");
 #undef GW_SET
 	}
-	if (settings_log != log_on)
-		log_tick(settings_log);
 	if (settings_fsel != filepick_system) {	/* (a key once it is changed, 6.1) */
 		filepick_system = settings_fsel;
 		setting("SYSFSEL", filepick_system ? "1" : "0", "1: File > Save Optimised... through the system's file selector");
@@ -3034,6 +3278,7 @@ static EPDOC long rows_pic, rows_from, rows_to;	/* a picture being made: its new
 static int pic_turn;			/* pictures and pages take turns */
 static int gw_turn;			/* the Gateway's exchange and the reading take turns */
 static int lib_turn;			/* and the Library's */
+static int lib_warming;			/* the Library's session opening from the start */
 static int tr_turn;			/* and the translation */
 
 /* the reading on for a piece of the slice; 1 when a page came, whose rows
@@ -3385,6 +3630,10 @@ int main(void)
 		snprintf(m, sizeof m, "%ld %ld %ld", (long)Malloc(-1L) / 1024, (heap_st + heap_tt) / 1024, heap_use / 1024);
 		log_event("free-kb", m, NULL);
 	}
+	/* the Library's session opened from the start, in the loop's turns, so
+	   the file dialog's first look has the Library among the drives */
+	if (gate_host[0] && lib_offer())
+		lib_warming = 1;
 	/* about_ready: once, at the first timer event, and only where it has
 	   work (the 256-colour icon's pens): no turn of its own elsewhere */
 	static int about_due = 1;
@@ -3398,7 +3647,7 @@ int main(void)
 		pics_focus = doc_view() ? dv_page_at_top(doc_view()) : -1;
 		int strip_now;
 		int pending = doc_pending() || find_dir || doc_pic_busy() || pics_waiting() || cp.on || gw_busy() ||
-			      tr_busy() || ljob_on || prjob_on() || edjob_on() || lib_busy();
+			      tr_busy() || ljob_on || prjob_on() || edjob_on() || lib_busy() || lib_warming;
 		/* a document behind with reading left (several documents) */
 		EPDOC_T *behind = winset_count(&wins) > 1 ? epdoc_next_with_work(last_behind, epdoc_current()) : NULL;
 
@@ -3427,6 +3676,13 @@ int main(void)
 			? 0 : bg_timer(pending || win_ahead_due() || behind, 1000);
 		{
 			long pw = win_progress_wait();	/* the row to go once nothing has run for a while */
+
+			/* the Library's session opening: its turns wait on the network
+			   (10 ms at most), so the mouse moving doesn't slow them to one
+			   reply each 500 ms (a session took 2 s to its sixth command,
+			   4 Dec 2026, and the file dialog came before it) */
+			if (lib_warming && t > BG_PACE)
+				t = BG_PACE;
 
 			if (pw >= 0) {
 				if (!(flags & MU_TIMER) || (unsigned long)pw < t)
@@ -3550,6 +3806,9 @@ int main(void)
 						}
 					}
 				}
+			} else if (lib_warming && ((lib_turn ^= 1) || !doc_pending())) {
+				bg_begin();
+				lib_warming = lib_warm();
 			} else if (lib_busy() && (bg_may_work() || !doc_is_open()) && ((lib_turn ^= 1) || !doc_pending())) {
 				/* (with no document yet: the first may be the Library's) */
 				/* the Library's exchange (opening or storing), every other turn with the reading */
@@ -3646,6 +3905,15 @@ int main(void)
 	if (ed_origin[0])
 		doc_close();	/* (the edit file open: closed before it is removed) */
 	ed_forget(1);			/* the edit files: never kept */
+	if (photo_made) {		/* (nor the photos' pages) */
+		char t[200];
+		int k;
+
+		for (k = 1; k <= PHOTO_MOST; k++) {
+			photo_path(t, sizeof t, k);
+			pf_remove(t);
+		}
+	}
 	if (prjob_on()) {
 		/* a job still printing: stopped at its next band and the printer's
 		   workstation closed (v_clswk), which sends what the driver holds;

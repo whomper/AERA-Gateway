@@ -17,8 +17,10 @@
  *   Gateway  the Gateway's address and port, in EWeb's words (6.1, 7.4;
  *            the family's name for the page since 2 Dec 2026, Secure before)
  *
- * A row of air above Cancel and OK (the family's Settings standard, 2 Dec
- * 2026): settings_crowded, the pages' objects in it or outside the pages'
+ * The family's Settings standard (2 and 3 Dec 2026): no heading over a page
+ * (the list's bar names it), no explanations (the guide's Settings chapter
+ * has them), Write a log in the Options menu only, a row of air above Cancel
+ * and OK: settings_crowded, the pages' objects in it or outside the pages'
  * area, is logged at the first drawing ("settings-crowded N", 0 is right)
  * for the rigs.
  *
@@ -76,13 +78,10 @@ static void langs_act(SETTINGS *s, void *user)
 		tr_languages();
 }
 
-/* the log's tick, last on General (the guidelines' 6.5, D8: "Write a
-   log" in Options and in Settings; decided 22 Nov 2026): the program sets
-   it before Settings and takes it after OK */
-short settings_log;
 /* "Use the system file selector" (guidelines 5.12, decided 25 Nov 2026; off
    by default): File > Save Optimised... through the AES's selector, not the
-   family's save dialog; EPDF's General only (EConvert saves nothing) */
+   family's save dialog; EPDF's General and EConvert's (decided 3 Dec 2026:
+   EConvert's files through the family dialog too) */
 short settings_fsel;
 
 static void page_general(SETTINGS *s, short x, short y, void *user)
@@ -93,8 +92,7 @@ static void page_general(SETTINGS *s, short x, short y, void *user)
 	set_text(s, x, y, "Translate into");
 	lang_obj = set_value(s, x + 15, y, 23, lang_label, lang_act, NULL);
 	set_button(s, x + 15, set_y(s, 1), 14, "Languages...", langs_act, NULL);
-	set_tick(s, x, set_y(s, 3), "Write a log", &settings_log);
-	set_tick(s, x, set_y(s, 4), "Use the system file selector", &settings_fsel);
+	set_tick(s, x, set_y(s, 3), "Use the system file selector", &settings_fsel);
 }
 
 /* EConvert's General: Optimise for (Faster display the default: decided 17
@@ -110,7 +108,7 @@ static void page_conv(SETTINGS *s, short x, short y, void *user)
 	set_popup(s, x + 15, y, 18, optimise, 2, &optimise_edit);
 	set_tick(s, x, set_y(s, 2), "Page previews", &previews_edit);
 	set_tick(s, x, set_y(s, 3), "Keep the original pages", &keep_edit);	/* (decided 29 Nov 2026) */
-	set_tick(s, x, set_y(s, 4), "Write a log", &settings_log);
+	set_tick(s, x, set_y(s, 5), "Use the system file selector", &settings_fsel);
 }
 
 /* EPDF's Optimisation page: how Open on the Gateway has a PDF converted (decided
@@ -205,7 +203,7 @@ static int run(int with_tr, char *host, int hostcap, unsigned short *port)
 		d.title = "Settings";
 		d.pages = with_tr == 1 ? both : with_tr == 2 ? conv : secure;
 		d.npages = with_tr == 1 ? 3 : with_tr ? 2 : 1;
-		d.height = 16;		/* (the settings alone since 30 Nov 2026: their words in the guide) */
+		d.height = 14;		/* (the settings alone, no page heading: decided 3 Dec 2026; their words in the guide) */
 		d.list_w = with_tr == 1 ? 15 : 14;	/* ("Optimisation" whole: two spaces and 12 characters in a box of list_w - 1 cells) */
 		d.user = with_tr == 1 ? (void *)1 : NULL;
 		d.check = check;
@@ -276,7 +274,7 @@ void keys_dialog(void)
 {
 	static const char *const lines[] = {
 		"^O  open a PDF          ^Q  quit",
-		"^P  print",
+		"^P  print               ^U  close the window",
 		"^C  copy                ^A  select all",
 		"^F  find                ^G  find next",
 		"\x01^G find previous      ^,  settings",
@@ -288,7 +286,7 @@ void keys_dialog(void)
 		"Insert  the context menu",
 		"Esc  stops what EPDF is doing",
 		"Help  EPDF's help",
-		"^U  quit (one window)   Undo cancels a dialog"
+		"^W  the next window     Undo cancels a dialog"
 	};
 	short n = (short)(sizeof lines / sizeof lines[0]), i, x, y, w, h, ok;
 	DLGB b;

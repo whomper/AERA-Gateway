@@ -89,6 +89,9 @@ build/test_pens: tests/test_pens.c src/rovl/pens.c src/rovl/penssoft.c src/rovl/
 # the Gateway's progress by time (src/pgshare.c, pigate.c's) on made-up exchanges
 build/test_pgshare: tests/pgshare.c src/pgshare.c src/pgshare.h | build
 	$(CC) $(HCFLAGS) -Isrc -fsanitize=address,undefined -o $@ tests/pgshare.c src/pgshare.c
+# the Library's names and words (src/libname.c): Hebrew names in the order they read, typed words to UTF-8
+build/test_libname: tests/libname.c src/libname.c src/libname.h common/src/charset.c common/src/bidi.c | build
+	$(CC) $(HCFLAGS) -Isrc -Icommon/src -fsanitize=address,undefined -o $@ tests/libname.c src/libname.c common/src/charset.c common/src/bidi.c
 
 build/test_ccitt: tests/test_ccitt.c src/ccitt.c src/ccitt.h src/ccitt_tab.h | build
 	$(CC) $(HCFLAGS) -fsanitize=address,undefined -o $@ tests/test_ccitt.c src/ccitt.c
@@ -136,9 +139,10 @@ fuzz: build/fuzz_jpx build/fuzz_jbig2
 build/jb2dec: tools/jb2dec.c src/jbig2.c src/mq.c src/ccitt.c src/jbig2.h src/mq.h src/ccitt.h | build
 	$(CC) $(HCFLAGS) -fsanitize=address,undefined -o $@ tools/jb2dec.c src/jbig2.c src/mq.c src/ccitt.c
 
-test: build/pdftext_oom build/pdfedit build/zstream build/test_pgshare build/test_xe build/test_ccitt build/test_textview build/test_inf build/test_tstore build/test_docview build/test_search build/pdftext build/econvert build/test_pens build/test_trpara build/jb2dec build/jpxdec build/imgshow
+test: build/pdftext_oom build/pdfedit build/zstream build/test_pgshare build/test_libname build/test_xe build/test_ccitt build/test_textview build/test_inf build/test_tstore build/test_docview build/test_search build/pdftext build/econvert build/test_pens build/test_trpara build/jb2dec build/jpxdec build/imgshow
 	build/test_xe
 	build/test_pgshare
+	build/test_libname
 	build/test_pens
 	build/test_trpara
 	python3 tests/convtext.py
@@ -149,6 +153,8 @@ test: build/pdftext_oom build/pdfedit build/zstream build/test_pgshare build/tes
 	python3 tests/onebit.py build/onebit
 	python3 tests/glyphwise.py
 	python3 tests/rtlorder.py
+	python3 tests/hebglyph.py
+	python3 tests/pdf20.py
 	python3 tests/cidgid.py
 	python3 tests/pdfedit.py
 	python3 tests/jpg2pdf.py
@@ -170,6 +176,16 @@ test: build/pdftext_oom build/pdfedit build/zstream build/test_pgshare build/tes
 	@if [ -f build/m68000/epdf.elf ]; then python3 common/tools/appdoc_check.py build/m68000/epdf.elf; fi	# (several documents: the switched block NOBITS, its size; the Release workflow tests before it builds)
 	@if [ -f build/m68030/econvert.elf ]; then tools/nofpu.sh build/m68030/econvert.elf; fi
 	@if [ -f build/m68030ovl/render.elf ]; then tools/nofpu.sh build/m68030ovl/render.elf; fi
+	@# (no memory access at An+An*k: GCC 13 made one for a 68030 in EWeb's
+	@# QuickJS, a bus error; common's basereg.py, the family's check, 6 Dec 2026)
+	@set -- ; for f in build/m68000/epdf.elf build/m68000/epdfnet.elf build/m68000/epdfedit.elf \
+	  build/m68000/epdflib.elf build/m68000/launch.elf build/m68000/apterm.elf; do [ -f $$f ] && set -- "$$@" $$f:68000; done; \
+	for f in build/m68030/econvert.elf build/m68030/convtest.elf build/m68030ovl/render.elf; do \
+	  [ -f $$f ] && set -- "$$@" $$f:68030; done; \
+	for f in build/cf/m68000/epdf.elf build/cfnet/m68000/epdfnet.elf build/cfedit/m68000/epdfedit.elf \
+	  build/cflib/m68000/epdflib.elf build/cfec/m68030/econvert.elf build/cfovl/m68030ovl/render.elf; do \
+	  [ -f $$f ] && set -- "$$@" $$f:cfv4e; done; \
+	[ $$# = 0 ] || python3 common/tools/basereg.py "$$@"
 	@# (EPDF.PRG's overlays run on a 68000: no 68020 instruction in them, as
 	@# libgcc's division had, its bsr.l; src/gem/epovl.h)
 	@for f in build/m68000/epdfnet.elf build/m68000/epdfedit.elf; do [ -f $$f ] || continue; \
@@ -306,8 +322,8 @@ FT_OBJS = $(patsubst $(FT)/src/%.c,ft/%.o,$(filter $(FT)/src/%,$(FT_SRC))) ft/ep
 comma := ,
 FT_CV_KEEP = $(addprefix -Wl$(comma)-u$(comma),FT_Matrix_Invert FT_Get_Next_Char FT_Vector_Transform \
                FT_Outline_Get_Orientation FT_Outline_EmboldenXY FT_Get_Advances FT_Get_Advance \
-               ft_cv_pad ft_cv_pad_ro ft_cv_pad_str ft_cv_pad_data ft_cv_pad_init_ro lj_cv_pad pic_cv_pad cs_cv_pad ec_cv_pad ec_cv_pad_ro head_cv_pad ct_cv_pad \
-               dj_cv_pad ec_ab_pad ec_od_pad ec_cr_pad ec_pb_pad ec_pic_pad ec_if_pad ec_dl_pad ec_st_pad ec_tx_pad ec_tx_pad_ro ec_tx_pad_data ec_cvo_pad ec_cvo_pad_ro ec_cvo_pad_bss ec_pic_pad_ro ec_cr_pad_bss ec_cv_pad_bss ec_ec_pad ec_ec_pad_ro ec_ec_pad_data ec_ec_pad_bss ec_lc_pad ec_lc_pad_bss ec_pg_pad ec_pg_pad_ro ec_pg_pad_bss ct_cvo_pad ct_cvo_pad_ro ct_cvo_pad_bss ct_if_pad pic_cv_pad_ro ec_ab_pad_data ec_od_pad_data ec_av_pad ec_last_pad ec_last_pad_ro ec_last_pad_data rv_pic_pad rv_gif_pad rv_gif_pad_ro rv_gif_pad_str rv_lc_pad ec_ut_pad ct_ut_pad)
+               ft_cv_pad ft_cv_pad_ro ft_cv_pad_str ft_cv_pad_data ft_cv_pad_init_ro lj_cv_pad pic_cv_pad cs_cv_pad ec_cv_pad ec_cv_pad_ro head_cv_pad ct_cv_pad ct_cv_pad_ro \
+               dj_cv_pad ec_ab_pad ec_od_pad ec_cr_pad ec_pb_pad ec_pic_pad ec_if_pad ec_dl_pad ec_st_pad ec_ms_pad ct_ms_pad ec_tx_pad ec_tx_pad_ro ec_tx_pad_data ec_cvo_pad ec_cvo_pad_ro ec_cvo_pad_bss ec_pic_pad_ro ec_cr_pad_bss ec_cv_pad_bss ec_ec_pad ec_ec_pad_ro ec_ec_pad_data ec_ec_pad_bss ec_lc_pad ec_lc_pad_bss ec_pg_pad ec_pg_pad_ro ec_pg_pad_bss ct_cvo_pad ct_cvo_pad_ro ct_cvo_pad_bss ct_if_pad pic_cv_pad_ro ec_ab_pad_data ec_od_pad_data ec_av_pad ec_last_pad ec_last_pad_ro ec_last_pad_data rv_pic_pad rv_gif_pad rv_gif_pad_ro rv_gif_pad_str rv_lc_pad ec_ut_pad ct_ut_pad ec_dir_pad ec_dir_pad_ro ec_dir_pad_bss ec_gd_pad ec_pp_pad ec_pd_pad ct_pp_pad ct_pd_pad ct_lc_pad)
 FT_CV_OBJS = $(patsubst ft/autofit/autofit.o,ft/ftpad_af.o,$(patsubst ft/base/ftinit.o,ft/base/ftinit_noaf.o ft/ftpad_init.o,$(FT_OBJS)))
 build/m68030/ft/ftpad_af.o: FT_PAD = -DFT_PAD_NAME=ft_cv_pad -DFT_PAD_TEXT=68 -DFT_PAD_RO=36 -DFT_PAD_STR=18 -DFT_PAD_DATA=8
 build/m68030/ft/ftpad_init.o: FT_PAD = -DFT_PAD_NAME=ft_cv_pad_init -DFT_PAD_TEXT=0 -DFT_PAD_RO=4 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
@@ -337,7 +353,7 @@ EC_PB_PAD ?= 100
 build/m68030/ecdlpad.o: FT_PAD = -DFT_PAD_NAME=ec_dl_pad -DFT_PAD_TEXT=$(EC_DL_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 EC_DL_PAD ?= 226
 build/m68030/ecstpad.o: FT_PAD = -DFT_PAD_NAME=ec_st_pad -DFT_PAD_TEXT=$(EC_ST_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
-EC_ST_PAD ?= 136
+EC_ST_PAD ?= 154
 # and after its text.o (AERA-Atari f553f93, 19 Nov 2026: no Line-A on a
 # FireBee; text.c, offdraw.c and aboutbox.c grew), against 2.39
 build/m68030/ectxpad.o: FT_PAD = -DFT_PAD_NAME=ec_tx_pad -DFT_PAD_TEXT=$(EC_TX_PAD) -DFT_PAD_RO=$(EC_TX_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EC_TX_PAD_DATA)
@@ -354,11 +370,11 @@ EC_CV_PAD_BSS ?= 0
 # the heap zones), so gem.o and crash.o, and tos.o on, keep their places
 build/m68030/ececpad.o: FT_PAD = -DFT_PAD_NAME=ec_ec_pad -DFT_PAD_TEXT=$(EC_EC_PAD) -DFT_PAD_RO=$(EC_EC_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EC_EC_PAD_DATA) -DFT_PAD_BSS=$(EC_EC_PAD_BSS)
 build/m68030/eclcpad.o: FT_PAD = -DFT_PAD_NAME=ec_lc_pad -DFT_PAD_TEXT=$(EC_LC_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EC_LC_PAD_BSS)
-EC_EC_PAD ?= 100
-EC_EC_PAD_RO ?= 24
+EC_EC_PAD ?= 178
+EC_EC_PAD_RO ?= 100
 EC_EC_PAD_DATA ?= 248
 EC_EC_PAD_BSS ?= 184
-EC_LC_PAD ?= 174
+EC_LC_PAD ?= 112
 EC_LC_PAD_BSS ?= 0
 build/m68030/ecpgpad.o: FT_PAD = -DFT_PAD_NAME=ec_pg_pad -DFT_PAD_TEXT=$(EC_PG_PAD) -DFT_PAD_RO=$(EC_PG_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EC_PG_PAD_BSS)
 EC_PG_PAD ?= 244
@@ -382,16 +398,18 @@ RV_LC_PAD ?= 110
 build/m68030/rvgifpad.o: FT_PAD = -DFT_PAD_NAME=rv_gif_pad -DFT_PAD_TEXT=$(RV_GIF_PAD) -DFT_PAD_RO=$(RV_GIF_PAD_RO) -DFT_PAD_STR=$(RV_GIF_PAD_STR) -DFT_PAD_DATA=0
 RV_GIF_PAD ?= 166
 RV_GIF_PAD_RO ?= 64
-RV_GIF_PAD_STR ?= 246
+RV_GIF_PAD_STR ?= 250
 build/m68030/cspad.o: FT_PAD = -DFT_PAD_NAME=cs_cv_pad -DFT_PAD_TEXT=$(CS_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 CS_PAD ?= 178
 build/m68030/ecpad.o: FT_PAD = -DFT_PAD_NAME=ec_cv_pad -DFT_PAD_TEXT=$(EC_PAD) -DFT_PAD_RO=$(EC_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EC_PAD_BSS)
-EC_PAD ?= 196
+EC_PAD ?= 4
 EC_PAD_RO ?= 130
 EC_PAD_BSS ?= 174
 # CONVTEST.PRG's own, after common's nf.o: its converter code where 2.30 had it
-build/m68030/ctpad.o: FT_PAD = -DFT_PAD_NAME=ct_cv_pad -DFT_PAD_TEXT=$(CT_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68030/ctpad.o: FT_PAD = -DFT_PAD_NAME=ct_cv_pad -DFT_PAD_TEXT=$(CT_PAD) -DFT_PAD_RO=$(CT_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 CT_PAD ?= 106
+# 2.55: its tables 4 bytes on (CONVTEST's code 4 bytes shorter: common's labs)
+CT_PAD_RO ?= 4
 # CONVTEST's own after its conv.o (2.41's Faster display: +1,402 bytes)
 build/m68030/ctcvpad.o: FT_PAD = -DFT_PAD_NAME=ct_cvo_pad -DFT_PAD_TEXT=$(CT_CV_PAD) -DFT_PAD_RO=$(CT_CV_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(CT_CV_PAD_BSS)
 CT_CV_PAD ?= 88
@@ -399,7 +417,7 @@ CT_CV_PAD_RO ?= 194
 CT_CV_PAD_BSS ?= 248
 # and before its inflate_fast.o (its libc.o lost the heap zones)
 build/m68030/ctifpad.o: FT_PAD = -DFT_PAD_NAME=ct_if_pad -DFT_PAD_TEXT=$(CT_IF_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
-CT_IF_PAD ?= 80
+CT_IF_PAD ?= 72
 # after util.o (2.46: common bfc4656's sb_printf)
 build/m68030/ctutpad.o: FT_PAD = -DFT_PAD_NAME=ct_ut_pad -DFT_PAD_TEXT=$(CT_UT_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 CT_UT_PAD ?= 124
@@ -407,7 +425,7 @@ build/m68030/headpad.o: FT_PAD = -DFT_PAD_NAME=head_cv_pad -DFT_PAD_TEXT=$(HEAD_
 HEAD_PAD ?= 6
 build/m68030/ctpad.o build/m68030/headpad.o build/m68030/ecpad.o build/m68030/cspad.o build/m68030/picpad.o build/m68030/ljpad.o build/m68030/ft/ftpad_af.o build/m68030/ft/ftpad_init.o \
 build/m68030/djpad.o build/m68030/ecabpad.o build/m68030/ecodpad.o build/m68030/eccrpad.o build/m68030/ecpbpad.o build/m68030/ecpicpad.o build/m68030/ecifpad.o build/m68030/ecdlpad.o build/m68030/ecstpad.o build/m68030/ectxpad.o build/m68030/eccvpad.o build/m68030/ececpad.o build/m68030/eclcpad.o build/m68030/ecpgpad.o build/m68030/ctcvpad.o build/m68030/ctifpad.o \
-build/m68030/rvpicpad.o build/m68030/rvgifpad.o build/m68030/rvlcpad.o build/m68030/eclastpad.o build/m68030/ecavpad.o build/m68030/ecutpad.o build/m68030/ctutpad.o: src/conv/ftpad.S Makefile | build/m68030
+build/m68030/rvpicpad.o build/m68030/rvgifpad.o build/m68030/rvlcpad.o build/m68030/eclastpad.o build/m68030/ecavpad.o build/m68030/ecutpad.o build/m68030/ctutpad.o build/m68030/ecdirpad.o build/m68030/ecgdpad.o build/m68030/ecpppad.o build/m68030/ecpdpad.o build/m68030/ctpppad.o build/m68030/ctpdpad.o build/m68030/ctlcpad.o build/m68030/ecmspad.o build/m68030/ctmspad.o: src/conv/ftpad.S Makefile | build/m68030
 	@mkdir -p $(dir $@)
 	$(XCC) -m68030 $(FT_PAD) -c -o $@ $<
 build/m68030/ft/base/ftinit_noaf.o: $(FT)/src/base/ftinit.c | build/m68030
@@ -605,7 +623,7 @@ build/m68000/common/atari/libc.o: XFLAGS += -DLIBC_ZONES
 build/m68030cv/src/pdffilt.o: XFLAGS += -DSTREAM_PAD=$(STREAM_PAD)
 STREAM_PAD ?= 6
 JB2ASM = $(foreach o,$(1),$(o) $(patsubst %/src/jbig2.o,%/src/jb2t0.o,$(filter %/src/jbig2.o,$(o))))
-CV_ATARI_OBJ = $(call JB2ASM,$(patsubst %/common/src/util.o,%/common/src/util.o build/m68030/ctutpad.o,$(patsubst %/src/conv/conv.o,%/src/conv/conv.o build/m68030/ctcvpad.o,$(patsubst %/common/src/charset.o,%/common/src/charset.o build/m68030/cspad.o,$(patsubst %/common/src/pic.o,%/common/src/pic.o build/m68030/picpad.o,$(patsubst %/common/atari/dspjpeg.o,%/common/atari/dspjpeg.o build/m68030/djpad.o,$(patsubst %/jdcoefct.o,%/jdcoefct.o build/m68030/ljpad.o,$(addprefix build/m68030cv/,$(patsubst %.c,%.o,$(CV_ATARI_SRC)))))))))) build/m68030/ctifpad.o build/m68030/inflate_fast.o \
+CV_ATARI_OBJ = $(call JB2ASM,$(patsubst %/src/conv/picpdf.o,%/src/conv/picpdf.o build/m68030/ctpppad.o,$(patsubst %/src/pdfdoc.o,%/src/pdfdoc.o build/m68030/ctpdpad.o,$(patsubst %/src/pdfmeas.o,%/src/pdfmeas.o build/m68030/ctmspad.o,$(patsubst %/common/atari/libc.o,%/common/atari/libc.o build/m68030/ctlcpad.o,$(patsubst %/common/src/util.o,%/common/src/util.o build/m68030/ctutpad.o,$(patsubst %/src/conv/conv.o,%/src/conv/conv.o build/m68030/ctcvpad.o,$(patsubst %/common/src/charset.o,%/common/src/charset.o build/m68030/cspad.o,$(patsubst %/common/src/pic.o,%/common/src/pic.o build/m68030/picpad.o,$(patsubst %/common/atari/dspjpeg.o,%/common/atari/dspjpeg.o build/m68030/djpad.o,$(patsubst %/jdcoefct.o,%/jdcoefct.o build/m68030/ljpad.o,$(addprefix build/m68030cv/,$(patsubst %.c,%.o,$(CV_ATARI_SRC)))))))))))))) build/m68030/ctifpad.o build/m68030/inflate_fast.o \
                $(addprefix build/m68030/,$(FT_CV_OBJS))
 binary/CONVTEST.PRG: XCPU = -m68030 -msoft-float
 binary/CONVTEST.PRG: $(CV_ATARI_OBJ) build/m68030cv/atari/convtest.o build/m68030/crt0.o build/m68030/nf.o build/m68030/ctpad.o common/atari/link.ld | binary
@@ -697,7 +715,7 @@ binary/ROVLTEST.PRG: $(ROVLT_OBJ) build/m68000/crt0.o build/m68000/nf.o common/a
 EC_GEM_SRC = src/econv/econvert.c src/gem/gemui.c src/view/inf.c common/atari/gem.c common/atari/crash.c \
              common/ui/mbar.c common/ui/aboutbox.c common/ui/aboutline.c common/ui/alert.c common/ui/dialog.c \
              common/ui/field.c common/ui/av.c common/ui/text.c common/ui/help.c common/ui/dd.c common/ui/progbar.c common/ui/popup.c common/ui/panebar.c common/ui/iconify.c common/ui/settings.c common/ui/dlgbuild.c common/ui/tooltip.c common/ui/offdraw.c common/ui/askpass.c common/ui/eye.c \
-             common/ui/click.c common/ui/clip.c common/ui/accmem.c common/src/bidi.c common/ui/fsel.c common/ui/scrsize.c \
+             common/ui/click.c common/ui/clip.c common/ui/accmem.c common/src/bidi.c common/ui/fsel.c common/ui/filepick.c common/src/dirlist.c common/ui/scrsize.c \
              src/pdfio_tos.c src/conv/cvio_tos.c common/src/util.c common/src/futil.c $(RT_C) \
              $(BSSL_SRC) src/pigate.c src/pftime_tos.c common/src/conn.c common/src/tls_none.c src/gem/gatedlg.c \
              common/atari/net_tos.c common/atari/sting.c common/ui/scrpens.c common/src/translate.c
@@ -714,7 +732,7 @@ build/m68000ec/sting_s.o: common/atari/sting.S | build/m68000ec
 	$(XCC) -m68000 -c -o $@ $<
 build/m68000ec/crt0_ec.o: common/atari/crt0.S | build/m68000ec
 	$(XCC) -m68000 -DSTACK_SIZE=16384 -c -o $@ $<
-EC_OBJS = $(patsubst %/common/src/util.o,%/common/src/util.o build/m68030/ecutpad.o,$(EC_OBJS0))
+EC_OBJS = $(patsubst %/common/src/dirlist.o,%/common/src/dirlist.o build/m68030/ecdirpad.o,$(patsubst %/src/gem/gatedlg.o,%/src/gem/gatedlg.o build/m68030/ecgdpad.o,$(patsubst %/src/conv/picpdf.o,%/src/conv/picpdf.o build/m68030/ecpppad.o,$(patsubst %/src/pdfdoc.o,%/src/pdfdoc.o build/m68030/ecpdpad.o,$(patsubst %/src/pdfmeas.o,%/src/pdfmeas.o build/m68030/ecmspad.o,$(patsubst %/common/src/util.o,%/common/src/util.o build/m68030/ecutpad.o,$(EC_OBJS0)))))))
 EC_OBJS0 = $(patsubst %/common/ui/av.o,%/common/ui/av.o build/m68030/ecavpad.o,$(patsubst %/src/pigate.o,%/src/pigate.o build/m68030/ecpgpad.o,$(patsubst %/src/econv/econvert.o,%/src/econv/econvert.o build/m68030/ececpad.o,$(patsubst %/common/atari/libc.o,%/common/atari/libc.o build/m68030/eclcpad.o,$(patsubst %/common/ui/text.o,%/common/ui/text.o build/m68030/ectxpad.o,$(patsubst %/common/ui/dialog.o,%/common/ui/dialog.o build/m68030/ecdlpad.o,$(patsubst %/common/ui/settings.o,%/common/ui/settings.o build/m68030/ecstpad.o,$(patsubst %/common/atari/crash.o,%/common/atari/crash.o build/m68030/eccrpad.o,$(patsubst %/common/ui/progbar.o,%/common/ui/progbar.o build/m68030/ecpbpad.o,$(patsubst %/common/ui/offdraw.o,%/common/ui/offdraw.o build/m68030/ecodpad.o,$(patsubst %/common/ui/aboutbox.o,%/common/ui/aboutbox.o build/m68030/ecabpad.o,$(patsubst %.c,build/m68000ec/%.o,$(EC_GEM_SRC))))))))))))) build/m68000ec/version.o build/m68000ec/sting_s.o build/m68030/ecpad.o \
           $(call JB2ASM,$(patsubst %/src/conv/conv.o,%/src/conv/conv.o build/m68030/eccvpad.o,$(patsubst %/common/src/charset.o,%/common/src/charset.o build/m68030/cspad.o,$(patsubst %/common/src/pic.o,%/common/src/pic.o build/m68030/ecpicpad.o,$(patsubst %/jdcoefct.o,%/jdcoefct.o build/m68030/ljpad.o,$(addprefix build/m68030cv/,$(patsubst %.c,%.o,$(EC_CV_SRC)))))))) build/m68030/ecifpad.o build/m68030/inflate_fast.o \
           $(addprefix build/m68030/,$(FT_CV_OBJS))
@@ -722,16 +740,41 @@ binary/ECONVERT.PRG: XCPU = -m68000
 # the two editions' alerts (common's cpucheck.c, fbalert.c), linked last
 # and a pad at the very end (2.44: after them), so the tables, the variables
 # and the bss start at 2.43's places
-EC_LAST = build/m68000ec/common/atari/cpucheck.o build/m68000ec/src/econv/fbalert.o build/m68030/eclastpad.o
+EC_LAST = build/m68000ec/common/atari/cpucheck.o build/m68000ec/src/econv/fbalert.o build/m68030/eclastpad.o build/m68000ec/common/atari/gem_emu.o
 # after util.o (2.46: common bfc4656's sb_printf)
 build/m68030/ecutpad.o: FT_PAD = -DFT_PAD_NAME=ec_ut_pad -DFT_PAD_TEXT=$(EC_UT_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 EC_UT_PAD ?= 208
+# 2.55: after dirlist.o (Add folder... and Write to... on the family's dialog: filepick.o and dirlist.o
+# new here), gatedlg.o, picpdf.o (common's labs inline) and pdfdoc.o (the PDF 2.0 header); in CONVTEST
+# after picpdf.o, pdfdoc.o and libc.o (labs no longer linked)
+build/m68030/ecdirpad.o: FT_PAD = -DFT_PAD_NAME=ec_dir_pad -DFT_PAD_TEXT=$(EC_DIR_PAD) -DFT_PAD_RO=$(EC_DIR_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EC_DIR_PAD_BSS)
+build/m68030/ecgdpad.o: FT_PAD = -DFT_PAD_NAME=ec_gd_pad -DFT_PAD_TEXT=$(EC_GD_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68030/ecpppad.o: FT_PAD = -DFT_PAD_NAME=ec_pp_pad -DFT_PAD_TEXT=$(EC_PP_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68030/ecpdpad.o: FT_PAD = -DFT_PAD_NAME=ec_pd_pad -DFT_PAD_TEXT=$(EC_PD_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68030/ctpppad.o: FT_PAD = -DFT_PAD_NAME=ct_pp_pad -DFT_PAD_TEXT=$(CT_PP_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68030/ctpdpad.o: FT_PAD = -DFT_PAD_NAME=ct_pd_pad -DFT_PAD_TEXT=$(CT_PD_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68030/ctlcpad.o: FT_PAD = -DFT_PAD_NAME=ct_lc_pad -DFT_PAD_TEXT=$(CT_LC_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+EC_DIR_PAD ?= 198
+EC_DIR_PAD_RO ?= 184
+EC_DIR_PAD_BSS ?= 254
+EC_GD_PAD ?= 226
+EC_PP_PAD ?= 0
+EC_PD_PAD ?= 208
+CT_PP_PAD ?= 0
+CT_PD_PAD ?= 208
+CT_LC_PAD ?= 0
+# 2.58: after pdfmeas.o (pdftext.c's right-to-left glyphs), so inflate, the pictures' decoders and pic.c
+# keep their places
+build/m68030/ecmspad.o: FT_PAD = -DFT_PAD_NAME=ec_ms_pad -DFT_PAD_TEXT=$(EC_MS_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68030/ctmspad.o: FT_PAD = -DFT_PAD_NAME=ct_ms_pad -DFT_PAD_TEXT=$(CT_MS_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+EC_MS_PAD ?= 232
+CT_MS_PAD ?= 232
 build/m68030/ecavpad.o: FT_PAD = -DFT_PAD_NAME=ec_av_pad -DFT_PAD_TEXT=$(EC_AV_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 EC_AV_PAD ?= 232
 build/m68030/eclastpad.o: FT_PAD = -DFT_PAD_NAME=ec_last_pad -DFT_PAD_TEXT=$(EC_LAST_PAD) -DFT_PAD_RO=$(EC_LAST_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EC_LAST_PAD_DATA)
-EC_LAST_PAD ?= 60
+EC_LAST_PAD ?= 70
 EC_LAST_PAD_RO ?= 144
-EC_LAST_PAD_DATA ?= 232
+EC_LAST_PAD_DATA ?= 220
 binary/ECONVERT.PRG: $(EC_OBJS) $(EC_LAST) build/m68000ec/crt0_ec.o build/m68000/nf.o build/m68000ec/crash_s.o build/m68000ec/coro.o common/atari/link.ld | binary
 	$(XCC) $(XCPU) -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld -Wl,--gc-sections $(FT_CV_KEEP) \
 	  -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -Wl,-Map,build/m68030/econvert.elf.map -o build/m68030/econvert.elf \
@@ -757,7 +800,7 @@ GEM_SRC = src/gem/epdf.c src/gem/doc.c src/gem/rdraw.c common/src/ovl.c src/gem/
           src/gem/trview.c src/view/trpara.c common/src/translate.c common/ui/langs.c common/ui/panebar.c common/ui/settings.c common/ui/dlgbuild.c \
           common/ui/scrpens.c src/gem/prjob.c common/ui/print.c common/ui/filepick.c common/src/dirlist.c common/ui/fsel.c \
           src/gem/edjob.c src/pdfcopy.c src/pdfsave.c src/gem/epovl.c src/gem/epdoc.c common/ui/winset.c common/ui/askpass.c common/ui/eye.c \
-          src/gem/libcli.c common/src/repo.c common/src/ftp.c common/src/ctime.c
+          src/gem/libcli.c src/libname.c common/src/repo.c common/src/ftp.c common/src/ctime.c
 GEM_OBJ = $(patsubst %.c,build/m68000/%.o,$(GEM_SRC)) build/m68000/version.o build/m68000/sting_s.o
 build/m68000/sting_s.o: common/atari/sting.S | build/m68000
 	$(XCC) -m68000 -c -o $@ $<
@@ -791,6 +834,10 @@ build/m68030cv/src/pdftext.o: XFLAGS += -DPT_PAD_I=$(CV_PT_PAD_I) -DPT_PAD_A=$(C
 build/m68000/common/ui/dialog.o: XFLAGS += -DDLG_CPU
 # the family dialog with its Library place (filepick.h's FP_PLACES: EPDF's alone, decided 2 Dec 2026)
 build/m68000/common/ui/filepick.o: XFLAGS += -DFP_PLACES
+# EConvert's: Add folder... and Write to... on the folder dialog (decided 3 Dec 2026)
+build/m68000ec/common/ui/filepick.o: XFLAGS += -DFP_FOLDERS
+build/m68000ec/src/gem/gemui.o: XFLAGS += -DGEMUI_NO_CELLS
+build/m68000/src/conv/picpdf.o: XFLAGS += -DPICPDF_JPEG_ONLY
 build/m68000/version.o: build/m68000/version.c
 	$(XCC) $(XFLAGS) -c -o $@ $<
 # EPDF's own start: a 16 KB main stack (the reading and the pictures have
@@ -819,11 +866,12 @@ EPDF_OBJS = $(filter-out $(EP_NET_OBJ) $(EP_EDIT_OBJ) $(EP_LIB_OBJ),$(call JB2AS
 # ColdFire's takes no division helpers, which common's tos.c gives both).
 EP_NET_OBJ = $(addprefix build/m68000/,src/gem/gwopen.o src/pigate.o src/gem/trview.o src/view/trpara.o \
              common/src/translate.o common/ui/langs.o)
-EP_EDIT_OBJ = $(addprefix build/m68000/,src/gem/edjob.o src/pdfcopy.o src/pdfsave.o src/gem/prjob.o common/ui/print.o)
+EP_EDIT_OBJ = $(addprefix build/m68000/,src/gem/edjob.o src/pdfcopy.o src/pdfsave.o src/gem/prjob.o common/ui/print.o src/conv/picpdf.o)
 # epdflib.ovl (the Library, decided 1 Dec 2026; docs/LIBRARY.md): EPDF's side and common's client, loaded
 # into TT RAM where there is some (epovl.c's pf_ovl_alloc). pigate.o's option builder (pg_query) is in it
 # too, as in epdfnet.ovl: the variant is the Gateway's options
-EP_LIB_OBJ = $(addprefix build/m68000/,src/gem/libcli.o common/src/repo.o common/src/ftp.o common/src/ctime.o src/pigate.o)
+EP_LIB_OBJ = $(addprefix build/m68000/,src/gem/libcli.o src/libname.o common/src/repo.o common/src/ftp.o common/src/ctime.o src/pigate.o \
+             common/ui/busy.o)
 EP_OVL_ABI := $(shell cat VERSION $(sort $(HDRS)) | cksum | cut -d' ' -f1)UL
 EP_OVL_CPU = -m68000 -mstrict-align -fdisable-tree-bswap
 build/m68000/src/gem/epovl.o: XFLAGS += -DEP_OVL_ABI=$(EP_OVL_ABI)
@@ -888,7 +936,7 @@ EPDF_HOT = build/m68000/inflate_fast.o $(addprefix build/m68000/,$(HOT_OBJS))
 # 2.39, against 2.38: common 2fa3aa7 (Settings in turns) grew dialog.c and
 # settings.c; V and R refitted (98 -> 72, 196 -> 110); still off, the code
 # after the change inside dialog.o (6 KB) and settings.o (3 KB)
-build/m68000/eppad_a.o: FT_PAD = -DFT_PAD_NAME=ep_pad_a -DFT_PAD_TEXT=$(EP_PAD_A) -DFT_PAD_RO=$(EP_PAD_A_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EP_PAD_A_DATA)
+build/m68000/eppad_a.o: FT_PAD = -DFT_PAD_NAME=ep_pad_a -DFT_PAD_TEXT=$(EP_PAD_A) -DFT_PAD_RO=$(EP_PAD_A_RO) -DFT_PAD_STR=$(EP_PAD_A_STR) -DFT_PAD_DATA=$(EP_PAD_A_DATA)
 build/m68000/eppad_b.o: FT_PAD = -DFT_PAD_NAME=ep_pad_b -DFT_PAD_TEXT=$(EP_PAD_B) -DFT_PAD_RO=$(EP_PAD_B_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EP_PAD_B_BSS)
 build/m68000/eppad_c.o: FT_PAD = -DFT_PAD_NAME=ep_pad_c -DFT_PAD_TEXT=$(EP_PAD_C) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 build/m68000/eppad_d.o: FT_PAD = -DFT_PAD_NAME=ep_pad_d -DFT_PAD_TEXT=$(EP_PAD_D) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
@@ -910,8 +958,9 @@ build/m68000/eppad_s.o: FT_PAD = -DFT_PAD_NAME=ep_pad_s -DFT_PAD_TEXT=$(EP_PAD_S
 build/m68000/eppad_t.o: FT_PAD = -DFT_PAD_NAME=ep_pad_t -DFT_PAD_TEXT=$(EP_PAD_T) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 build/m68000/eppad_v.o: FT_PAD = -DFT_PAD_NAME=ep_pad_v -DFT_PAD_TEXT=$(EP_PAD_V) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 build/m68000/eppad_w.o: FT_PAD = -DFT_PAD_NAME=ep_pad_w -DFT_PAD_TEXT=$(EP_PAD_W) -DFT_PAD_RO=$(EP_PAD_W_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EP_PAD_W_DATA)
-# (linked last: the data's start and the bss's after what 2.43 added)
-build/m68000/eppad_u.o: FT_PAD = -DFT_PAD_NAME=ep_pad_u -DFT_PAD_TEXT=0 -DFT_PAD_RO=$(EP_PAD_U_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EP_PAD_U_DATA)
+# (linked last: the data's start and the bss's after what 2.43 added; its text, 2.56's, the rodata's
+# start after filepick.o's 6 bytes)
+build/m68000/eppad_u.o: FT_PAD = -DFT_PAD_NAME=ep_pad_u -DFT_PAD_TEXT=$(EP_PAD_U) -DFT_PAD_RO=$(EP_PAD_U_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EP_PAD_U_DATA)
 # (after menu.o: its strings grew in 2.43, the tables after it put back)
 # (2.44: after common's av.o, which grew, so text.o keeps its place)
 build/m68000/eppad_av.o: FT_PAD = -DFT_PAD_NAME=ep_pad_av -DFT_PAD_TEXT=$(EP_PAD_AV) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
@@ -921,19 +970,29 @@ build/m68000/eppad_rd.o: FT_PAD = -DFT_PAD_NAME=ep_pad_rd -DFT_PAD_TEXT=$(EP_PAD
 # after util.o (2.46: common bfc4656's sb_printf, 48 bytes more, had moved the rest)
 build/m68000/eppad_ut.o: FT_PAD = -DFT_PAD_NAME=ep_pad_ut -DFT_PAD_TEXT=$(EP_PAD_UT) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 build/m68000/eppad_ab.o: FT_PAD = -DFT_PAD_NAME=ep_pad_ab -DFT_PAD_TEXT=$(EP_PAD_AB) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
-EP_PAD_AV ?= 14
+EP_PAD_AV ?= 164
+EP_PAD_U ?= 48
 EP_PAD_AB ?= 148
 EP_PAD_RD ?= 246
 EP_PAD_RD_BSS ?= 252
 EP_PAD_UT ?= 202
-build/m68000/eppad_z.o: FT_PAD = -DFT_PAD_NAME=ep_pad_z -DFT_PAD_TEXT=0 -DFT_PAD_RO=$(EP_PAD_Z_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
-build/m68000/eppad_y.o: FT_PAD = -DFT_PAD_NAME=ep_pad_y -DFT_PAD_TEXT=0 -DFT_PAD_RO=$(EP_PAD_Y_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+# 2.55: after gatedlg.o (Settings' Languages... act), epovl.o (cv_picture_pdf's stub) and pdfdoc.o
+# (the PDF 2.0 header): each had moved what follows it off 2.54's places
+build/m68000/eppad_gd.o: FT_PAD = -DFT_PAD_NAME=ep_pad_gd -DFT_PAD_TEXT=$(EP_PAD_GD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68000/eppad_eo.o: FT_PAD = -DFT_PAD_NAME=ep_pad_eo -DFT_PAD_TEXT=$(EP_PAD_EO) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68000/eppad_pd.o: FT_PAD = -DFT_PAD_NAME=ep_pad_pd -DFT_PAD_TEXT=$(EP_PAD_PD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+EP_PAD_GD ?= 226
+EP_PAD_EO ?= 140
+EP_PAD_PD ?= 204
+build/m68000/eppad_z.o: FT_PAD = -DFT_PAD_NAME=ep_pad_z -DFT_PAD_TEXT=$(EP_PAD_Z) -DFT_PAD_RO=$(EP_PAD_Z_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
+build/m68000/eppad_y.o: FT_PAD = -DFT_PAD_NAME=ep_pad_y -DFT_PAD_TEXT=$(EP_PAD_Y) -DFT_PAD_RO=$(EP_PAD_Y_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 build/m68000/eppad_x.o: FT_PAD = -DFT_PAD_NAME=ep_pad_x -DFT_PAD_TEXT=$(EP_PAD_X) -DFT_PAD_RO=$(EP_PAD_X_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EP_PAD_X_BSS)
 EP_PAD_A ?= 108
-EP_PAD_A_RO ?= 92
-EP_PAD_A_DATA ?= 188
-EP_PAD_B ?= 96
-EP_PAD_C ?= 92
+EP_PAD_A_RO ?= 194
+EP_PAD_A_STR ?= 38
+EP_PAD_A_DATA ?= 152
+EP_PAD_B ?= 204
+EP_PAD_C ?= 158
 EP_PAD_D ?= 136
 EP_PAD_E ?= 206
 EP_PAD_E_DATA ?= 234
@@ -951,8 +1010,8 @@ EP_PAD_M ?= 148
 EP_PAD_N ?= 0
 EP_PAD_O ?= 130
 EP_PAD_P ?= 72
-EP_PAD_Q ?= 192
-EP_PAD_R ?= 64
+EP_PAD_Q ?= 232
+EP_PAD_R ?= 114
 EP_PAD_R_RO ?= 184
 EP_PAD_S ?= 52
 EP_PAD_S_RO ?= 42
@@ -964,34 +1023,37 @@ EP_PAD_W_DATA ?= 0
 EP_PAD_X ?= 166
 EP_PAD_X_RO ?= 152
 EP_PAD_X_BSS ?= 146
+EP_PAD_Y ?= 218
 EP_PAD_Y_RO ?= 178
-EP_PAD_B_RO ?= 166
-EP_PAD_Z_RO ?= 148
-EP_PAD_U_RO ?= 6
+EP_PAD_B_RO ?= 140
+EP_PAD_Z ?= 184
+EP_PAD_Z_RO ?= 160
+EP_PAD_U_RO ?= 226
 EP_PAD_U_DATA ?= 186
-EP_PAD_B_BSS ?= 124
-EP_PAD_J_BSS ?= 252
-EP_PAD_M_BSS ?= 240
+EP_PAD_B_BSS ?= 52
+EP_PAD_J_BSS ?= 64
+EP_PAD_M_BSS ?= 224
 EP_PAD_M_RO ?= 244
 build/m68000/eppad_a.o build/m68000/eppad_b.o build/m68000/eppad_c.o build/m68000/eppad_d.o \
 build/m68000/eppad_e.o build/m68000/eppad_f.o build/m68000/eppad_g.o build/m68000/eppad_h.o \
 build/m68000/eppad_i.o build/m68000/eppad_j.o build/m68000/eppad_k.o build/m68000/eppad_l.o \
 build/m68000/eppad_m.o build/m68000/eppad_n.o build/m68000/eppad_o.o \
 build/m68000/eppad_p.o build/m68000/eppad_q.o build/m68000/eppad_r.o build/m68000/eppad_s.o \
-build/m68000/eppad_t.o build/m68000/eppad_v.o build/m68000/eppad_w.o build/m68000/eppad_x.o build/m68000/eppad_y.o build/m68000/eppad_z.o build/m68000/eppad_u.o build/m68000/eppad_av.o build/m68000/eppad_ab.o build/m68000/eppad_rd.o build/m68000/eppad_ut.o: src/conv/ftpad.S Makefile | build/m68000
+build/m68000/eppad_t.o build/m68000/eppad_v.o build/m68000/eppad_w.o build/m68000/eppad_x.o build/m68000/eppad_y.o build/m68000/eppad_z.o build/m68000/eppad_u.o build/m68000/eppad_av.o build/m68000/eppad_ab.o build/m68000/eppad_rd.o build/m68000/eppad_ut.o build/m68000/eppad_gd.o build/m68000/eppad_eo.o build/m68000/eppad_pd.o: src/conv/ftpad.S Makefile | build/m68000
 	@mkdir -p $(dir $@)
 	$(XCC) -m68000 $(FT_PAD) -c -o $@ $<
-EP_KEEP = -Wl,-u,ep_pad_a -Wl,-u,ep_pad_a_data -Wl,-u,ep_pad_a_ro -Wl,-u,ep_pad_b -Wl,-u,ep_pad_c -Wl,-u,ep_pad_d -Wl,-u,ep_pad_e -Wl,-u,ep_pad_f -Wl,-u,ep_pad_g -Wl,-u,ep_pad_h -Wl,-u,ep_pad_h_ro -Wl,-u,ep_pad_i -Wl,-u,ep_pad_i_ro -Wl,-u,ep_pad_j -Wl,-u,ep_pad_k -Wl,-u,ep_pad_l -Wl,-u,ep_pad_l_data -Wl,-u,ep_pad_m -Wl,-u,ep_pad_n -Wl,-u,ep_pad_o -Wl,-u,ep_pad_p -Wl,-u,ep_pad_q -Wl,-u,ep_pad_r -Wl,-u,ep_pad_s -Wl,-u,ep_pad_s_ro -Wl,-u,ep_pad_t -Wl,-u,ep_pad_v -Wl,-u,ep_pad_w -Wl,-u,ep_pad_w_ro -Wl,-u,ep_pad_w_data -Wl,-u,ep_pad_e_data -Wl,-u,ep_pad_x -Wl,-u,ep_pad_x_ro -Wl,-u,ep_pad_r_ro -Wl,-u,ep_pad_y_ro -Wl,-u,ep_pad_m_bss -Wl,-u,ep_pad_m_ro -Wl,-u,ep_pad_x_bss -Wl,-u,ep_pad_b_ro -Wl,-u,ep_pad_z_ro -Wl,-u,ep_pad_u_ro -Wl,-u,ep_pad_u_data -Wl,-u,ep_pad_b_bss -Wl,-u,ep_pad_j_bss -Wl,-u,ep_pad_av -Wl,-u,ep_pad_ab -Wl,-u,ep_pad_rd_bss -Wl,-u,ep_pad_rd -Wl,-u,ep_pad_ut
+EP_KEEP = -Wl,-u,ep_pad_a -Wl,-u,ep_pad_a_data -Wl,-u,ep_pad_a_ro -Wl,-u,ep_pad_a_str -Wl,-u,ep_pad_b -Wl,-u,ep_pad_c -Wl,-u,ep_pad_d -Wl,-u,ep_pad_e -Wl,-u,ep_pad_f -Wl,-u,ep_pad_g -Wl,-u,ep_pad_h -Wl,-u,ep_pad_h_ro -Wl,-u,ep_pad_i -Wl,-u,ep_pad_i_ro -Wl,-u,ep_pad_j -Wl,-u,ep_pad_k -Wl,-u,ep_pad_l -Wl,-u,ep_pad_l_data -Wl,-u,ep_pad_m -Wl,-u,ep_pad_n -Wl,-u,ep_pad_o -Wl,-u,ep_pad_p -Wl,-u,ep_pad_q -Wl,-u,ep_pad_r -Wl,-u,ep_pad_s -Wl,-u,ep_pad_s_ro -Wl,-u,ep_pad_t -Wl,-u,ep_pad_v -Wl,-u,ep_pad_w -Wl,-u,ep_pad_w_ro -Wl,-u,ep_pad_w_data -Wl,-u,ep_pad_e_data -Wl,-u,ep_pad_x -Wl,-u,ep_pad_x_ro -Wl,-u,ep_pad_r_ro -Wl,-u,ep_pad_y -Wl,-u,ep_pad_y_ro -Wl,-u,ep_pad_m_bss -Wl,-u,ep_pad_m_ro -Wl,-u,ep_pad_x_bss -Wl,-u,ep_pad_b_ro -Wl,-u,ep_pad_z -Wl,-u,ep_pad_z_ro -Wl,-u,ep_pad_u -Wl,-u,ep_pad_u_ro -Wl,-u,ep_pad_u_data -Wl,-u,ep_pad_b_bss -Wl,-u,ep_pad_j_bss -Wl,-u,ep_pad_av -Wl,-u,ep_pad_ab -Wl,-u,ep_pad_rd_bss -Wl,-u,ep_pad_rd -Wl,-u,ep_pad_ut -Wl,-u,ep_pad_gd -Wl,-u,ep_pad_eo -Wl,-u,ep_pad_pd
 # what came after 2.42 (printing: 2.43) linked last, so nothing that was
 # there moves off its cache places (text, its tables, its variables)
 EPDF_LAST = \
   build/m68000/common/atari/cpucheck.o build/m68000/src/gem/fbalert.o \
-  build/m68000/common/ui/filepick.o build/m68000/common/src/dirlist.o build/m68000/common/ui/fsel.o build/m68000/eppad_u.o
+  build/m68000/common/ui/filepick.o build/m68000/common/src/dirlist.o build/m68000/common/ui/fsel.o build/m68000/eppad_u.o build/m68000/common/atari/gem_emu.o
 EPDF_ORDER0 = $(patsubst %/src/gem/epdf.o,%/src/gem/epdf.o build/m68000/eppad_b.o,$(patsubst %/common/src/conn.o,%/common/src/conn.o build/m68000/eppad_c.o,$(patsubst %/common/src/ovl.o,%/common/src/ovl.o build/m68000/eppad_d.o,$(EPDF_HOT) $(filter-out $(EPDF_HOT) $(EPDF_LAST),$(EPDF_OBJS)) $(EPDF_LAST))))
 EPDF_ORDER1 = $(patsubst %/src/gem/pics.o,%/src/gem/pics.o build/m68000/eppad_m.o,$(patsubst %/src/gem/doc.o,%/src/gem/doc.o build/m68000/eppad_j.o,$(patsubst %/src/pdfimg.o,%/src/pdfimg.o build/m68000/eppad_h.o,$(patsubst %/src/jpx.o,%/src/jpx.o build/m68000/eppad_i.o,$(EPDF_ORDER0)))))
 EPDF_ORDER2 = $(patsubst %/src/pigate.o,%/src/pigate.o build/m68000/eppad_x.o,$(patsubst %/common/ui/text.o,%/common/ui/text.o build/m68000/eppad_w.o,$(patsubst %/common/atari/gem.o,%/common/atari/gem.o build/m68000/eppad_n.o,$(patsubst %/common/ui/dialog.o,%/common/ui/dialog.o build/m68000/eppad_v.o,$(patsubst %/common/ui/textcells.o,%/common/ui/textcells.o build/m68000/eppad_o.o,$(patsubst %/common/atari/net_tos.o,%/common/atari/net_tos.o build/m68000/eppad_p.o,$(patsubst %/src/gem/font.o,%/src/gem/font.o build/m68000/eppad_q.o,$(EPDF_ORDER3))))))))
 EPDF_ORDER3 = $(patsubst %/src/gem/menu.o,%/src/gem/menu.o build/m68000/eppad_z.o,$(patsubst %/src/pdftext.o,%/src/pdftext.o build/m68000/eppad_y.o,$(patsubst %/common/ui/dlgbuild.o,%/common/ui/dlgbuild.o build/m68000/eppad_r.o,$(patsubst %/common/atari/libc.o,%/common/atari/libc.o build/m68000/eppad_t.o,$(patsubst %/common/atari/tos.o,%/common/atari/tos.o build/m68000/eppad_s.o,$(EPDF_ORDER1))))))
-EPDF_ORDER = $(patsubst %/common/src/util.o,%/common/src/util.o build/m68000/eppad_ut.o,$(EPDF_ORDER5))
+EPDF_ORDER = $(patsubst %/common/src/util.o,%/common/src/util.o build/m68000/eppad_ut.o,$(EPDF_ORDER6))
+EPDF_ORDER6 = $(patsubst %/src/gem/gatedlg.o,%/src/gem/gatedlg.o build/m68000/eppad_gd.o,$(patsubst %/src/gem/epovl.o,%/src/gem/epovl.o build/m68000/eppad_eo.o,$(patsubst %/src/pdfdoc.o,%/src/pdfdoc.o build/m68000/eppad_pd.o,$(EPDF_ORDER5))))
 EPDF_ORDER5 = $(patsubst %/src/gem/rdraw.o,%/src/gem/rdraw.o build/m68000/eppad_rd.o,$(patsubst %/src/gem/about.o,%/src/gem/about.o build/m68000/eppad_ab.o,$(EPDF_ORDER4)))
 EPDF_ORDER4 = $(patsubst %/common/ui/av.o,%/common/ui/av.o build/m68000/eppad_av.o,$(patsubst %/common/atari/crash.o,%/common/atari/crash.o build/m68000/eppad_k.o,$(patsubst %/common/ui/progbar.o,%/common/ui/progbar.o build/m68000/eppad_l.o,$(patsubst %/common/src/pic.o,%/common/src/pic.o build/m68000/eppad_g.o,$(patsubst %/common/ui/aboutbox.o,%/common/ui/aboutbox.o build/m68000/eppad_e.o,$(patsubst %/common/atari/dspjpeg.o,%/common/atari/dspjpeg.o build/m68000/eppad_f.o,$(EPDF_ORDER2)))))))
 binary/EPDF.PRG: $(EPDF_ORDER) build/m68000/crt0_epdf.o build/m68000/nf.o build/m68000/eppad_a.o build/m68000/crash_s.o build/m68000/coro.o common/atari/link.ld | binary
@@ -1003,16 +1065,16 @@ binary/EPDF.PRG: $(EPDF_ORDER) build/m68000/crt0_epdf.o build/m68000/nf.o build/
 build/m68000/epdf.elf: binary/EPDF.PRG ;
 
 # starts a program with a command line, for the rigs (atari/launch.c)
-binary/LAUNCH.PRG: build/m68000/atari/launch.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o build/m68000/crt0.o build/m68000/nf.o common/atari/link.ld | binary
+binary/LAUNCH.PRG: build/m68000/atari/launch.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o build/m68000/crt0.o build/m68000/nf.o build/m68000/common/atari/gem_emu.o common/atari/link.ld | binary
 	$(XCC) -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld -Wl,--gc-sections \
 	  -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -o build/m68000/launch.elf \
-	  build/m68000/crt0.o build/m68000/nf.o build/m68000/atari/launch.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o -lgcc
+	  build/m68000/crt0.o build/m68000/nf.o build/m68000/atari/launch.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o build/m68000/common/atari/gem_emu.o -lgcc
 	python3 common/tools/elf2tos.py build/m68000/launch.elf $@
 # a shutdown's AP_TERM sent to EPDF (tests/hatari/mint.py's "apterm")
-binary/APTERM.PRG: build/m68000/atari/apterm.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o build/m68000/crt0.o build/m68000/nf.o common/atari/link.ld | binary
+binary/APTERM.PRG: build/m68000/atari/apterm.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o build/m68000/crt0.o build/m68000/nf.o build/m68000/common/atari/gem_emu.o common/atari/link.ld | binary
 	$(XCC) -m68000 -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld -Wl,--gc-sections \
 	  -Wl,--build-id=none -Wl,-z,noexecstack -Wl,--no-warn-rwx-segments -o build/m68000/apterm.elf \
-	  build/m68000/crt0.o build/m68000/nf.o build/m68000/atari/apterm.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o -lgcc
+	  build/m68000/crt0.o build/m68000/nf.o build/m68000/atari/apterm.o build/m68000/common/atari/gem.o build/m68000/common/atari/tos.o build/m68000/common/atari/libc.o build/m68000/common/atari/gem_emu.o -lgcc
 	python3 common/tools/elf2tos.py build/m68000/apterm.elf $@
 
 # ---------------------------------------------------------------- the icons (guidelines 5.5)
@@ -1081,6 +1143,23 @@ gui-test: binary/EPDF.PRG binary/LAUNCH.PRG
 hebfont-test: binary/EPDF.PRG binary/LAUNCH.PRG
 	python3 tests/hatari/hebfont.py build/hebfont
 .PHONY: hebfont-test
+# a click on the scroll bar moves one screen (common's gem_emu.c on EmuTOS): ST:mono and Falcon:16,
+# with AERA_TOS=emutos too
+track-test: binary/EPDF.PRG binary/LAUNCH.PRG
+	python3 tests/hatari/track.py build/track
+.PHONY: track-test
+# Page > Go to page... (its range alert, Undo) on ST:mono and Falcon:16
+goto-test: binary/EPDF.PRG binary/LAUNCH.PRG
+	python3 tests/hatari/gotopage.py build/goto
+.PHONY: goto-test
+# the Library's session against a Gateway that never answers: given up and tried again under File > Open
+libwait-test: binary/EPDF.PRG binary/LAUNCH.PRG
+	python3 tests/hatari/libwait.py build/libwait
+.PHONY: libwait-test
+# a Word document opened (File > Open's Word files): made a PDF by pdfgate's LibreOffice, ST:mono
+word-test: binary/EPDF.PRG binary/LAUNCH.PRG build/econvert
+	python3 tests/hatari/word.py build/word
+.PHONY: word-test
 # the page strip (View > Page strip): ST:mono and Falcon:16, a converted PDF's previews
 strip-test: binary/EPDF.PRG binary/LAUNCH.PRG build/econvert
 	python3 tests/hatari/strip.py build/strip

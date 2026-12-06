@@ -9,6 +9,11 @@
 #include "tos.h"
 #include "gemui.h"
 #include "text.h"
+#include "textcells.h"
+
+/* EPDF's font.c (EConvert has none: its dialogs' text as before) */
+int font_cells_now(void) __attribute__((weak));
+void text_cells_n(short h, short x, short y, const char *s, long n) __attribute__((weak));
 
 short scr_w, scr_h;
 
@@ -69,7 +74,12 @@ void text_at(short x, short y, const char *s, long n, short cols, short flags)
 	vswr_mode(vdi_h, MD_TRANS);
 	vst_color(vdi_h, colour);
 	vst_effects(vdi_h, (flags & TX_DIM) ? 2 : 0);
-	text_n(vdi_h, x, y, s, n);
+#ifndef GEMUI_NO_CELLS		/* (EConvert: no font.c, its code where 2.57 had it) */
+	if (font_cells_now && font_cells_now())
+		text_cells_n(vdi_h, x, y, s, n);	/* (the file dialog's list in a GDOS font: font.c) */
+	else
+#endif
+		text_n(vdi_h, x, y, s, n);
 	vst_effects(vdi_h, 0);
 	if (flags & TX_BOLD) {
 		if (text_fx_fast(1, MD_TRANS))

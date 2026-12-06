@@ -77,7 +77,8 @@ static void translate_page(long n)
 {
 	const char *t;
 	long len, ol = 0;
-	char *orig;
+	char *orig, *src = NULL;
+	long src_len = 0;
 	TPARA p;
 	TRANSLATE tr;
 	SBUF out;
@@ -96,12 +97,27 @@ static void translate_page(long n)
 		return;
 	}
 	memcpy(orig, t, (size_t)len);	/* (the store's copy goes with its next use) */
+	{
+		/* the page's own words where the Atari's set lost letters (Greek,
+		   Cyrillic...: the store has '?' for them) */
+		long sl = 0;
+		int wait;
+		const char *s = doc_page_source(n, &sl, &wait);
+
+		if (s && (src = malloc((size_t)(sl > 0 ? sl : 1))) != NULL)
+			memcpy(src, s, (size_t)sl);
+		else
+			sl = 0;
+		src_len = sl;
+	}
 	tp_turn = tp_idle;
-	if (tp_split(orig, len, &p) != 0) {
+	if (tp_split_u(orig, len, src, src_len, &p) != 0) {
+		free(src);
 		free(orig);
 		job_state = TR_FAILED;
 		return;
 	}
+	free(src);			/* (its words are in p.utf8 now) */
 	if (p.nsend == 0) {
 		tp_free(&p);
 		free(orig);
@@ -215,8 +231,14 @@ static long next_page(void)
 	for (i = 0; i < np; i++) {
 		long n = (top + i) % np;
 
-		if (doc_tr_state(n) == TR_NONE && doc_page_len(n) >= 0)
-			return n;
+		if (doc_tr_state(n) == TR_NONE && doc_page_len(n) >= 0) {
+			long sl;
+			int wait;
+
+			/* (one whose own words are being read again: when they come) */
+			doc_page_source(n, &sl, &wait);
+			return wait ? -1 : n;
+		}
 	}
 	return -1;
 }

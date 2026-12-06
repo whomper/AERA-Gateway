@@ -74,8 +74,9 @@ int pdf_open_hook(PDOC *d, const char *path, int (*stop)(void *ctx), void *ctx)
 	d->cur = &d->doc_a;
 	n = pdf_rd(d, 0, head, sizeof head);
 	for (i = 0; i + 8 < n; i++)
-		if (memcmp(head + i, "%PDF-1.", 7) == 0) {
-			d->ver = head[i + 7] - '0';
+		/* "%PDF-1.x" or "%PDF-2.0" (ISO 32000-2): the version only for the log, 1.x as x, 2.x as 1x */
+		if (memcmp(head + i, "%PDF-", 5) == 0 && (head[i + 5] == '1' || head[i + 5] == '2') && head[i + 6] == '.') {
+			d->ver = (head[i + 5] - '1') * 10 + head[i + 7] - '0';
 			break;
 		}
 	if (i + 8 >= n) {
