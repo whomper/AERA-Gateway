@@ -301,6 +301,14 @@ static long encode(uint32_t ms, double thresh, int first)
 	return n;
 }
 
+/* the lighter first (the sum of the guns; equal: the bytes, so the order is fixed) */
+static int lighter_first(const void *a, const void *b)
+{
+	const uint8_t *p = a, *q = b;
+	int d = (q[0] + q[1] + q[2]) - (p[0] + p[1] + p[2]);
+	return d ? d : memcmp(p, q, 3);
+}
+
 int main(int argc, char **argv)
 {
 	int i, x, y, first = 1;
@@ -364,11 +372,24 @@ int main(int argc, char **argv)
 				   set: TOS's VDI shows hardware register 255 as its
 				   pen 1. The median cut has the other 63) */
 				int last = fmt == F_F6 || fmt == F_C8;
-				npal -= last;
+				/* (st4: the first pen white and the last black,
+				   the screen's pens 0 and 1, which the strip under
+				   the picture is drawn in, black and white (decided
+				   6 Dec 2026); the median cut has the other 14. st2
+				   can't spare two of its 4: the lightest first and
+				   the darkest last) */
+				int bw = fmt == F_ST4;
+				npal -= last + 2 * bw;
 				median_cut(in, (long)W * H);
-				npal += last;
-				if (last)
+				npal += last + 2 * bw;
+				if (bw) {
+					memmove(pal[1], pal[0], (size_t)(npal - 2) * 3);
+					pal[0][0] = pal[0][1] = pal[0][2] = 255;
+				}
+				if (last || bw)
 					pal[npal - 1][0] = pal[npal - 1][1] = pal[npal - 1][2] = 0;
+				if (fmt == F_ST2)
+					qsort(pal, (size_t)npal, 3, lighter_first);
 			}
 			make_lut();
 			put16(b, fmt == F_F6 || fmt == F_C8 ? 192 : 0);
