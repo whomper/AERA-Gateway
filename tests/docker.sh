@@ -18,6 +18,7 @@
 # On a spare computer with Docker and nothing on the services' ports: the
 # containers are privileged (systemd).
 set -euo pipefail
+# (a grep that reads the whole log: grep -q would end docker logs early, and pipefail fail it)
 cd "$(dirname "$0")/.."
 IMAGE=${1:-}
 NAME=aera-gateway-test
@@ -148,12 +149,12 @@ docker exec "$NAME" ps -o user=,args= -C python3,python | grep -E '^root .*/opt/
   && fail "a service runs as root"
 ok "each service as its own user"
 
-! docker logs "$NAME" 2>&1 | grep -q -e Wilhelmina -e Fennimore || fail "a key or a password is in the log"
+! docker logs "$NAME" 2>&1 | grep -c -e Wilhelmina -e Fennimore >/dev/null || fail "a key or a password is in the log"
 docker exec "$NAME" grep -q "^CLAUDE_SESSION_KEY=sk-test-Wilhelmina$" /etc/claude-st/claude-st.env \
   || fail "the session key wasn't kept"
 docker exec "$NAME" stat -c '%a %U:%G' /data/claude-st/etc/claude-st.env | grep -q "^640 root:claude-st$" \
   || fail "ClaudeST's settings are open to others"
-docker logs "$NAME" 2>&1 | grep -q "translategate: local de>en 200" || fail "the services' log isn't the container's"
+docker logs "$NAME" 2>&1 | grep -c "translategate: local de>en 200" >/dev/null || fail "the services' log isn't the container's"
 ok "ClaudeST's key kept in /data, never in the log; the journal in docker logs"
 
 echo "== the same settings, installed for real by aera-gateway on Debian trixie: the two are the same"
@@ -222,6 +223,6 @@ ok "the same settings aren't installed again"
 
 docker stop -t 30 "$NAME" >/dev/null
 # (systemd halts: every service stopped, then "Halting system."; in a container it says so with 130)
-docker logs "$NAME" 2>&1 | grep -q "Halting system" || fail "it didn't stop cleanly"
+docker logs "$NAME" 2>&1 | grep -c "Halting system" >/dev/null || fail "it didn't stop cleanly"
 ok "stopped cleanly"
 echo "All good."
