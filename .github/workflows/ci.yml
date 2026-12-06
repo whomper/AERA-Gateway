@@ -34,6 +34,10 @@ jobs:
         run: python -m pyflakes gateway/*.py gateway/aera-gateway
       - name: The gateways, aeragate and the installer
         run: python -m unittest discover -s gateway -p 'test_*.py' -v
+      - name: videogate with real ffmpeg and aeravid built from its source (EVideo's test, 30 checks)
+        run: |
+          cc -O2 -Wall -Werror -o "$RUNNER_TEMP/aeravid" gateway/aeravid.c
+          python3 gateway/test_videogate.py "$RUNNER_TEMP/aeravid"
       - name: pdfgate with the real aerapdf this release carries (its password answers, and a JPEG in the Library)
         if: matrix.python == '3.12'
         run: |

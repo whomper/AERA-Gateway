@@ -809,6 +809,73 @@ running updategate
 [ ! -e /etc/systemd/system/updategate.service ] || fail "remove update left its unit"
 ok "update"
 
+echo "== video: videogate (EVideo's videos), aeravid built here, yt-dlp and Deno fetched, their daily update"
+"$GW/aera-gateway" install video --allow 127.0.0.1 --allow-local > "$W/video.out" 2>&1 || \
+  { cat "$W/video.out"; fail "install video"; }
+running videogate
+listens 8780
+unit_has videogate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/videogate.py --port 8780 --allow 127.0.0.1 --allow-local --aeravid /opt/videogate/bin/aeravid$"
+unit_has videogate "^User=videogate"
+unit_has videogate "^Environment=PATH=/opt/videogate/bin:"
+command -v ffmpeg >/dev/null || fail "install video didn't put ffmpeg in"
+for f in aeravid yt-dlp; do [ -x /opt/videogate/bin/$f ] || fail "no $f in /opt/videogate/bin"; done
+case $(uname -m) in aarch64|x86_64) [ -x /opt/videogate/bin/deno ] || fail "no Deno in /opt/videogate/bin";; esac
+[ "$(stat -c %U /opt/videogate/bin /opt/videogate/bin/yt-dlp | sort -u)" = videogate-update ] || \
+  fail "yt-dlp's folder isn't its updater's"
+/opt/videogate/bin/yt-dlp --version > /dev/null || fail "yt-dlp doesn't run"
+systemctl is-enabled --quiet videogate-update.timer || fail "the daily update isn't on"
+systemctl start videogate-update.service || { journalctl -u videogate-update -n 20 --no-pager; fail "the update failed"; }
+/opt/videogate/bin/yt-dlp --version > /dev/null || fail "yt-dlp doesn't run after its update"
+! su -s /bin/sh videogate-update -c "touch /opt/aera-gateway/x" 2>/dev/null || fail "the updater may write elsewhere"
+mkdir -p "$W/Wilhelmina"
+ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 4 -pix_fmt yuv420p "$W/Wilhelmina/v.mp4"
+(cd "$W" && exec python3 -m http.server 8790 --bind 127.0.0.1 > /dev/null 2>&1) &
+site=$!
+sleep 1
+python3 - <<'PY'
+import socket, struct
+from urllib.parse import quote
+def ask(path, most=1 << 20):
+    s = socket.create_connection(("127.0.0.1", 8780), timeout=120)
+    s.sendall(b"GET %s HTTP/1.0\r\n\r\n" % path.encode())
+    out = b""
+    while len(out) < most:
+        b = s.recv(65536)
+        if not b:
+            break
+        out += b
+    s.close()
+    return out
+r = ask("/version")
+assert b"\r\n\r\nvideogate " in r and not r.rstrip().endswith(b"yt-dlp none"), r
+url = quote("http://127.0.0.1:8790/Wilhelmina/v.mp4", safe="")
+head, _, body = ask("/info?url=" + url).partition(b"\r\n\r\n")
+assert head.startswith(b"HTTP/1.0 200") and b"width\t320" in body, (head, body)
+head, _, body = ask("/play?url=%s&fmt=mono&w=320&h=200&fps=1250&snd=none" % url).partition(b"\r\n\r\n")
+assert head.startswith(b"HTTP/1.0 200") and b"application/x-aera-video" in head, head
+kinds, i = [], 0
+while i + 8 <= len(body):
+    t, fl, z, n = struct.unpack(">BBHL", body[i:i + 8])
+    kinds.append(chr(t))
+    i += 8 + n
+assert kinds[0] == "H" and "V" in kinds and kinds[-1] == "E", kinds[:5] + kinds[-3:]
+head, _, body = ask("/play?url=%s&fmt=mono&w=320&h=200&fps=1250&snd=none" % quote("file:///etc/passwd", safe="")).partition(b"\r\n\r\n")
+assert head.startswith(b"HTTP/1.0 400") and body.startswith(b"videogate: "), (head, body)
+print("ok: /version with yt-dlp's, /info and a video played by yt-dlp, ffmpeg and aeravid, a refusal")
+PY
+kill $site
+sleep 1
+! journalctl -u videogate --no-pager | grep -qi "wilhelmina" || fail "a video's path is in the journal"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with video"; }
+unit_has videogate "videogate.py --port 8780 --allow 127.0.0.1 --allow-local --aeravid /opt/videogate/bin/aeravid$"
+! grep -q "Downloading yt-dlp\|Installing gcc, to build aeravid" "$W/update.out" || fail "an update fetched or built again"
+running videogate
+"$GW/aera-gateway" remove video
+[ ! -e /etc/systemd/system/videogate.service ] && [ ! -e /etc/systemd/system/videogate-update.timer ] && \
+  [ ! -e /opt/videogate ] || fail "remove video left its unit, its timer or its tools"
+! id videogate-update > /dev/null 2>&1 || fail "remove video left the updater's user"
+ok "video"
+
 echo "== Spotify, as 1.61 and 1.62 left it: an update removes it (decided 28 Nov 2026)"
 useradd --system --no-create-home --shell /usr/sbin/nologin spotgate
 mkdir -p /opt/spotgate /var/lib/spotgate

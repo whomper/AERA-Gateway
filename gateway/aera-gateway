@@ -59,7 +59,7 @@ UNITS = "/etc/systemd/system"
 OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put them
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
-         "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py")
+         "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 
@@ -1795,6 +1795,216 @@ class Radio(Gateway):
             "Check it from any browser on your network: http://%s:%s/version" % (ip, ns.port)])
 
 
+class Video(Gateway):
+    """videogate: videos for EVideo, each frame in the Atari's own form
+    (EVideo's video/: videogate.py, aeravid.c, tools/sync-video.sh;
+    decided 5 Dec 2026, port 8780). yt-dlp finds a video's streams, ffmpeg
+    decodes them, aeravid (built here from aeravid.c) makes the frames.
+    yt-dlp is its standalone build and Deno its JavaScript (for YouTube),
+    both in BIN, checked against their makers' sums when installed and kept
+    current by a daily timer as a user of their own, with no Gateway release
+    (decided 5 Dec 2026)"""
+    key, name, script = "video", "videogate", "videogate.py"
+    title = "Video for EVideo on the Atari (frames in the Atari's own form)"
+    removed = "videogate removed."
+    packages = ("ffmpeg",)
+    state = True                            # (yt-dlp's and Deno's caches: HOME there)
+    DIR = "/opt/videogate"
+    BIN = DIR + "/bin"
+    SRC = os.path.join(HERE, "aeravid.c")
+    UPDATER = "videogate-update"            # the user that keeps yt-dlp and Deno current
+    YTDLP = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
+    DENO = "https://github.com/denoland/deno/releases/latest/download/"
+    built = None
+
+    def options(self, ap):
+        super().options(ap)
+        ap.add_argument("--port", type=int, help="the port on the Gateway (8780 is the default)")
+        ap.add_argument("--allow-local", action="store_true", default=None,
+                        help="also play videos on the home network")
+        ap.add_argument("--no-allow-local", dest="allow_local", action="store_false")
+        ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every request")
+        ap.add_argument("--no-verbose", dest="verbose", action="store_false")
+
+    def apply(self, ns, o):
+        super().apply(ns, o)
+        for k in ("port", "allow_local", "verbose"):
+            if getattr(o, k) is not None:
+                setattr(ns, k, getattr(o, k))
+
+    def args(self, ns):
+        out = ["--port", str(ns.port)] + super().args(ns)
+        out += ["--allow-local"] if ns.allow_local else []
+        out += ["--aeravid", self.BIN + "/aeravid"]
+        out += self.kept(ns, "ffmpeg", "jobs", "memory_mb", "timeout")
+        out += ["-v"] if ns.verbose else []
+        return out + ns.extra
+
+    def ports(self, ns):
+        return [str(ns.port)]
+
+    def check(self, ns):
+        if not os.path.isfile(self.SRC):
+            raise Failed("This copy has no aeravid.c (EVideo's encoder): tools/sync-video.sh brings it.")
+
+    def names(self, pi):
+        """(yt-dlp's file, Deno's zip or None) for this Pi"""
+        arch = pi.out("uname", "-m").strip()
+        if arch in ("aarch64", "arm64"):
+            return "yt-dlp_linux_aarch64", "deno-aarch64-unknown-linux-gnu.zip"
+        if arch in ("armv7l", "armv6l"):
+            return "yt-dlp_linux_armv7l", None      # (Deno has no 32-bit ARM build)
+        if arch == "x86_64":
+            return "yt-dlp_linux", "deno-x86_64-unknown-linux-gnu.zip"
+        raise Failed("videogate needs an ARM or x86_64 Linux: uname -m says %s." % arch)
+
+    def download(self, url, sums_url, name, dest):
+        """url into dest, refused unless its SHA-256 is the one sums_url
+        gives for name (the makers' own list, over HTTPS with its
+        certificate checked)"""
+        import ssl
+        import urllib.request
+        ctx = ssl.create_default_context()
+
+        def get(u):
+            with urllib.request.urlopen(u, timeout=120, context=ctx) as r:
+                return r.read()
+        sums = get(sums_url).decode("utf-8", "replace")
+        want = None
+        for line in sums.splitlines():
+            w = line.split()
+            if len(w) == 1 and re.fullmatch(r"[0-9a-f]{64}", w[0]):
+                want = w[0]                 # (a .sha256sum of one file)
+            elif len(w) >= 2 and w[-1].lstrip("*") == name and re.fullmatch(r"[0-9a-fA-F]{64}", w[0]):
+                want = w[0].lower()
+                break
+        if not want:
+            raise Failed("%s isn't in %s" % (name, sums_url))
+        data = get(url)
+        if hashlib.sha256(data).hexdigest() != want:
+            raise Failed("%s didn't match its maker's sum: not installed" % name)
+        with open(dest, "wb") as f:
+            f.write(data)
+
+    def fetch_tools(self, pi):
+        """yt-dlp, and Deno where there is a build for this Pi, into BIN (once:
+        the timer keeps them current after)"""
+        yt, deno = self.names(pi)
+        pi.makedirs(self.BIN)
+        if not pi.exists(self.BIN + "/yt-dlp"):
+            heading("Downloading yt-dlp (%s)" % yt)
+            tmp = pi.path(self.BIN + "/yt-dlp.part")
+            self.download(self.YTDLP + yt, self.YTDLP + "SHA2-256SUMS", yt, tmp)
+            os.chmod(tmp, 0o755)
+            os.replace(tmp, pi.path(self.BIN + "/yt-dlp"))
+        if deno and not pi.exists(self.BIN + "/deno"):
+            heading("Downloading Deno, yt-dlp's JavaScript for YouTube (%s)" % deno)
+            import zipfile
+            tmp = pi.path(self.BIN + "/deno.zip")
+            self.download(self.DENO + deno, self.DENO + deno + ".sha256sum", deno, tmp)
+            try:
+                with zipfile.ZipFile(tmp) as z:
+                    with z.open("deno") as src, open(pi.path(self.BIN + "/deno.part"), "wb") as dst:
+                        shutil.copyfileobj(src, dst)
+            finally:
+                os.remove(tmp)
+            os.chmod(pi.path(self.BIN + "/deno.part"), 0o755)
+            os.replace(pi.path(self.BIN + "/deno.part"), pi.path(self.BIN + "/deno"))
+        elif not deno:
+            say("No Deno for this Pi's 32-bit system: some YouTube videos may not play (a 64-bit "
+                "Raspberry Pi OS has it).")
+
+    def src_sum(self):
+        with open(self.SRC, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+
+    def prepare(self, pi, ns):
+        """aeravid built from aeravid.c (unless the one there is from the same
+        source), and yt-dlp and Deno fetched if they aren't there"""
+        self.built = None
+        self.source = self.src_sum()
+        if not (pi.exists(self.BIN + "/aeravid") and (pi.read(self.DIR + "/BUILT") or "").strip() == self.source):
+            if not pi.which("cc"):
+                heading("Installing gcc, to build aeravid (EVideo's encoder)")
+                pi.run("apt-get", "update", "-qq")
+                pi.run("apt-get", "install", "-y", "-qq", "gcc")
+            tmp = tempfile.mkdtemp(prefix="aeravid-")
+            out = os.path.join(tmp, "aeravid")
+            if pi.run("cc", "-O2", "-o", out, self.SRC, check=False).returncode != 0 or not os.path.isfile(out):
+                shutil.rmtree(tmp, ignore_errors=True)
+                raise Failed("aeravid didn't build (see above): videogate isn't installed.")
+            self.built = tmp
+        self.fetch_tools(pi)
+
+    def update_units(self):
+        """(the daily job, its timer): yt-dlp -U and deno upgrade as their own
+        user, who may write BIN and nothing else; a failed update keeps the
+        file that was there"""
+        service = "\n".join([
+            "[Unit]", "Description=yt-dlp and Deno for videogate, kept current (decided 5 Dec 2026)",
+            "After=network-online.target", "Wants=network-online.target", "",
+            "[Service]", "Type=oneshot", "User=" + self.UPDATER,
+            "Environment=HOME=%S/" + self.UPDATER, "StateDirectory=" + self.UPDATER,
+            "ExecStart=/bin/sh -c '%s/yt-dlp -U; [ ! -x %s/deno ] || %s/deno upgrade -q; true'"
+            % (self.BIN, self.BIN, self.BIN),
+            "ReadWritePaths=" + self.BIN, "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes",
+            "PrivateTmp=yes", "TimeoutStartSec=900", ""])
+        timer = "\n".join([
+            "[Unit]", "Description=yt-dlp and Deno for videogate, once a day", "",
+            "[Timer]", "OnCalendar=daily", "RandomizedDelaySec=2h", "Persistent=true", "",
+            "[Install]", "WantedBy=timers.target", ""])
+        return service, timer
+
+    def before_start(self, pi):
+        if not pi.ok("id", self.UPDATER):
+            pi.run("useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell",
+                   "/usr/sbin/nologin", self.UPDATER)
+        if self.built:
+            try:
+                pi.copy(os.path.join(self.built, "aeravid"), self.BIN + "/aeravid", 0o755)
+                pi.write(self.DIR + "/BUILT", self.source + "\n")
+            finally:
+                shutil.rmtree(self.built, ignore_errors=True)
+                self.built = None
+        pi.run("chown", self.UPDATER, pi.path(self.BIN))
+        for f in ("yt-dlp", "deno"):
+            if pi.exists(self.BIN + "/" + f):
+                pi.run("chown", self.UPDATER, pi.path(self.BIN + "/" + f))
+        service, timer = self.update_units()
+        pi.write(unit_path(self.UPDATER), service)
+        pi.write(unit_path(self.UPDATER).replace(".service", ".timer"), timer)
+        pi.run("systemctl", "daemon-reload")
+        pi.run("systemctl", "enable", "--now", self.UPDATER + ".timer", out="hide")
+
+    def unit(self, ns, keep):
+        # (yt-dlp finds Deno on the PATH; ffmpeg and aeravid, two streams at once)
+        text = super().unit(ns, keep)
+        text = text.replace("StateDirectory=videogate", "StateDirectory=videogate\nEnvironment=HOME=/var/lib/videogate\n"
+                            "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin" % self.BIN, 1)
+        return text.replace("Restart=always", "MemoryMax=1024M\nRestart=always", 1)
+
+    def after_remove(self, pi):
+        pi.run("systemctl", "disable", "--now", self.UPDATER + ".timer", check=False, out="hide", errors=False)
+        pi.remove(unit_path(self.UPDATER))
+        pi.remove(unit_path(self.UPDATER).replace(".service", ".timer"))
+        pi.run("systemctl", "daemon-reload")
+        pi.rmtree(self.DIR)
+        if pi.ok("id", self.UPDATER):
+            pi.run("userdel", self.UPDATER, check=False, out="hide", errors=False)
+
+    def describe(self, ns):
+        return "videos at home %s" % ("allowed" if ns.allow_local else "refused")
+
+    def tell(self, ns, ip):
+        return "\n".join([
+            "",
+            "videogate is running. In EVideo on the Atari, Options > Settings... > Gateway:",
+            "   Address:     %s" % ip,
+            "   Port:        %s" % ns.port,
+            "",
+            "Check it from any browser on your network: http://%s:%s/version" % (ip, ns.port)])
+
+
 class Update(Gateway):
     """updategate: GitHub for EUpdate on an Atari without a Direct
     connection (an ST), its HTTPS made here and only to GitHub's hosts
@@ -2007,7 +2217,7 @@ class Dash(Gateway):
 
 
 DASH = Dash()
-GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), DASH]
+GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), DASH]
 
 
 def put_files(pi, src):
@@ -2050,7 +2260,8 @@ def need_packages(pi, gw):
         need.append("ffmpeg")
     if need:
         if "ffmpeg" in need:
-            heading("Installing ffmpeg, for the stations that don't send MP3")
+            heading("Installing ffmpeg, for the videos" if gw.key == "video" else
+                    "Installing ffmpeg, for the stations that don't send MP3")
         pi.run("apt-get", "update", "-qq")
         pi.run("apt-get", "install", "-y", "-qq", *need)
 
@@ -2403,6 +2614,7 @@ NAMES = {"email": "mail", "emailgate": "mail", "cal": "dav", "ecal": "dav", "eco
          "epdf": "pdf", "econvert": "pdf", "pdfgate": "pdf",
          "translation": "translate", "translategate": "translate",
          "eplay": "radio", "radiogate": "radio", "eupdate": "update", "updategate": "update",
+         "evideo": "video", "videogate": "video",
          "dashboard": "dash", "dashgate": "dash"}
 
 

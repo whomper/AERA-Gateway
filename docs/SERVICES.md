@@ -27,6 +27,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 - [translate: translation for the apps](#translate-translation-for-the-apps)
 - [radio: EPlay](#radio-eplay)
 - [update: EUpdate](#update-eupdate)
+- [video: EVideo](#video-evideo)
 - [claude: ClaudeST](#claude-claudest)
 - [dash: the dashboard](#dash-the-dashboard)
 
@@ -40,7 +41,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `translate` | EMail, EWeb, EPDF         | 8480; a local socket             | nothing: a local engine translates              |
 | `radio`     | EPlay                     | 8580                             | HTTP and HTTPS to radio stations; radio-browser.info for logos |
 | `update`    | EUpdate                   | 8680                             | HTTPS to GitHub alone                           |
-| `video`     | EVideo (to come)          | 8780, reserved (decided 5 Dec 2026) | not yet: EVideo's service, yt-dlp and ffmpeg    |
+| `video`     | EVideo                    | 8780                             | HTTP and HTTPS to video sites, through yt-dlp   |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
@@ -1195,6 +1196,85 @@ Accept-Encoding: gzip
   (no answer in 60 s).
 - `GET / HTTP/1.1` (not proxy form) answers
   `updategate 1.1 is running. Put this address in EUpdate's Gateway setting.`
+
+## video: EVideo
+
+Videos for EVideo, any Atari: a video's address (YouTube, any site yt-dlp
+knows, or a plain MP4 link) in, its picture out in the Atari screen's own
+form, ready to copy.
+
+- **Program:** `gateway/videogate.py` and its encoder `gateway/aeravid.c`,
+  EVideo's own (its `video/`), copied by `tools/sync-video.sh` at the EVideo
+  commit in `gateway/EVIDEO`, with EVideo's test, `gateway/test_videogate.py`
+  (CI runs it with real ffmpeg and aeravid built from the source). EVideo
+  owns the protocol: its `docs/DESIGN.md`, section 3, and videogate's
+  docstring.
+- **Port:** 8780 (decided 5 Dec 2026).
+
+### Install
+
+```
+sudo aera-gateway install video [--allow ATARI_IP]
+```
+
+| Option | What it does |
+|---|---|
+| `--port N` | another port (8780 by default) |
+| `--allow-local` / `--no-allow-local` | also play videos on the home network |
+| `-v` / `--no-verbose` | log every request |
+
+What it puts on the Pi (decided 5 Dec 2026):
+
+- **ffmpeg**, if it is missing, to decode the videos.
+- **aeravid**, built here from `aeravid.c` with the C compiler (gcc,
+  installed if missing), in `/opt/videogate/bin`; an update builds it again
+  only when `aeravid.c` has changed.
+- **yt-dlp**, its makers' standalone build for the Pi (`yt-dlp_linux_aarch64`,
+  `yt-dlp_linux_armv7l` on a 32-bit system), and **Deno**, the JavaScript
+  yt-dlp needs for YouTube (none is made for a 32-bit ARM system: there some
+  YouTube videos may not play), both in `/opt/videogate/bin`, each taken only
+  when its SHA-256 is the one its makers publish beside it.
+- **Their daily update:** `videogate-update.timer` runs `yt-dlp -U` and
+  `deno upgrade` once a day, as the user `videogate-update`, who may write
+  `/opt/videogate/bin` and nothing else; a failed update keeps the file that
+  was there. YouTube changes break old yt-dlp versions within weeks, so this
+  needs no Gateway release.
+
+videogate runs as its own user with `/var/lib/videogate` for yt-dlp's and
+Deno's caches, the tools' folder first on its `PATH`, and 1 GB of memory at
+most. `remove video` takes the service, the timer, `/opt/videogate` and the
+updater's user; ffmpeg and gcc stay.
+
+Command line: `videogate.py [--port 8780] [--bind 0.0.0.0] [--allow IP] [--allow-local] [--yt-dlp PATH] [--ffmpeg PATH] [--aeravid PATH] [--jobs 2] [--memory-mb 512] [--timeout 30] [-v]`.
+
+### How the Atari talks to it
+
+HTTP/1.0, as EVideo's `docs/DESIGN.md` section 3 says:
+
+| Request | Answer |
+|---|---|
+| `GET /version` | `videogate 1.0, ffmpeg VERSION, yt-dlp VERSION` |
+| `GET /info?url=URL` | `text/plain` UTF-8, `key<TAB>value` a line: title, channel, duration, width, height, fps, live |
+| `GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=none&at=S&kbs=K&par=P&col=C&pal=PENS` | `200`, `application/x-aera-video`, then packets (head, working, pens, frames, end) |
+
+Errors before the stream are a status and one line `videogate: why`: 400 a
+parameter, 403 not from the home network or an address on it, 404 no such
+page or video, 502 the site or yt-dlp failed, 503 too many at once.
+
+### Limits, security, log
+
+- The home network only, or `--allow`. The video's host and its media's
+  host are checked by aeragate: never on the home network without
+  `--allow-local`. yt-dlp fetches the page itself, so a redirect from a
+  public page to a home address isn't seen there; the media's host still
+  is, so such a video fails unless `--allow-local`.
+- yt-dlp runs with `--no-config --no-playlist`, the address after `--`;
+  ffmpeg reads only http, https, TLS and HLS
+  (`-protocol_whitelist http,https,tls,tcp,crypto,hls,httpproxy`).
+- `--jobs` videos at once (2), a third refused with 503; each runs one
+  ffmpeg (two threads, `--memory-mb`, at nice 10) and one aeravid (nice 10).
+- **Log (7.3):** who watched a video on which host, for how long and how
+  much, and how it ended; never the address's path or the title.
 
 ## claude: ClaudeST
 

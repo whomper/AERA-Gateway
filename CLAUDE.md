@@ -20,8 +20,7 @@ installer (`gateway/aera-gateway`), which also sets up ClaudeST's bridge
   review.
 - **A port never moves without the owning app's OK**: the Ataris have
   them in their settings (143/587/110, 8180, 2121 and 30000-30099, 8280,
-  8580, 8680, 2323, and 8780 reserved for EVideo's `video`, decided 5 Dec
-  2026; 8281 is webgate's extension's, on 127.0.0.1 only). The
+  8580, 8680, 2323, 8780 for EVideo's `video`, decided 5 Dec 2026; 8281 is webgate's extension's, on 127.0.0.1 only). The
   dashboard's are the Gateway's own: 8888, and 8889 for its admin pages
   (decided 28 Nov 2026).
 - ClaudeST's bridge stays in ClaudeST; the `claude` recipe sets it up as
@@ -63,8 +62,8 @@ sessions stay as they are.)
   aerajsc from `jsc/` (26 Oct 2026); `install ftp --share` adds Samba
   (2 Dec 2026); `install pdf` adds LibreOffice's Writer without its
   desktop and the fonts carlito, caladea and liberation2, unless
-  `--no-word` (3 Dec 2026); `install video`, when EVideo's service comes,
-  adds ffmpeg, yt-dlp's standalone ARM build (checked against its
+  `--no-word` (3 Dec 2026); `install video` (EVideo's videogate, `tools/sync-video.sh`)
+  adds ffmpeg, gcc to build aeravid, yt-dlp's standalone ARM build (checked against its
   SHA2-256SUMS, in `/opt/videogate/bin`) and Deno, both kept current by a
   daily `yt-dlp -U` timer run as their own user, a failed update keeping
   the old file (5 Dec 2026). No other packages on the Pi.
