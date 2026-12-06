@@ -221,6 +221,7 @@ waitport 8888
 ok "the same settings aren't installed again"
 
 docker stop -t 30 "$NAME" >/dev/null
-[ "$(docker inspect -f '{{.State.ExitCode}}' "$NAME")" = 0 ] || fail "it didn't stop cleanly"
+# (systemd halts: every service stopped, then "Halting system."; in a container it says so with 130)
+docker logs "$NAME" 2>&1 | grep -q "Halting system" || fail "it didn't stop cleanly"
 ok "stopped cleanly"
 echo "All good."
