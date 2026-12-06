@@ -279,6 +279,11 @@ def main():
             check(s == 200 and any(p[0] == "V" for p in pk), "the stream found: %s (%d, %d frames)" % (
                 {"dl": "only in requested_downloads", "list": "a list's first video"}[name], s,
                 sum(1 for p in pk if p[0] == "V")))
+        known[base + "empty"] = {"_type": "playlist", "title": "a page", "entries": []}
+        with open(os.path.join(work, "known.json"), "w") as f:
+            json.dump(known, f)
+        s, _, b = g.get("/play?" + q(url=base + "empty", fmt="mono", w=160, h=96, fps=1250))
+        check(s == 404 and b"no video at that address" in b, "an empty list (yt-dlp's generic page): 404, no video (%d)" % s)
         s, _, b = g.get("/play?" + q(url=base + "none", fmt="mono", w=160, h=96, fps=1250))
         glog = open(os.path.join(work, "gate.log")).read()
         check(s == 502 and b"no stream for that video" in b and
@@ -311,6 +316,16 @@ def main():
     # the proxy yt-dlp and ffmpeg go through: every host checked, a CONNECT's too
     sys.path.insert(0, HERE)
     import videogate
+    # an address typed with Caps Lock: the scheme, the host and YouTube's words in lowercase, the ID as typed
+    for typed, want in (
+            ("HTTPS://WWW.YOUTUBE.COM/WATCH?V=1x8aWahcXTg", "https://www.youtube.com/watch?v=1x8aWahcXTg"),
+            ("https://YouTube.com/Shorts/AbCdEfGhIjK", "https://youtube.com/shorts/AbCdEfGhIjK"),
+            ("HTTPS://YOUTU.BE/1x8aWahcXTg?SI=XyZ", "https://youtu.be/1x8aWahcXTg?si=XyZ"),
+            ("https://www.youtube.com/watch?v=1x8aWahcXTg&LIST=PLaBc&t=30s",
+             "https://www.youtube.com/watch?v=1x8aWahcXTg&list=PLaBc&t=30s"),
+            ("HTTPS://VIDEOS.EXAMPLE.ORG/Clip/ABC.MP4", "https://videos.example.org/Clip/ABC.MP4")):
+        got = videogate.plain_url(typed)
+        check(got == want, "the address as yt-dlp knows it: %s -> %s" % (typed, got))
     for allow, want in ((False, 403), (True, 200)):
         px = videogate.CheckedProxy(allow)
         # (a raw request: urllib leaves the proxy out for 127.0.0.1 where no_proxy says so)

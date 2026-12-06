@@ -82,7 +82,7 @@ import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 for d in (HERE, os.path.join(HERE, "..", "gateway")):
@@ -223,6 +223,35 @@ class Refused(Exception):
         self.status, self.words = status, words
 
 
+YOUTUBE = re.compile(r"(^|\.)(youtube\.com|youtube-nocookie\.com|youtu\.be)$")
+YT_WORDS = ("watch", "shorts", "live", "embed", "v", "playlist", "channel", "user", "c")
+
+
+def plain_url(url):
+    """the address as yt-dlp knows it: its scheme and host in lowercase, as
+    they mean the same in any case; on YouTube also the page's word (WATCH,
+    SHORTS ...) and the query's names (V=, LIST=), never a video's own ID,
+    which is case-sensitive. An address typed on the Atari with Caps Lock
+    (HTTPS://WWW.YOUTUBE.COM/WATCH?V=ID) was no video yt-dlp knew: an
+    empty list from its generic extractor"""
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return url
+    if not u.scheme or not u.netloc:
+        return url
+    host = u.netloc.lower()
+    path, query = u.path, u.query
+    if YOUTUBE.search(host.split("@")[-1].split(":")[0]):
+        parts = path.split("/")
+        if len(parts) > 1 and parts[1].lower() in YT_WORDS:
+            parts[1] = parts[1].lower()
+        path = "/".join(parts)
+        query = "&".join((kv.split("=", 1)[0].lower() + ("=" + kv.split("=", 1)[1] if "=" in kv else ""))
+                         for kv in query.split("&")) if query else query
+    return urlunsplit((u.scheme.lower(), host, path, query, u.fragment))
+
+
 def checked_url(url):
     """the host of an http or https address, else Refused"""
     if not url or len(url) > URL_MAX or any(ord(c) <= 32 or ord(c) == 127 for c in url):
@@ -308,6 +337,9 @@ def the_video(info):
         for e in info.get("entries") or []:
             if isinstance(e, dict):
                 return e
+        # (an empty list: what yt-dlp's generic extractor makes of a page
+        # with no video it knows)
+        raise Refused(404, "no video at that address")
     return info
 
 
@@ -436,6 +468,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(e.status, e.words)
 
     def info(self, url):
+        url = plain_url(url)
         host = checked_url(url)
         i = probe(url)
         lines = [("title", i.get("title") or ""), ("channel", i.get("channel") or i.get("uploader") or ""),
@@ -489,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def play(self, q):
         fmt, w, h, fps, at, kbs, par, col, pal = self.params(q)
-        url = q.get("url", "")
+        url = plain_url(q.get("url", ""))
         host = checked_url(url)
         if not Config.jobs.acquire(blocking=False):
             raise Refused(503, "too many videos at once")
