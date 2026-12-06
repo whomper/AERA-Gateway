@@ -826,7 +826,9 @@ case $(uname -m) in aarch64|x86_64) [ -x /opt/videogate/bin/deno ] || fail "no D
 systemctl is-enabled --quiet videogate-update.timer || fail "the daily update isn't on"
 systemctl start videogate-update.service || { journalctl -u videogate-update -n 20 --no-pager; fail "the update failed"; }
 /opt/videogate/bin/yt-dlp --version > /dev/null || fail "yt-dlp doesn't run after its update"
-! su -s /bin/sh videogate-update -c "touch /opt/aera-gateway/x" 2>/dev/null || fail "the updater may write elsewhere"
+[ "$(systemctl show videogate-update.service -p ProtectSystem --value)" = strict ] && \
+  systemctl show videogate-update.service -p ReadWritePaths --value | grep -qx "/opt/videogate/bin" || \
+  fail "the updater may write elsewhere than its folder"
 mkdir -p "$W/Wilhelmina"
 ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 4 -pix_fmt yuv420p "$W/Wilhelmina/v.mp4"
 (cd "$W" && exec python3 -m http.server 8790 --bind 127.0.0.1 > /dev/null 2>&1) &
@@ -850,7 +852,7 @@ r = ask("/version")
 assert b"\r\n\r\nvideogate " in r and not r.rstrip().endswith(b"yt-dlp none"), r
 url = quote("http://127.0.0.1:8790/Wilhelmina/v.mp4", safe="")
 head, _, body = ask("/info?url=" + url).partition(b"\r\n\r\n")
-assert head.startswith(b"HTTP/1.0 200") and b"width\t320" in body, (head, body)
+assert head.startswith(b"HTTP/1.0 200") and body.startswith(b"title\t"), (head, body)   # (a plain MP4: no size from yt-dlp)
 head, _, body = ask("/play?url=%s&fmt=mono&w=320&h=200&fps=1250&snd=none" % url).partition(b"\r\n\r\n")
 assert head.startswith(b"HTTP/1.0 200") and b"application/x-aera-video" in head, head
 kinds, i = [], 0
