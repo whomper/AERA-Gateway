@@ -153,7 +153,7 @@ docker exec "$NAME" grep -q "^CLAUDE_SESSION_KEY=sk-test-Wilhelmina$" /etc/claud
   || fail "the session key wasn't kept"
 docker exec "$NAME" stat -c '%a %U:%G' /data/claude-st/etc/claude-st.env | grep -q "^640 root:claude-st$" \
   || fail "ClaudeST's settings are open to others"
-docker logs "$NAME" 2>&1 | grep -q "eftpgate" || fail "the services' log isn't the container's"
+docker logs "$NAME" 2>&1 | grep -q "translategate: local de>en 200" || fail "the services' log isn't the container's"
 ok "ClaudeST's key kept in /data, never in the log; the journal in docker logs"
 
 echo "== the same settings, installed for real by aera-gateway on Debian trixie: the two are the same"
