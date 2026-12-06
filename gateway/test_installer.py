@@ -335,6 +335,30 @@ class ImageTest(unittest.TestCase):
                                ("systemctl", "disable", "webgate-js.socket")])
 
 
+class RenameTest(unittest.TestCase):
+    def test_across_layers(self):
+        """a folder from a Docker image's layer, renamed in its container
+        (overlayfs says EXDEV): copied and removed instead"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "a", "in"))
+        with open(os.path.join(d, "a", "in", "f"), "w") as f:
+            f.write("kept")
+        real = os.rename
+
+        def rename(a, b):
+            if os.path.isdir(a):
+                raise OSError(ag.errno.EXDEV, "Invalid cross-device link")
+            return real(a, b)
+        with unittest.mock.patch.object(ag.os, "rename", rename):
+            ag.Pi(d).rename("/a", "/b")
+            with self.assertRaises(FileNotFoundError):
+                ag.Pi(d).rename("/nowhere", "/c")
+        with open(os.path.join(d, "b", "in", "f")) as f:
+            self.assertEqual(f.read(), "kept")
+        self.assertFalse(os.path.exists(os.path.join(d, "a")))
+
+
 class WriteTest(unittest.TestCase):
     """A file with keys in it is never open to others, not even while
     it is being written."""
