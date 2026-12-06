@@ -45,7 +45,7 @@ network may use the Gateway, as without `--allow`.
 The container is privileged, because systemd runs in it.
 
 The machine needs about 2 GB of memory for every service, and 4 GB with
-translate. On disk it needs 2 GB for the image (2.5 GB with the browser),
+translate. On disk it needs 3 GB for the image (3.5 GB with the browser),
 and 300 MB to 1.1 GB for translate's languages.
 
 ## Starting it
