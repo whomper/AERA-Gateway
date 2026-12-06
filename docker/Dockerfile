@@ -29,9 +29,6 @@ COPY gateway /opt/aera-gateway-src/gateway
 COPY pdf /opt/aera-gateway-src/pdf
 COPY pens /opt/aera-gateway-src/pens
 COPY jsc /opt/aera-gateway-src/jsc
-COPY docker/aera-gateway-docker /usr/local/sbin/aera-gateway-docker
-COPY docker/aera-gateway-data.service docker/aera-gateway-docker.service docker/aera-gateway-log.service \
-     /etc/systemd/system/
 
 # every service, as `install all` sets them up on a Pi (mail at the first
 # start, with the provider's servers); Samba's share isn't (docs/DOCKER.md)
@@ -40,11 +37,17 @@ RUN export AERA_GATEWAY_IMAGE=1 DEBIAN_FRONTEND=noninteractive MAKEFLAGS="-j$(np
         /opt/aera-gateway-src/pdf/pdfedit /opt/aera-gateway-src/pens/aerapens /opt/aera-gateway-src/jsc/aerajsc \
     && ln -s /opt/aera-gateway-src/gateway/aera-gateway /usr/local/sbin/aera-gateway \
     && aera-gateway install all $([ "$BROWSER" = 1 ] && echo --browser) \
-    && SYSTEMD_OFFLINE=1 systemctl enable aera-gateway-data aera-gateway-docker aera-gateway-log \
-    && SYSTEMD_OFFLINE=1 systemctl mask console-getty.service getty.target systemd-logind.service \
-        systemd-firstboot.service \
     && mkdir -p /srv/library \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /root/.cache /tmp/*
+
+# what a container has that a Pi hasn't: /data, the compose file's settings
+# at its first start, the journal as its output (docker logs)
+COPY --chmod=755 docker/aera-gateway-docker /usr/local/sbin/aera-gateway-docker
+COPY --chmod=644 docker/aera-gateway-data.service docker/aera-gateway-docker.service \
+     docker/aera-gateway-log.service /etc/systemd/system/
+RUN SYSTEMD_OFFLINE=1 systemctl enable aera-gateway-data aera-gateway-docker aera-gateway-log \
+    && SYSTEMD_OFFLINE=1 systemctl mask console-getty.service getty.target systemd-logind.service \
+        systemd-firstboot.service
 
 VOLUME /data
 # mail 143 587 110, dav 8180, ftp 2121 and 30000-30099, web 8280, pdf 8380,
