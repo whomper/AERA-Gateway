@@ -13,8 +13,12 @@ GW=$(cd "$(dirname "$0")/../gateway" && pwd)
 W=$(mktemp -d)
 fail() { echo "FAIL: $*" >&2; exit 1; }
 ok() { echo "ok: $*"; }
+# grep -q at a pipe's end reads only to its match: the program before it may
+# then die of SIGPIPE, and pipefail fail the check that found what it sought;
+# grepq reads it all
+grepq() { grep "$@" >/dev/null; }
 running() { systemctl is-active --quiet "$1" || { journalctl -u "$1" -n 20 --no-pager; fail "$1 isn't running"; }; }
-listens() { ss -ltn "( sport = :$1 )" | grep -q LISTEN || fail "nothing listens on port $1"; }
+listens() { ss -ltn "( sport = :$1 )" | grepq LISTEN || fail "nothing listens on port $1"; }
 unit_has() { grep -q -- "$2" "/etc/systemd/system/$1.service" || { cat "/etc/systemd/system/$1.service"; fail "$1: no '$2'"; }; }
 
 [ "$(id -u)" = 0 ] || fail "run it with sudo"
@@ -183,7 +187,7 @@ systemctl is-active --quiet webgate-pens.socket || fail "aerapens' socket isn't 
 [ -x /opt/aera-gateway-pens/aerapens ] || fail "aerapens wasn't built"
 [ -z "$(git -C "$GW/.." status --porcelain --ignored pens)" ] || fail "the build left files in the copy"
 sleep 2
-journalctl -u webgate --no-pager | grep -q "webgate: pictures as pens by aerapens [0-9a-f]\{12\} v" \
+journalctl -u webgate --no-pager | grepq "webgate: pictures as pens by aerapens [0-9a-f]\{12\} v" \
   || { journalctl -u webgate -n 20 --no-pager; fail "webgate didn't find aerapens"; }
 mkdir -p "$W/pics"
 python3 - "$W/pics" <<'PY'
@@ -330,7 +334,7 @@ for u in aera-word aera-word-bg; do
     systemctl is-active --quiet "$u.socket" || fail "$u.socket isn't listening"
     [ "$(stat -c '%a %G' /run/$u.sock)" = "660 aera-word-users" ] || fail "/run/$u.sock is open to others"
 done
-id -nG pdfgate | grep -qw aera-word-users || fail "pdfgate isn't in aera-word-users"
+id -nG pdfgate | grepq -w aera-word-users || fail "pdfgate isn't in aera-word-users"
 python3 - "$GW" <<'PY'
 import socket, sys
 sys.path.insert(0, sys.argv[1])
@@ -356,15 +360,15 @@ got = c.recv(200)
 assert got == b"error LibreOffice couldn't read it\n", got
 print("ok: a .docx made here converted through pdfgate (LibreOffice, then aerapdf); aera-word refuses the rest")
 PY
-systemctl cat aera-word@.service | grep -q "^PrivateNetwork=yes" || fail "aera-word has the network"
-systemctl cat aera-word-bg@.service | grep -q "^IOSchedulingClass=idle" || fail "aera-word-bg isn't at the lowest priority"
+systemctl cat aera-word@.service | grepq "^PrivateNetwork=yes" || fail "aera-word has the network"
+systemctl cat aera-word-bg@.service | grepq "^IOSchedulingClass=idle" || fail "aera-word-bg isn't at the lowest priority"
 sleep 1
-! journalctl -u pdfgate --no-pager | grep -qi "wilhelmina" || fail "the PDF's name is in the journal"
-journalctl -u pdfgate --no-pager | grep -q "127.0.0.1 200, " || fail "no log line for the conversion"
+! journalctl -u pdfgate --no-pager | grepq -i "wilhelmina" || fail "the PDF's name is in the journal"
+journalctl -u pdfgate --no-pager | grepq "127.0.0.1 200, " || fail "no log line for the conversion"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with pdf"; }
 ! grep -q "Building aerapdf" "$W/update.out" || fail "the same pdf/ built again"
 running pdfgate
-id -nG pdfgate | grep -qw aera-translate || fail "pdfgate isn't in aera-translate"
+id -nG pdfgate | grepq -w aera-translate || fail "pdfgate isn't in aera-translate"
 systemctl is-active --quiet aera-word.socket || fail "the update took aera-word off"
 # a Pi set up by 1.71 (pdfgate's line the same, no aera-word yet): an update gives it Word files
 for u in aera-word aera-word-bg; do
@@ -455,10 +459,10 @@ f.quit()
 print("ok: logged in, stored, counted and searched by pdftext, a variant by aerapdf, an edit by pdfedit, "
       "a stale store refused, the trash")
 PY
-ls /srv/library/.aera/trash | grep -q "Wilhelmina.pdf" || fail "DELE didn't go to the trash"
+ls /srv/library/.aera/trash | grepq "Wilhelmina.pdf" || fail "DELE didn't go to the trash"
 [ -s /var/lib/eftpgate/library.db ] || fail "no index in /var/lib/eftpgate"
-! journalctl -u eftpgate --no-pager | grep -qi "wilhelmina\|/Books" || fail "a document's name is in the journal"
-journalctl -u eftpgate --no-pager | grep -q "logged in to the Library" || fail "no log line for the Library"
+! journalctl -u eftpgate --no-pager | grepq -i "wilhelmina\|/Books" || fail "a document's name is in the journal"
+journalctl -u eftpgate --no-pager | grepq "logged in to the Library" || fail "no log line for the Library"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with the Library"; }
 unit_has eftpgate "--library /srv/library --library-password-file /etc/aera-gateway/library-password$"
 running eftpgate
@@ -467,9 +471,9 @@ echo "== the Library shared by Samba (install ftp --share; decided 2 Dec 2026)"
 grep -q "anyone on the home" "$W/share.out" || fail "--share didn't say who may change the Library"
 systemctl is-active --quiet smbd || fail "smbd isn't running"
 listens 445
-testparm -s 2>/dev/null | grep -q "^\[Library\]" || fail "no [Library] in Samba's settings"
+testparm -s 2>/dev/null | grepq "^\[Library\]" || fail "no [Library] in Samba's settings"
 command -v smbclient >/dev/null || { apt-get update -qq && apt-get install -y -qq smbclient >/dev/null; }
-systemctl show smbd -p After | grep -q network-online.target || fail "smbd doesn't start after the network"
+systemctl show smbd -p After | grepq network-online.target || fail "smbd doesn't start after the network"
 [ "$(systemctl show smbd -p Restart --value)" = on-failure ] || fail "smbd isn't started again when it fails"
 # an address that comes after smbd started (Wi-Fi slow at boot: the share was lost at each restart,
 # 4 Dec 2026) is served at once, with nothing typed: a new interface's address, smbd untouched
@@ -489,14 +493,14 @@ systemctl is-active --quiet smbd || fail "smbd wasn't started again after it die
 for i in $(seq 15); do smbclient //127.0.0.1/Library -N -m SMB3 -c ls > /dev/null 2>&1 && break; sleep 1; done
 smbclient //127.0.0.1/Library -N -m SMB3 -c ls > /dev/null 2>&1 || fail "the share didn't come back after smbd died"
 ok "the share: a late address served, smbd back by itself after it died"
-! testparm -s 2>/dev/null | grep -q "^\[homes\]\|^\[printers\]" || fail "another share than the Library"
+! testparm -s 2>/dev/null | grepq "^\[homes\]\|^\[printers\]" || fail "another share than the Library"
 [ "$(stat -c %U /srv/library)" = aera-library ] || fail "the folder isn't the share's"
-id -nG eftpgate | grep -qw aera-library || fail "eftpgate isn't in the share's group"
+id -nG eftpgate | grepq -w aera-library || fail "eftpgate isn't in the share's group"
 python3 "$GW/../tests/pdf/small-pdf.py" "$W/Dropped.pdf" 2
 smbclient //127.0.0.1/Library -N -m SMB3 -c "mkdir Shared; put $W/Dropped.pdf Shared/Dropped.pdf" \
   > "$W/smb.out" 2>&1 || { cat "$W/smb.out"; fail "a guest couldn't write to the share"; }
 ! smbclient //127.0.0.1/Library -N -m NT1 -c ls > /dev/null 2>&1 || fail "SMB1 let in"
-! smbclient //127.0.0.1/Library -N -c "ls .aera/*" 2>/dev/null | grep -q "variants" || fail "the share shows .aera"
+! smbclient //127.0.0.1/Library -N -c "ls .aera/*" 2>/dev/null | grepq "variants" || fail "the share shows .aera"
 python3 - <<'PY'
 import ftplib, re, time
 def look():
@@ -547,9 +551,9 @@ else:
     raise SystemExit("FAIL: a Word file in the Library wasn't made a PDF and indexed in 3 minutes: %r" % row)
 print("ok: a .docx in the Library made a PDF in the background, its text found by SITE SEARCH")
 PY
-id -nG eftpgate | grep -qw aera-word-users || fail "eftpgate isn't in aera-word-users"
-journalctl -u eftpgate --no-pager | grep -q "made a Word file a PDF" || fail "no log line for the Word file"
-! journalctl -u eftpgate --no-pager | grep -qi "minutes" || fail "the Word file's name is in the journal"
+id -nG eftpgate | grepq -w aera-word-users || fail "eftpgate isn't in aera-word-users"
+journalctl -u eftpgate --no-pager | grepq "made a Word file a PDF" || fail "no log line for the Word file"
+! journalctl -u eftpgate --no-pager | grepq -i "minutes" || fail "the Word file's name is in the journal"
 python3 - <<'PY'
 import ftplib, re, time
 doc = open("/tmp/aera-share-doc").read()
@@ -570,7 +574,7 @@ assert "AERA.id=%s;" % doc in moved[0], (doc, moved)
 print("ok: renamed through the share, the same AERA.id")
 PY
 rm -f /tmp/aera-share-doc
-! journalctl -u eftpgate --no-pager | grep -qi "dropped\|moved\.pdf\|/Shared" || fail "a shared file's name is in the journal"
+! journalctl -u eftpgate --no-pager | grepq -i "dropped\|moved\.pdf\|/Shared" || fail "a shared file's name is in the journal"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with the share"; }
 grep -q "^\[Library\]" /etc/samba/smb.conf || fail "an update took the share off"
 systemctl is-active --quiet smbd || fail "smbd isn't running after an update"
@@ -656,8 +660,8 @@ assert r.startswith(b"HTTP/1.0 413") and r.endswith(b"translategate: the text is
 print("ok: status, a letter's lines joined and a URL kept, a refusal")
 PY
 sleep 1
-! journalctl -u translategate --no-pager | grep -qi "wilhelmina" || fail "a word of the text is in the journal"
-journalctl -u translategate --no-pager | grep -q "127.0.0.1 de>en 200, " || fail "no log line for the translation"
+! journalctl -u translategate --no-pager | grepq -i "wilhelmina" || fail "a word of the text is in the journal"
+journalctl -u translategate --no-pager | grepq "127.0.0.1 de>en 200, " || fail "no log line for the translation"
 # the Languages page: a request, the job (with an index and models of the
 # test's own, as file: URLs), the models in place, translategate again
 systemctl is-active --quiet translategate-langs.path || fail "the languages' job isn't watching"
@@ -706,7 +710,7 @@ print("ok: the Languages page's request, its job and the models in place")
 PY
 [ -e /opt/translategate/models/he_en/model/model.bin ] || fail "the job didn't put he>en in place"
 [ "$(stat -c %U /opt/translategate/models/he_en)" = translategate ] || fail "the job's models aren't translategate's"
-journalctl -u translategate --no-pager | grep -q "starting again with them" || fail "translategate didn't start again"
+journalctl -u translategate --no-pager | grepq "starting again with them" || fail "translategate didn't start again"
 rm -rf /etc/systemd/system/translategate-langs.service.d /srv/tl-fake
 systemctl daemon-reload
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with translate"; }
@@ -762,8 +766,8 @@ print("ok: /version, an MP3 station as it came, an Ogg one converted by ffmpeg, 
 PY
 kill $station
 sleep 1
-! journalctl -u radiogate --no-pager | grep -qi "wilhelmina" || fail "a station's path is in the journal"
-journalctl -u radiogate --no-pager | grep -q "127.0.0.1 listened to 127.0.0.1 for " || fail "no log line for a station"
+! journalctl -u radiogate --no-pager | grepq -i "wilhelmina" || fail "a station's path is in the journal"
+journalctl -u radiogate --no-pager | grepq "127.0.0.1 listened to 127.0.0.1 for " || fail "no log line for a station"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with radio"; }
 unit_has radiogate "radiogate.py --port 8580 --allow 127.0.0.1 --allow-local$"
 running radiogate
@@ -801,7 +805,7 @@ r = ask(b"GET https://api.github.com/repos/whomper/EUpdate/releases/latest HTTP/
 assert r.split(b" ")[1] in (b"200", b"403"), r[:200]       # GitHub's answer (403: its hour's limit)
 print("ok: the banner, a host that isn't GitHub, http and another port refused, GitHub's API answered")
 PY
-! journalctl -u updategate --no-pager | grep -q "/repos/" || fail "a path is in updategate's journal"
+! journalctl -u updategate --no-pager | grepq "/repos/" || fail "a path is in updategate's journal"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with update"; }
 unit_has updategate "updategate.py --port 8680 --allow 127.0.0.1$"
 running updategate
@@ -827,7 +831,7 @@ systemctl is-enabled --quiet videogate-update.timer || fail "the daily update is
 systemctl start videogate-update.service || { journalctl -u videogate-update -n 20 --no-pager; fail "the update failed"; }
 /opt/videogate/bin/yt-dlp --version > /dev/null || fail "yt-dlp doesn't run after its update"
 [ "$(systemctl show videogate-update.service -p ProtectSystem --value)" = strict ] && \
-  systemctl show videogate-update.service -p ReadWritePaths --value | grep -qx "/opt/videogate/bin" || \
+  systemctl show videogate-update.service -p ReadWritePaths --value | grepq -x "/opt/videogate/bin" || \
   fail "the updater may write elsewhere than its folder"
 mkdir -p "$W/Wilhelmina"
 ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 4 -pix_fmt yuv420p "$W/Wilhelmina/v.mp4"
@@ -867,7 +871,7 @@ print("ok: /version with yt-dlp's, /info and a video played by yt-dlp, ffmpeg an
 PY
 kill $site
 sleep 1
-! journalctl -u videogate --no-pager | grep -qi "wilhelmina" || fail "a video's path is in the journal"
+! journalctl -u videogate --no-pager | grepq -i "wilhelmina" || fail "a video's path is in the journal"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with video"; }
 unit_has videogate "videogate.py --port 8780 --allow 127.0.0.1 --allow-local --aeravid /opt/videogate/bin/aeravid$"
 ! grep -q "Downloading yt-dlp\|Installing gcc, to build aeravid" "$W/update.out" || fail "an update fetched or built again"
@@ -981,7 +985,7 @@ st, _, _ = ask("POST", "/s/dav", {"csrf": "not it", "do": "restart"}, cookie)
 assert st == 403, st
 print("ok: the admin pages over HTTPS: signed in, a log, a change done by the installer as root, a bad token refused")
 PY
-! journalctl -u dashgate --no-pager | grep -q "tea at four" || fail "the admin password is in the journal"
+! journalctl -u dashgate --no-pager | grepq "tea at four" || fail "the admin password is in the journal"
 "$GW/aera-gateway" install dav --allow any --no-verbose > /dev/null
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with dash"; }
 unit_has dashgate "dashgate.py --port 8888 --admin-port 8889$"
