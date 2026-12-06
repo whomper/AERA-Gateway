@@ -71,6 +71,13 @@ sessions stay as they are.)
   connection back home without `--allow-local`, and only to the address
   that was checked; TLS 1.2 or newer with certificate and name checks.
   The log names who connected where, never paths, contents or passwords.
+- **The Docker image is the Gateway** (decided 6 Dec 2026): systemd in a
+  privileged container, every service installed by `install all` itself
+  (`AERA_GATEWAY_IMAGE=1` while it is built), the compose file's settings
+  given to the installer at its first start (`docker/aera-gateway-docker`).
+  `tests/docker.sh` compares it with a real install of the same settings;
+  Samba's share is the one difference. A recipe change reaches the image
+  by itself: never set up a service in the Dockerfile by hand.
 - **Nothing the Atari sees changes by accident:** the refusal and status
   texts, the login forms and the ports are part of each app's protocol.
 - **An update keeps everything:** settings (read from the unit's

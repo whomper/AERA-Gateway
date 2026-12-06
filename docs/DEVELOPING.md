@@ -45,12 +45,14 @@ docs/
   SERVICES.md     the services' reference: requests, answers, refusals, limits, logs
   DOCKER.md       the Gateway in Docker: which systems, how
   DEVELOPING.md   this: the source, the apps' copies, releases, tests
-docker/           the Docker image: its Dockerfile, aera-gateway-run (what systemd does on a Pi), compose files
+docker/           the Docker image, made by aera-gateway install all under its own systemd: its Dockerfile,
+                  aera-gateway-docker (/data and the compose file's settings) and its units, compose files
 tests/translate/  the fixed Hebrew/English set translate-check.py uses (no private text)
 update-pi.sh      this copy at the latest release, then aera-gateway update (with --allow: install all)
 tests/systemd.sh  aera-gateway for real, on a computer with systemd
 tests/snap.sh     install web --browser for real with Ubuntu's Chromium snap
-tests/docker.sh   the Docker image for real: every service, /data kept
+tests/docker.sh   the Docker image for real: every service, /data kept, the same as a real install
+tests/manifest.py what a Gateway is, as lines to compare (tests/docker.sh)
 ```
 
 ClaudeST's bridge came here from ClaudeST on 9 Nov 2026, in

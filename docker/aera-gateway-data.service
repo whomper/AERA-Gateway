@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+# The Gateway in Docker: what is kept (the volume at /data) where each
+# service keeps it on a Raspberry Pi, before any of them starts
+[Unit]
+Description=AERA-Gateway in Docker: what is kept, from /data
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/aera-gateway-docker data
+
+[Install]
+WantedBy=sysinit.target

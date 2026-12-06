@@ -5,15 +5,21 @@
 #
 #   docker compose -f compose.desktop.yml up -d
 #
-# Docker Desktop runs containers in a virtual machine: the ports are
-# published on the computer's own address, but every Atari reaches the
-# services as Docker's own address (the dashboard shows that one too). So
-# AERA_ALLOW can't single out your Atari (leave it empty: the home network).
+# The container is the Gateway as on a Raspberry Pi, systemd and all, so it
+# is privileged. Docker Desktop runs containers in a virtual machine: the
+# ports are published on the computer's own address, but every Atari
+# reaches the services as Docker's own address (the dashboard shows that
+# one too). So AERA_ALLOW can't single out your Atari (leave it empty: the
+# home network).
 services:
   aera-gateway:
     image: ghcr.io/whomper/aera-gateway:latest      # with the Gateway's browser: :latest-browser
     container_name: aera-gateway
+    privileged: true            # systemd runs in it
+    cgroup: host
+    tmpfs: [/run, /run/lock]
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "143:143"               # mail: IMAP
       - "587:587"               #       SMTP
@@ -29,11 +35,15 @@ services:
       - "8780:8780"             # video
       - "2323:2323"             # claude
       - "8888:8888"             # the dashboard: http://localhost:8888/
+      - "8889:8889"             # its admin pages, with AERA_DASH_PASSWORD
     volumes:
+      - /sys/fs/cgroup:/sys/fs/cgroup:rw
       - aera-gateway:/data
+      - ./library:/srv/library  # the Library's documents, with AERA_LIBRARY: "1"
     environment:
       AERA_MAIL: ""             # EMail: "imap.example.com smtp.example.com[:587] [pop.example.com]"
       AERA_SERVICES: "all"
+      AERA_LIBRARY: "0"         # 1: the Library (EPDF's and EFTP's), in ./library
       AERA_LANGUAGES: "en,de"
       AERA_BROWSER: "0"
       CLAUDE_BACKEND: "claudeai"

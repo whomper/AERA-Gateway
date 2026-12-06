@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+# The Gateway in Docker: the journal, as the container's output (docker logs)
+[Unit]
+Description=AERA-Gateway in Docker: the journal to docker logs
+After=systemd-journald.service
+
+[Service]
+ExecStart=/bin/sh -c 'exec journalctl --boot --follow --output=short --no-hostname >>/proc/1/fd/1 2>&1'
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

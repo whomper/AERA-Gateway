@@ -62,6 +62,14 @@ FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.p
          "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
+# the Docker image (docker/Dockerfile) is made by this installer's own
+# recipes, as on a Pi (decided 6 Dec 2026): AERA_GATEWAY_IMAGE=1 while it is
+# built, with no systemd running. The units are written and enabled
+# (SYSTEMD_OFFLINE), nothing is started or waited for, and what depends on
+# the computer it will run on (the memory, translate's languages) is left
+# to its first start, where docker/aera-gateway-docker installs each
+# service again with the compose file's settings, systemd running.
+IMAGE = os.environ.get("AERA_GATEWAY_IMAGE") == "1"
 
 
 class Failed(Exception):
@@ -87,6 +95,8 @@ class Pi:
     def run(self, *cmd, check=True, out="show", errors=True, input=None):
         """out: "show" it, "hide" it or "keep" it (returned); a program that
         isn't there fails as a shell's would (127), not with a traceback"""
+        if IMAGE and cmd[:1] == ("systemctl",) and "--now" in cmd:
+            cmd = tuple(c for c in cmd if c != "--now")     # (enabled; nothing runs while it is built)
         try:
             r = subprocess.run(cmd, input=input, universal_newlines=True,
                                stdout={"show": None, "hide": subprocess.DEVNULL, "keep": subprocess.PIPE}[out],
@@ -245,6 +255,8 @@ def listening(pi, port):
 
 def up(pi, name, ports, wait=10):
     """Is the service running, and listening on all its ports, twice in a row?"""
+    if IMAGE:
+        return True             # (built, not started: the container's first start starts it)
     steady = 0
     for _ in range(wait * 2):
         pi.sleep(0.5)
@@ -1039,7 +1051,7 @@ class Web(Gateway):
     def prepare(self, pi, ns):
         """the Gateway's browser: enough memory (before anything changes), and its
         programs; and aerapens built"""
-        if ns.browser:
+        if ns.browser and not IMAGE:
             m = re.search(r"^MemTotal:\s+(\d+) kB", pi.read("/proc/meminfo") or "", re.M)
             if m and int(m.group(1)) // 1024 < self.MIN_MEMORY:
                 raise Failed("The Gateway's browser needs a Pi with 2 GB of memory or more; this one has %d MB.\n"
@@ -1641,6 +1653,8 @@ class Translate(Gateway):
             pi.rmtree(self.VENV)
             pi.run("python3", "-m", "venv", venv)
             pi.run(venv + "/bin/pip", "install", "-q", *self.PIP)
+        if IMAGE:
+            return              # (the languages: at the container's first start, into its /data)
         have = {os.path.basename(os.path.dirname(f))
                 for f in glob.glob(pi.path(self.MODELS) + "/*/metadata.json")}
         want = self.languages or sorted({c for p in have for c in p.split("_")}) or self.LANGUAGES.split(",")
@@ -1675,6 +1689,8 @@ class Translate(Gateway):
         return self.arch(pi) in ("", "aarch64", "arm64", "x86_64")
 
     def memory_ok(self, pi):
+        if IMAGE:
+            return True         # (the computer it runs on: its first start checks)
         mb = self.memory(pi)
         return mb is None or mb >= self.MIN_MEMORY
 
@@ -1866,8 +1882,12 @@ class Video(Gateway):
         ctx = ssl.create_default_context()
 
         def get(u):
-            with urllib.request.urlopen(u, timeout=120, context=ctx) as r:
-                return r.read()
+            try:
+                with urllib.request.urlopen(u, timeout=120, context=ctx) as r:
+                    return r.read()
+            except OSError as e:            # (no network, a refused certificate, a missing build)
+                raise Failed("Couldn't download %s (%s): videogate isn't installed." % (
+                    u, getattr(e, "reason", None) or e))
         sums = get(sums_url).decode("utf-8", "replace")
         want = None
         for line in sums.splitlines():
@@ -2743,6 +2763,8 @@ def settings_for(svc, argv):
 def main(argv=None, pi=None):
     argv = sys.argv[1:] if argv is None else argv
     pi = pi or Pi()
+    if IMAGE:
+        os.environ["SYSTEMD_OFFLINE"] = "1"     # (systemctl: the units enabled, nothing started)
     if not argv or argv[0] in ("-h", "--help", "help"):
         say(__doc__.strip())
         return 0 if argv else 2

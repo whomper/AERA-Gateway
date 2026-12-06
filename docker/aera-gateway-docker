@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+"""aera-gateway-docker - the Gateway's Docker image is the Gateway: systemd
+runs in the container as on a Raspberry Pi, and every service in it was
+installed by `aera-gateway install all` (decided 6 Dec 2026). This program
+does the two things a container has that a Pi hasn't, each as a unit of
+its own:
+
+  aera-gateway-docker data       at boot, before the services: what is
+                                 kept (the volume at /data) where the
+                                 services keep it, as on a Pi
+  aera-gateway-docker settings   the compose file's settings (environment
+                                 variables), given to `aera-gateway install`
+                                 for each service when a container is new
+                                 or they change
+
+The settings (docker/compose.yml lists them):
+  AERA_SERVICES      "all" (mail only with AERA_MAIL), or some of
+                     mail dav ftp web pdf translate radio update video claude dash
+  AERA_ALLOW         the Ataris' addresses (IP1,IP2); empty: the home network
+  AERA_ALLOW_LOCAL   1: dav, ftp, web, radio and video may reach the home network
+  AERA_MAIL          "IMAP SMTP[:587] [POP3]": the mail provider's servers
+  AERA_LIBRARY       1: the Library, in the folder mounted at /srv/library
+  AERA_LIBRARY_PASSWORD   the Library behind this password
+  AERA_LANGUAGES     translate's languages at the first start (en,de)
+  AERA_BROWSER       1: web with the Gateway's browser (the -browser image)
+  AERA_DASH_ALLOW    who may see the dashboard (IP1,IP2); empty: the home network
+  AERA_DASH_PASSWORD the dashboard's admin pages, behind this password
+  AERA_VERBOSE       1: every service logs every request
+  AERA_ARGS_<KEY>    more of `aera-gateway install KEY`'s options
+  CLAUDE_BACKEND     claudeai (default), api or demo
+  CLAUDE_SESSION_KEY, ANTHROPIC_API_KEY   ClaudeST's key
+
+The passwords and keys go to the installer on its standard input or into
+ClaudeST's settings file, never on a command line or in the log.
+
+Standard Python 3 only.
+"""
+
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import os
+import pwd
+import shlex
+import subprocess
+import sys
+
+SRC = "/opt/aera-gateway-src/gateway"
+INSTALLER = SRC + "/aera-gateway"
+DATA = "/data"
+APPLIED = "/var/lib/aera-gateway-docker/applied"     # (the container's own: a new one applies them again)
+LIBRARY = "/srv/library"
+# what is kept: the volume's folder, where the services have it, whose
+# (the folders the image before 1.75 kept, in the same places)
+KEPT = (("eftpgate", "/var/lib/eftpgate", "eftpgate", 0o700),
+        ("claude-st/state", "/var/lib/claude-st", "claude-st", 0o700),
+        ("claude-st/etc", "/etc/claude-st", "root", 0o755),
+        ("translate", "/var/lib/translategate", "translategate", 0o755),
+        ("translate/models", "/opt/translategate/models", "translategate", 0o755),
+        ("webgate", "/var/lib/webgate", "webgate", 0o700),
+        ("videogate", "/var/lib/videogate", "videogate", 0o700),
+        ("dashgate", "/var/lib/dashgate", "dashgate", 0o700),
+        ("aera-gateway", "/etc/aera-gateway", "root", 0o755))
+# the services in the installer's order, and each one's unit
+UNITS = {"mail": "emailgate", "dav": "ecalgate", "ftp": "eftpgate", "web": "webgate", "pdf": "pdfgate",
+         "translate": "translategate", "radio": "radiogate", "update": "updategate", "video": "videogate",
+         "dash": "dashgate", "claude": "claude-st"}
+LOCAL = ("dav", "ftp", "web", "radio", "video")         # --allow-local
+VERBOSE = ("dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "dash")
+
+
+def say(*words):
+    print("aera-gateway-docker:", *words, flush=True)
+
+
+def environment():
+    """the container's settings: PID 1's environment (systemd's units don't
+    inherit it)"""
+    with open("/proc/1/environ", "rb") as f:
+        pairs = [p.decode("utf-8", "replace").partition("=") for p in f.read().split(b"\0") if p]
+    return {k: v.strip() for k, _, v in pairs if k.startswith(("AERA_", "CLAUDE_", "ANTHROPIC_"))}
+
+
+def flag(env, name):
+    return env.get(name, "").lower() in ("1", "yes", "true", "on")
+
+
+def addresses(value):
+    return ",".join(value.replace(",", " ").split()) or "any"
+
+
+# --------------------------------------------------------------- data
+
+def data():
+    """each kept folder from the volume, bound where the service keeps it;
+    the first time, the volume's folder starts as the image had it"""
+    for sub, path, user, mode in KEPT:
+        keep = os.path.join(DATA, sub)
+        if not os.path.isdir(keep):
+            os.makedirs(keep)
+            if os.path.isdir(path) and not os.path.islink(path):
+                subprocess.run(["cp", "-a", path + "/.", keep], check=True)
+        if os.path.islink(path):
+            os.unlink(path)
+        os.makedirs(path, exist_ok=True)
+        subprocess.run(["mount", "--bind", keep, path], check=True)
+        try:
+            u = pwd.getpwnam(user)
+        except KeyError:
+            continue
+        subprocess.run(["chown", "-R", "%d:%d" % (u.pw_uid, u.pw_gid), path], check=True)
+        os.chmod(path, mode)
+    # ClaudeST's settings: root's, its group may read them
+    conf = "/etc/claude-st/claude-st.env"
+    if os.path.exists(conf):
+        subprocess.run(["chown", "root:claude-st", conf], check=False)
+        os.chmod(conf, 0o640)
+
+
+# --------------------------------------------------------------- settings
+
+def wanted(env):
+    want = env.get("AERA_SERVICES", "")
+    if not want or want == "all":
+        return [k for k in UNITS if k != "mail" or env.get("AERA_MAIL")]
+    names = want.replace(",", " ").split()
+    odd = [n for n in names if n not in UNITS]
+    if odd:
+        raise SystemExit("aera-gateway-docker: AERA_SERVICES: no service %s; there are %s" % (
+            ", ".join(odd), ", ".join(UNITS)))
+    return [k for k in UNITS if k in names]
+
+
+def installed(key):
+    return os.path.exists("/etc/systemd/system/%s.service" % UNITS[key])
+
+
+def install_args(key, env):
+    """(the installer's options for a service, what goes to its standard
+    input: a password, or None)"""
+    allow = addresses(env.get("AERA_ALLOW", ""))
+    secret = None
+    if key == "claude":
+        argv = ["--network", "--atari", allow, "--backend", env.get("CLAUDE_BACKEND") or "claudeai"]
+    elif key == "dash":
+        argv = ["--allow", addresses(env.get("AERA_DASH_ALLOW", ""))]
+        if env.get("AERA_DASH_PASSWORD"):
+            argv.append("--password")
+            secret = env["AERA_DASH_PASSWORD"]
+        elif os.path.exists("/etc/aera-gateway/dash-admin"):
+            argv += ["--admin-port", "8889"]        # (its password kept in /data)
+    elif key == "mail":
+        servers = env.get("AERA_MAIL", "").split()
+        if len(servers) not in (2, 3):
+            raise ValueError("AERA_MAIL wants IMAP SMTP[:587] [POP3]")
+        argv = servers + ["--allow", allow]
+    else:
+        argv = ["--allow", allow]
+    if key in LOCAL:
+        argv.append("--allow-local" if flag(env, "AERA_ALLOW_LOCAL") else "--no-allow-local")
+    if key in VERBOSE:
+        argv.append("-v" if flag(env, "AERA_VERBOSE") else "--no-verbose")
+    if key == "web":
+        argv.append("--browser" if flag(env, "AERA_BROWSER") else "--no-browser")
+    if key == "ftp":
+        if flag(env, "AERA_LIBRARY"):
+            argv += ["--library", LIBRARY]
+            if env.get("AERA_LIBRARY_PASSWORD"):
+                argv.append("--library-password")
+                secret = env["AERA_LIBRARY_PASSWORD"]
+        else:
+            argv.append("--no-library")
+    if key == "translate":
+        models = "/opt/translategate/models"
+        if not any("_" in d for d in (os.listdir(models) if os.path.isdir(models) else [])):
+            argv += ["--languages", env.get("AERA_LANGUAGES") or "en,de"]    # (the first time; then the apps')
+    argv += shlex.split(env.get("AERA_ARGS_" + key.upper(), ""))
+    return argv, secret
+
+
+def installer():
+    """the installer as a module, for ClaudeST's settings file"""
+    loader = importlib.machinery.SourceFileLoader("aera_gateway", INSTALLER)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("aera_gateway", loader))
+    loader.exec_module(mod)
+    return mod
+
+
+def claude_keys(env):
+    """ClaudeST's keys from the environment, into its settings file (kept
+    in /data), its bridge started again if one changed"""
+    ag = installer()
+    pi = ag.Pi()
+    changed = False
+    for name in ("CLAUDE_SESSION_KEY", "ANTHROPIC_API_KEY"):
+        if env.get(name) and ag.CLAUDE.get_var(pi, name) != env[name]:
+            ag.CLAUDE.set_var(pi, name, env[name])
+            changed = True
+    if changed:
+        subprocess.run(["systemctl", "restart", "claude-st"], check=False)
+        say("ClaudeST's key, from the settings, is in its settings file")
+
+
+def run(argv, secret=None):
+    say("aera-gateway " + " ".join(shlex.quote(a) for a in argv))
+    r = subprocess.run([INSTALLER] + argv, input=(secret + "\n") if secret else "", universal_newlines=True)
+    return r.returncode == 0
+
+
+def settings():
+    env = environment()
+    version = installer().VERSION
+    mark = hashlib.sha256(json.dumps([version, sorted(env.items())]).encode()).hexdigest()
+    try:
+        with open(APPLIED) as f:
+            if f.read().strip() == mark:
+                say("the settings are as they were: nothing to do")
+                return 0
+    except OSError:
+        pass
+    want = wanted(env)
+    failed = []
+    # those not wanted first (a Library without pdf is refused, not broken)
+    for key in [k for k in UNITS if k not in want and installed(k)]:
+        if not run(["remove", key]):
+            failed.append(key)
+    for key in want:
+        try:
+            argv, secret = install_args(key, env)
+        except ValueError as e:
+            say("%s: %s" % (key, e))
+            failed.append(key)
+            continue
+        if not run(["install", key] + argv, secret):
+            failed.append(key)
+        elif key == "claude":
+            claude_keys(env)
+    if failed:
+        say("not set up as the settings say: %s (see above); the others run. It tries again at the next "
+            "start." % ", ".join(failed))
+        return 1
+    os.makedirs(os.path.dirname(APPLIED), exist_ok=True)
+    with open(APPLIED, "w") as f:
+        f.write(mark + "\n")
+    say("AERA-Gateway %s: %s; %s" % (version, " ".join(want), "only " + env["AERA_ALLOW"]
+                                     if env.get("AERA_ALLOW") else "the home network"))
+    return 0
+
+
+def main():
+    if sys.argv[1:] == ["data"]:
+        return data()
+    if sys.argv[1:] == ["settings"]:
+        return settings()
+    sys.exit("usage: aera-gateway-docker data | settings")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

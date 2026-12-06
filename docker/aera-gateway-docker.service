@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 AERA | Erez Yaary
+# The Gateway in Docker: the compose file's settings, given to
+# `aera-gateway install` for each service when the container is new or
+# they change (the first time, translate's languages are downloaded)
+[Unit]
+Description=AERA-Gateway in Docker: the compose file's settings
+After=aera-gateway-data.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=DEBIAN_FRONTEND=noninteractive
+ExecStart=/usr/local/sbin/aera-gateway-docker settings
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

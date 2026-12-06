@@ -1391,8 +1391,8 @@ that lets the page run only its own script and ask only the Gateway.
   from the kernel's list of connections (`/proc/net/tcp`), as are the
   connections open now on every service's port.
 - **The services' states and settings:** from systemd and the units'
-  command lines on a Raspberry Pi; from `aera-gateway-run`
-  (`/run/aera-gateway/services.json`) in a container.
+  command lines, on a Raspberry Pi and in Docker alike. In Docker,
+  `where` is `container` (from systemd's own `/run/systemd/container`).
 - **The counts start again** when dashgate starts (decided 10 Nov 2026).
 
 ### Refusals
@@ -1461,8 +1461,9 @@ How it is kept safe (guideline 7.3):
 - **The log** is shown as the service keeps it (who connected where,
   never contents or passwords), so the page shows nothing the log doesn't
   hold.
-- **In a container** there are no admin pages: the container's
-  environment holds its settings.
+- **In Docker** the admin pages are there as on a Pi, with
+  `AERA_DASH_PASSWORD` for `--password`. A change made there lasts until
+  the container is made again from its compose file.
 
 dashgate's log gains: `IP signed in to the admin pages`, `IP: a wrong
 admin password`, `IP changed the settings of SERVICE: done` (or `it
