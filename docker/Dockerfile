@@ -45,9 +45,12 @@ RUN export AERA_GATEWAY_IMAGE=1 DEBIAN_FRONTEND=noninteractive MAKEFLAGS="-j$(np
 COPY --chmod=755 docker/aera-gateway-docker /usr/local/sbin/aera-gateway-docker
 COPY --chmod=644 docker/aera-gateway-data.service docker/aera-gateway-docker.service \
      docker/aera-gateway-log.service /etc/systemd/system/
+# (and nothing of the host's touched from the privileged container: its
+# kernel modules, its kernel's settings, its network's on the host's network)
 RUN SYSTEMD_OFFLINE=1 systemctl enable aera-gateway-data aera-gateway-docker aera-gateway-log \
     && SYSTEMD_OFFLINE=1 systemctl mask console-getty.service getty.target systemd-logind.service \
-        systemd-firstboot.service
+        systemd-firstboot.service systemd-modules-load.service systemd-sysctl.service systemd-binfmt.service \
+        proc-sys-fs-binfmt_misc.automount
 
 VOLUME /data
 # mail 143 587 110, dav 8180, ftp 2121 and 30000-30099, web 8280, pdf 8380,
