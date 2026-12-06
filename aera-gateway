@@ -35,6 +35,7 @@ the new one answers.
 
 import argparse
 import contextlib
+import errno
 import getpass
 import glob
 import grp
@@ -189,7 +190,14 @@ class Pi:
         os.makedirs(self.path(p), exist_ok=True)
 
     def rename(self, a, b):
-        os.rename(self.path(a), self.path(b))
+        try:
+            os.rename(self.path(a), self.path(b))
+        except OSError as e:
+            # a folder from a Docker image's layer can't be renamed in the
+            # container (overlayfs: EXDEV): copied, then removed
+            if e.errno != errno.EXDEV:
+                raise
+            shutil.move(self.path(a), self.path(b))
 
     def remove(self, p):
         with contextlib.suppress(FileNotFoundError):
