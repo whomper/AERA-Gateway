@@ -88,6 +88,18 @@ if a == ["--version"]:
     print("2099.01.01"); sys.exit(0)
 url = a[-1]
 known = json.load(open(%r))
+# as yt-dlp does: the page fetched through the proxy it is given (only this computer's pages: the test's)
+if "--proxy" in a and url.startswith("http://127.0.0.1"):
+    import urllib.request, urllib.error
+    px = a[a.index("--proxy") + 1]
+    op = urllib.request.build_opener(urllib.request.ProxyHandler({"http": px, "https": px}))
+    try:
+        op.open(url, timeout=10).read()
+    except urllib.error.HTTPError as e:
+        if e.code == 403:
+            print("ERROR: Unable to download webpage: HTTP Error 403: Forbidden (the proxy)", file=sys.stderr); sys.exit(1)
+    except OSError as e:
+        print("ERROR: " + str(e), file=sys.stderr); sys.exit(1)
 if url not in known:
     print("ERROR: Unsupported URL: " + url, file=sys.stderr); sys.exit(1)
 json.dump(known[url], sys.stdout)
@@ -275,6 +287,35 @@ def main():
         sk.close()
     finally:
         g.stop()
+    # the proxy yt-dlp and ffmpeg go through: every host checked, a CONNECT's too
+    sys.path.insert(0, HERE)
+    import videogate
+    for allow, want in ((False, 403), (True, 200)):
+        px = videogate.CheckedProxy(allow)
+        # (a raw request: urllib leaves the proxy out for 127.0.0.1 where no_proxy says so)
+        sk = socket.create_connection(("127.0.0.1", px.port), 5)
+        sk.sendall(("GET http://127.0.0.1:%d/clip.mkv HTTP/1.0\r\nHost: x\r\n\r\n" % wport).encode())
+        resp = b""
+        while b"\r\n\r\n" not in resp or len(resp.partition(b"\r\n\r\n")[2]) < 16:
+            d = sk.recv(65536)
+            if not d:
+                break
+            resp += d
+        sk.close()
+        got = int(resp.split(b" ")[1]) if resp.startswith(b"HTTP/") else 0
+        body = resp.partition(b"\r\n\r\n")[2][:16]
+        check(got == want and (want != 200 or body == open(clip, "rb").read(16)),
+              "the proxy, %s --allow-local: a page on this computer %d" % ("with" if allow else "without", got))
+        sk = socket.create_connection(("127.0.0.1", px.port), 5)
+        sk.sendall(("CONNECT 127.0.0.1:%d HTTP/1.1\r\nHost: x\r\n\r\n" % wport).encode())
+        first = sk.recv(64).split(b"\r\n")[0]
+        sk.close()
+        check((b" 403 " in first) == (not allow) and (b" 200 " in first) == allow,
+              "the proxy's CONNECT, %s --allow-local: %r" % ("with" if allow else "without", first))
+        sk = socket.create_connection(("127.0.0.1", px.port), 5)
+        sk.sendall(b"GET ftp://127.0.0.1/x HTTP/1.1\r\n\r\n")
+        check(b" 400 " in sk.recv(64), "the proxy refuses what isn't http (400)")
+        sk.close()
     # without --allow-local: an address on the home network refused
     g = Gate(work, [])
     try:

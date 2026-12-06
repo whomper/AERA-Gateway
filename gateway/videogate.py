@@ -55,9 +55,11 @@ next carries the change. Over kbs, the threshold goes up, then the frame
 rate halves. A paused Atari stops reading: after 10 minutes the
 connection is closed.
 
-The rules are aeragate's: the home network only, or --allow; the video's
-host and its media's host never on the home network without
---allow-local; ffmpeg reads only http(s) and HLS. The log says who
+The rules are aeragate's: the home network only, or --allow; nothing on
+the home network reached without --allow-local: yt-dlp and ffmpeg go out
+only through videogate's own proxy on the loopback (CheckedProxy), which
+checks every host they connect to, a redirect's included, and connects
+only to the address it checked; ffmpeg reads only http(s) and HLS. The log says who
 watched which host, how long and how much, never the address's path or
 the title. --jobs videos at once (2); ffmpeg and aeravid at a low
 priority, ffmpeg with --memory-mb.
@@ -101,6 +103,7 @@ TITLE_MAX = 120
 
 
 class Config:
+    proxy = None                    # CheckedProxy: yt-dlp's and ffmpeg's way out
     allow = []
     allow_local = False
     ytdlp = "yt-dlp"
@@ -110,6 +113,106 @@ class Config:
     memory = 512 << 20
     timeout = 30
     verbose = False
+
+
+class CheckedProxy:
+    """A web proxy on the Pi's own loopback, for yt-dlp and ffmpeg alone: every
+    connection either makes, a redirect's included, goes through it, and each
+    host is checked as aeragate checks one (lookup: never the home network
+    without --allow-local; dial: only the address that was checked). CONNECT
+    for https (the TLS is the client's own, end to end, its certificate checked
+    by yt-dlp or ffmpeg), and absolute-URI requests for plain http. A refused
+    host gets 403 and a line in the log naming the host, never a path."""
+
+    HEAD_MAX = 16384
+
+    def __init__(self, allow_local):
+        self.allow_local = allow_local
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        self.url = "http://127.0.0.1:%d" % self.port
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self):
+        while True:
+            try:
+                c, _ = self.sock.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.one, args=(c,), daemon=True).start()
+
+    @staticmethod
+    def answer(c, status, words):
+        try:
+            c.sendall(("HTTP/1.1 %d %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n" % (status, words)).encode())
+        except OSError:
+            pass
+
+    def one(self, c):
+        up = None
+        try:
+            c.settimeout(Config.timeout)
+            head = b""
+            while b"\r\n\r\n" not in head:
+                d = c.recv(4096)
+                if not d:
+                    return
+                head += d
+                if len(head) > self.HEAD_MAX:
+                    self.answer(c, 431, "Request Header Fields Too Large")
+                    return
+            head, _, rest = head.partition(b"\r\n\r\n")
+            lines = head.decode("latin-1").split("\r\n")
+            parts = lines[0].split(" ")
+            if len(parts) != 3:
+                self.answer(c, 400, "Bad Request")
+                return
+            method, target, version = parts
+            if method == "CONNECT":
+                host, _, port = target.rpartition(":")
+                host = host.strip("[]")
+                path = None
+            else:
+                u = urlsplit(target)
+                if u.scheme != "http" or not u.hostname:
+                    self.answer(c, 400, "Bad Request")
+                    return
+                host, port = u.hostname, str(u.port or 80)
+                path = (u.path or "/") + ("?" + u.query if u.query else "")
+            if not host or not port.isdigit() or not 0 < int(port) < 65536:
+                self.answer(c, 400, "Bad Request")
+                return
+            try:
+                addrs = aeragate.lookup(host, int(port), self.allow_local)
+                up = aeragate.dial(addrs, Config.timeout)
+            except aeragate.HomeNetwork:
+                aeragate.say("videogate: refused %s, on the home network" % host)
+                self.answer(c, 403, "Forbidden")
+                return
+            except OSError:
+                self.answer(c, 502, "Bad Gateway")
+                return
+            if path is None:
+                c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                if rest:
+                    up.sendall(rest)
+            else:
+                keep = [l for l in lines[1:] if l.split(":", 1)[0].strip().lower() not in
+                        ("proxy-connection", "proxy-authorization", "connection", "keep-alive")]
+                up.sendall(("%s %s %s\r\n" % (method, path, version)).encode("latin-1") +
+                           "".join(l + "\r\n" for l in keep).encode("latin-1") + b"Connection: close\r\n\r\n" + rest)
+            aeragate.relay(c, up, PAUSE_MAX, Config.timeout)
+        except (OSError, ValueError, UnicodeError):
+            pass
+        finally:
+            for s in (c, up):
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
 
 
 class Refused(Exception):
@@ -159,15 +262,24 @@ def version_of(cmd, pattern):
         return None
 
 
+def child_env():
+    """the environment for yt-dlp and ffmpeg: without the proxy variables, so that
+    no no_proxy can send them round videogate's checked proxy"""
+    return {k: v for k, v in os.environ.items()
+            if k.lower() not in ("no_proxy", "http_proxy", "https_proxy", "all_proxy", "ftp_proxy")}
+
+
 def probe(url, height=0):
     """yt-dlp's account of the video, and with height its picture's stream
     (the smallest at least that high, else the largest): a dict"""
     checked_url(url)
     sel = "bv*[height>=%d][protocol^=http]/bv*[protocol^=http]/b[protocol^=http]/bv*/b" % height if height else "b/bv*"
     args = [Config.ytdlp, "--no-config", "--no-playlist", "--no-warnings", "-J", "-f", sel, "-S", "+res,+br"]
+    if Config.proxy:
+        args += ["--proxy", Config.proxy.url]
     args += ["--", url]
     try:
-        r = subprocess.run(args, capture_output=True, timeout=Config.timeout * 2)
+        r = subprocess.run(args, capture_output=True, timeout=Config.timeout * 2, env=child_env())
     except subprocess.TimeoutExpired:
         raise Refused(502, "the site took too long")
     except OSError:
@@ -371,6 +483,8 @@ class Handler(BaseHTTPRequestHandler):
                        if isinstance(k, str) and isinstance(v, str) and "\n" not in k + v and "\r" not in k + v)
         ff = [Config.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
               "-protocol_whitelist", "http,https,tls,tcp,crypto,hls,httpproxy"]
+        if Config.proxy:
+            ff += ["-http_proxy", Config.proxy.url]
         if hdrs:
             ff += ["-headers", hdrs]
         if at > 0 and not live:
@@ -378,7 +492,7 @@ class Handler(BaseHTTPRequestHandler):
         ff += ["-i", media, "-an", "-sn", "-dn", "-threads", "2",
                "-vf", "%sfps=%g,scale=%d:%d:flags=area,setsar=1" % ("hue=s=0," if col != "screen" else "", fps, pw, ph),
                "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1"]
-        dec = subprocess.Popen(ff, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        dec = subprocess.Popen(ff, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env())
         low(dec, Config.memory)
         palfile = None
         if col == "bw" and fmt in PAL_SIZE:
@@ -526,6 +640,7 @@ def main(argv=None):
     Config.memory = a.memory_mb << 20
     Config.timeout = a.timeout
     Config.verbose = a.verbose
+    Config.proxy = CheckedProxy(a.allow_local)
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
     srv.daemon_threads = True
     aeragate.say("videogate %s listening on %s:%d" % (VERSION, a.bind, a.port))

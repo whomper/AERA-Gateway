@@ -1265,9 +1265,13 @@ page or video, 502 the site or yt-dlp failed, 503 too many at once.
 
 - The home network only, or `--allow`. The video's host and its media's
   host are checked by aeragate: never on the home network without
-  `--allow-local`. yt-dlp fetches the page itself, so a redirect from a
-  public page to a home address isn't seen there; the media's host still
-  is, so such a video fails unless `--allow-local`.
+  `--allow-local`. yt-dlp and ffmpeg reach the web only through a proxy of
+  videogate's own on the Pi's loopback, which checks every host they ask
+  for the same way, a redirect's and each HLS piece's included, and dials
+  only the address it checked (CONNECT for https: their TLS stays theirs,
+  certificates checked); a refused host gets 403 and a log line naming
+  the host. They start without `no_proxy` or `*_proxy` in their
+  environment, so nothing goes round it.
 - yt-dlp runs with `--no-config --no-playlist`, the address after `--`;
   ffmpeg reads only http, https, TLS and HLS
   (`-protocol_whitelist http,https,tls,tcp,crypto,hls,httpproxy`).
