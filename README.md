@@ -49,6 +49,20 @@ curl -fsSLO https://raw.githubusercontent.com/whomper/AERA-Gateway/main/docker/c
 nano compose.yml && docker compose up -d
 ```
 
+The container is the same Gateway as a Pi install, an exact copy with one
+exception: there is no Samba share for the Library (decided 6 Dec 2026).
+- **It runs privileged**, because systemd runs inside it, as on a Pi.
+  The installer's own recipes set up every service with the same units,
+  timers, users and packages, and CI holds the image to a real install.
+- **The Library** is the folder mounted at `/srv/library` (`./library`
+  beside the compose file), with `AERA_LIBRARY: "1"`.
+- **An update** means pulling a new image:
+  `docker compose pull && docker compose up -d`.
+
+A Raspberry Pi keeps its normal install, with `aera-gateway` and
+`update-pi.sh`. The image is for other computers.
+[docs/DOCKER.md](docs/DOCKER.md) has the settings.
+
 `GATEWAY_IP` is the Gateway's address on your home network, `ATARI_IP` the
 Atari's; each Atari program takes `GATEWAY_IP` and its service's port.
 

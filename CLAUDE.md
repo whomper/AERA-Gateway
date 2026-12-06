@@ -113,6 +113,11 @@ sessions stay as they are.)
   and what the apps need, as one candidate through the regression gate
   and the AERA Orchestrator's go. An app's protocol change waits for that release,
   unless an app's release needs it sooner.
+    - **A feature ships whole** (decided 6 Dec 2026; guidelines 1.2,
+      AERA-Atari fc654ca). A body of work is never split across releases
+      to get part of it out sooner, and no session proposes such a split.
+      A feature goes out complete, with the fixes made meanwhile, in one
+      release.
     - The one exception goes out on its own at once, with only that fix
       and its notes saying why: a fault that loses or damages data, a
       security fault, or a crash or breakage that stops users working.
