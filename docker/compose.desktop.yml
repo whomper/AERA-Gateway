@@ -26,6 +26,7 @@ services:
       - "8480:8480"             # translate
       - "8580:8580"             # radio
       - "8680:8680"             # update
+      - "8780:8780"             # video
       - "2323:2323"             # claude
       - "8888:8888"             # the dashboard: http://localhost:8888/
     volumes:

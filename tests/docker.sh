@@ -44,8 +44,8 @@ waitport() {
 
 echo "== the services, each on its port"
 start
-for p in 143 587 8180 2121 8280 8380 8480 8580 8680 2323 8888; do waitport "$p"; done
-ok "mail, dav, ftp, web, pdf, translate, radio, update, claude and the dashboard answer"
+for p in 143 587 8180 2121 8280 8380 8480 8580 8680 8780 2323 8888; do waitport "$p"; done
+ok "mail, dav, ftp, web, pdf, translate, radio, update, video, claude and the dashboard answer"
 
 python3 - <<'PY'
 import socket, urllib.request
@@ -61,6 +61,8 @@ st, _, body = get("http://127.0.0.1:8480/status")
 assert body.startswith(b"translategate 1\nengine stand-in"), body
 st, _, body = get("http://127.0.0.1:8580/version")
 assert body.startswith(b"radiogate ") and b"ffmpeg none" not in body, body
+st, _, body = get("http://127.0.0.1:8780/version")
+assert body.startswith(b"videogate ") and b"ffmpeg none" not in body and not body.rstrip().endswith(b"yt-dlp none"), body
 # webgate's own pages; aerajsc answers through the container's own inetd
 proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:8280"})
 op = urllib.request.build_opener(proxy)
@@ -71,7 +73,7 @@ with op.open("http://webgate/scripts", timeout=20) as r:
 s = socket.create_connection(("127.0.0.1", 2121), timeout=10)
 assert s.recv(200).startswith(b"220 eftpgate"), "no eftpgate banner"
 s.close()
-print("ok: dav, pdf, translate, radio, web (with aerajsc) and ftp answer as they should")
+print("ok: dav, pdf, translate, radio, video (with yt-dlp), web (with aerajsc) and ftp answer as they should")
 # the dashboard: each service running, and the connections above counted
 import json, time
 for _ in range(20):

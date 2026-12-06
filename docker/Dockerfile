@@ -19,18 +19,20 @@ COPY pdf /src/pdf
 COPY pens /src/pens
 COPY jsc /src/jsc
 COPY gateway/aera-gateway /src/gateway/aera-gateway
+COPY gateway/aeravid.c /src/aeravid.c
 RUN V=$(sed -n 's/^VERSION = "\([0-9.]*\)".*/\1/p' /src/gateway/aera-gateway) \
     && rm -f /src/pdf/aerapdf /src/pens/aerapens /src/jsc/aerajsc \
     && make -s -C /src/pdf -j"$(nproc)" \
     && make -s -C /src/pens PENS_BUILD="v$V" \
     && make -s -C /src/jsc -j"$(nproc)" \
+    && cc -O2 -o /src/aeravid /src/aeravid.c \
     && echo "$V" > /src/VERSION
 
 FROM debian:trixie-slim
 ARG BROWSER=0
 # Python and the packages the services take on a Raspberry Pi (guideline
 # 7.3): Pillow for webgate, paramiko for eftpgate's SFTP, ffmpeg for
-# radiogate; setpriv runs each service as its own user
+# radiogate and videogate; setpriv runs each service as its own user
 RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
         python3 python3-venv python3-pil python3-paramiko ffmpeg ca-certificates util-linux \
     && if [ "$BROWSER" = 1 ]; then apt-get install -y -qq --no-install-recommends \
@@ -38,7 +40,8 @@ RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # the users, as on a Raspberry Pi; aera-translate may use translategate's socket
-RUN for u in emailgate ecalgate eftpgate webgate pdfgate translategate radiogate updategate dashgate aerahelper; do \
+RUN for u in emailgate ecalgate eftpgate webgate pdfgate translategate radiogate updategate videogate \
+             videogate-update dashgate aerahelper; do \
         useradd --system --no-create-home --shell /usr/sbin/nologin "$u"; done \
     && useradd --system --home-dir /var/lib/claude-st --shell /usr/sbin/nologin claude-st \
     && groupadd --system aera-translate \
@@ -63,6 +66,14 @@ COPY --from=build /src/pdf/EPDF /opt/aera-gateway-pdf/SOURCE
 COPY --from=build /src/pdf/epdf/third_party/liberation/fonts/ /opt/aera-gateway-pdf/fonts/
 COPY --from=build /src/pens/aerapens /opt/aera-gateway-pens/aerapens
 COPY --from=build /src/jsc/aerajsc /opt/aera-gateway-jsc/aerajsc
+COPY --from=build /src/aeravid /opt/videogate/bin/aeravid
+# video's yt-dlp and Deno, as install video fetches them: each checked
+# against its makers' published sum (decided 5 Dec 2026); kept current by
+# aera-gateway-run as videogate-update, at each start and daily
+RUN python3 -c "import importlib.util as u, importlib.machinery as m, platform; \
+l = m.SourceFileLoader('ag', '/opt/aera-gateway/aera-gateway'); ag = u.module_from_spec(u.spec_from_loader('ag', l)); \
+l.exec_module(ag); ag.Video().tools_into(platform.machine(), '/opt/videogate/bin')" \
+    && chown -R videogate-update /opt/videogate/bin
 COPY docker/aera-gateway-run /usr/local/bin/aera-gateway-run
 
 # what is kept lives in /data (a volume); the programs find it where they
@@ -74,12 +85,13 @@ RUN mkdir -p /data /etc /var/lib \
     && ln -s /data/translate /var/lib/translategate \
     && ln -s /data/translate/models /opt/translategate/models \
     && ln -s /data/webgate /var/lib/webgate \
+    && ln -s /data/videogate /var/lib/videogate \
     && chmod 755 /opt/aera-gateway/*.py /usr/local/bin/aera-gateway-run \
     && chmod 644 /opt/aera-gateway/aeragate.py
 
 VOLUME /data
 # mail 143 587 110, dav 8180, ftp 2121 and 30000-30099, web 8280, pdf 8380,
-# translate 8480, radio 8580, update 8680, ClaudeST 2323, the dashboard 8888
-EXPOSE 143 587 110 8180 2121 30000-30099 8280 8380 8480 8580 8680 2323 8888
+# translate 8480, radio 8580, update 8680, video 8780, ClaudeST 2323, the dashboard 8888
+EXPOSE 143 587 110 8180 2121 30000-30099 8280 8380 8480 8580 8680 8780 2323 8888
 STOPSIGNAL SIGTERM
 CMD ["/usr/local/bin/aera-gateway-run"]
