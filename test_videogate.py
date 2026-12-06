@@ -263,6 +263,27 @@ def main():
             check(s == 400 and b.startswith(b"videogate: "), "400 for %s: %r" % (why, b.strip()[:50]))
         s, _, b = g.get("/play?" + q(url="https://videos.example.org/nourl", fmt="st4", w=320, h=200, fps=1250))
         check(s in (502, 404), "no stream in yt-dlp's answer: %d" % s)
+        # the stream where yt-dlp's -J may put it: only in requested_downloads; an address it reads as a
+        # list (its first video); none at all (502, and the Gateway's log says what yt-dlp gave, no address)
+        base = "http://127.0.0.1:%d/" % wport
+        vid = {"title": "x", "duration": 4, "width": 480, "height": 270}
+        known[base + "dl"] = dict(vid, requested_downloads=[{"format_id": "160", "url": media}])
+        known[base + "list"] = {"_type": "playlist", "title": "a list", "entries": [dict(vid, url=media)]}
+        known[base + "none"] = dict(vid, format_id="160", protocol="https",
+                                    formats=[{"format_id": "160", "protocol": "https"}])
+        with open(os.path.join(work, "known.json"), "w") as f:
+            json.dump(known, f)
+        for name in ("dl", "list"):
+            s, _, b = g.get("/play?" + q(url=base + name, fmt="mono", w=160, h=96, fps=1250))
+            pk, _ = packets(b)
+            check(s == 200 and any(p[0] == "V" for p in pk), "the stream found: %s (%d, %d frames)" % (
+                {"dl": "only in requested_downloads", "list": "a list's first video"}[name], s,
+                sum(1 for p in pk if p[0] == "V")))
+        s, _, b = g.get("/play?" + q(url=base + "none", fmt="mono", w=160, h=96, fps=1250))
+        glog = open(os.path.join(work, "gate.log")).read()
+        check(s == 502 and b"no stream for that video" in b and
+              "no stream for that video: yt-dlp gave a video, format 160 (https), 1 formats (https), 0 with an address" in glog,
+              "no stream: 502, and the log says what yt-dlp gave")
         s, _, b = g.get("/info?" + q(url="http://127.0.0.1:%d/unknown" % wport))
         check(s == 404, "an address yt-dlp doesn't know: 404 (%r)" % b.strip()[:60])
         known["http://127.0.0.1:%d/broken" % wport] = known["https://videos.example.org/broken"]
