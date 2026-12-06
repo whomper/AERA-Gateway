@@ -2010,7 +2010,9 @@ class Video(Gateway):
         pi.run("systemctl", "enable", "--now", self.UPDATER + ".timer", out="hide")
 
     def unit(self, ns, keep):
-        # (yt-dlp finds Deno on the PATH; ffmpeg and aeravid, two streams at once)
+        # (yt-dlp finds Deno on the PATH; ffmpeg and aeravid, two streams at once;
+        # the old unit's own HOME and PATH aren't carried, or each update would add them again)
+        keep = [k for k in keep if not k.startswith(("Environment=HOME=", "Environment=PATH="))]
         text = super().unit(ns, keep)
         text = text.replace("StateDirectory=videogate", "StateDirectory=videogate\nEnvironment=HOME=/var/lib/videogate\n"
                             "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin" % self.BIN, 1)

@@ -1222,6 +1222,13 @@ class ClaudeTest(Base):
         self.assertIn("--port 8780 --allow 192.168.1.60 --allow-local --aeravid", self.execstart("videogate"))
         self.assertEqual(len(self.downloads), 2)
         self.assertEqual(len([c for c in self.pi.cmds if c[0] == "cc"]), 1)
+        # an update writes the unit again: its own lines once, whatever else is carried
+        self.pi.write(ag.unit_path("videogate"), self.unit("videogate").replace(
+            "Restart=always", "Environment=HTTPS_PROXY=http://192.168.1.2:3128\nRestart=always"))
+        self.assertEqual(self.run_ag("install", "video"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "video"), 0, self.err)
+        for line in ("Environment=HOME=/var/lib/videogate", "Environment=HTTPS_PROXY=http://192.168.1.2:3128"):
+            self.assertEqual(self.unit("videogate").splitlines().count(line), 1, self.unit("videogate"))
         # remove: the service, the timer, the tools and their user
         self.assertEqual(self.run_ag("remove", "video"), 0, self.err)
         self.assertIsNone(self.unit("videogate"))
