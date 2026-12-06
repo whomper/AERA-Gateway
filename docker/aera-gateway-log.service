@@ -1,12 +1,18 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Copyright (C) 2026 AERA | Erez Yaary
-# The Gateway in Docker: the journal, as the container's output (docker logs)
+# The Gateway in Docker: the journal, as the container's output (docker
+# logs). systemd leaves its own output to a terminal only: the container
+# has one (compose's tty: true), and this writes to it.
 [Unit]
 Description=AERA-Gateway in Docker: the journal to docker logs
 After=systemd-journald.service
 
 [Service]
-ExecStart=/bin/sh -c 'exec journalctl --boot --follow --output=short --no-hostname >>/proc/1/fd/1 2>&1'
+ExecStart=/usr/bin/journalctl --boot --follow --output=short --no-hostname
+StandardOutput=tty
+TTYPath=/dev/console
+TTYReset=no
+TTYVHangup=no
 Restart=always
 RestartSec=2
 

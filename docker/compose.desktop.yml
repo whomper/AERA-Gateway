@@ -16,6 +16,7 @@ services:
     image: ghcr.io/whomper/aera-gateway:latest      # with the Gateway's browser: :latest-browser
     container_name: aera-gateway
     privileged: true            # systemd runs in it
+    tty: true                   # its journal as the container's output (docker logs)
     cgroup: host
     tmpfs: [/run, /run/lock]
     restart: unless-stopped

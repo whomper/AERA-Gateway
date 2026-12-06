@@ -43,7 +43,7 @@ fi
 SYSTEMD=(--privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock)
 
 start() {         # start [MORE docker run OPTIONS]
-  docker run -d --name "$NAME" --network host "${SYSTEMD[@]}" -v "$VOL:/data" -v "$LIB:/srv/library" \
+  docker run -d -t --name "$NAME" --network host "${SYSTEMD[@]}" -v "$VOL:/data" -v "$LIB:/srv/library" \
     -e AERA_SERVICES=all -e AERA_ALLOW=127.0.0.1 -e AERA_MAIL="imap.invalid smtp.invalid:587" \
     -e AERA_ARGS_TRANSLATE="--engine stand-in" -e AERA_LIBRARY=1 \
     -e CLAUDE_BACKEND=demo -e CLAUDE_SESSION_KEY=sk-test-Wilhelmina "$@" "$IMAGE" >/dev/null

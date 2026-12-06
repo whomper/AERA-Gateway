@@ -20,6 +20,7 @@ services:
     container_name: aera-gateway
     network_mode: host
     privileged: true            # systemd runs in it
+    tty: true                   # its journal as the container's output (docker logs)
     cgroup: host
     tmpfs: [/run, /run/lock]
     restart: unless-stopped
