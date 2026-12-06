@@ -1847,9 +1847,8 @@ class Video(Gateway):
         if not os.path.isfile(self.SRC):
             raise Failed("This copy has no aeravid.c (EVideo's encoder): tools/sync-video.sh brings it.")
 
-    def names(self, pi):
-        """(yt-dlp's file, Deno's zip or None) for this Pi"""
-        arch = pi.out("uname", "-m").strip()
+    def names(self, arch):
+        """(yt-dlp's file, Deno's zip or None) for a machine (uname -m)"""
         if arch in ("aarch64", "arm64"):
             return "yt-dlp_linux_aarch64", "deno-aarch64-unknown-linux-gnu.zip"
         if arch in ("armv7l", "armv6l"):
@@ -1886,31 +1885,37 @@ class Video(Gateway):
         with open(dest, "wb") as f:
             f.write(data)
 
-    def fetch_tools(self, pi):
-        """yt-dlp, and Deno where there is a build for this Pi, into BIN (once:
-        the timer keeps them current after)"""
-        yt, deno = self.names(pi)
-        pi.makedirs(self.BIN)
-        if not pi.exists(self.BIN + "/yt-dlp"):
+    def tools_into(self, arch, folder):
+        """yt-dlp, and Deno where there is a build for arch, into folder (a
+        local path) where they aren't yet; the Docker image's build calls it
+        too. True when Deno is there"""
+        import zipfile
+        yt, deno = self.names(arch)
+        os.makedirs(folder, exist_ok=True)
+        if not os.path.exists(os.path.join(folder, "yt-dlp")):
             heading("Downloading yt-dlp (%s)" % yt)
-            tmp = pi.path(self.BIN + "/yt-dlp.part")
+            tmp = os.path.join(folder, "yt-dlp.part")
             self.download(self.YTDLP + yt, self.YTDLP + "SHA2-256SUMS", yt, tmp)
             os.chmod(tmp, 0o755)
-            os.replace(tmp, pi.path(self.BIN + "/yt-dlp"))
-        if deno and not pi.exists(self.BIN + "/deno"):
+            os.replace(tmp, os.path.join(folder, "yt-dlp"))
+        if deno and not os.path.exists(os.path.join(folder, "deno")):
             heading("Downloading Deno, yt-dlp's JavaScript for YouTube (%s)" % deno)
-            import zipfile
-            tmp = pi.path(self.BIN + "/deno.zip")
+            tmp = os.path.join(folder, "deno.zip")
+            part = os.path.join(folder, "deno.part")
             self.download(self.DENO + deno, self.DENO + deno + ".sha256sum", deno, tmp)
             try:
                 with zipfile.ZipFile(tmp) as z:
-                    with z.open("deno") as src, open(pi.path(self.BIN + "/deno.part"), "wb") as dst:
+                    with z.open("deno") as src, open(part, "wb") as dst:
                         shutil.copyfileobj(src, dst)
             finally:
                 os.remove(tmp)
-            os.chmod(pi.path(self.BIN + "/deno.part"), 0o755)
-            os.replace(pi.path(self.BIN + "/deno.part"), pi.path(self.BIN + "/deno"))
-        elif not deno:
+            os.chmod(part, 0o755)
+            os.replace(part, os.path.join(folder, "deno"))
+        return bool(deno)
+
+    def fetch_tools(self, pi):
+        """yt-dlp and Deno into BIN (once: the timer keeps them current after)"""
+        if not self.tools_into(pi.out("uname", "-m").strip(), pi.path(self.BIN)):
             say("No Deno for this Pi's 32-bit system: some YouTube videos may not play (a 64-bit "
                 "Raspberry Pi OS has it).")
 
