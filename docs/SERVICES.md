@@ -1245,7 +1245,7 @@ Deno's caches, the tools' folder first on its `PATH`, and 1 GB of memory at
 most. `remove video` takes the service, the timer, `/opt/videogate` and the
 updater's user; ffmpeg and gcc stay.
 
-Command line: `videogate.py [--port 8780] [--bind 0.0.0.0] [--allow IP] [--allow-local] [--yt-dlp PATH] [--ffmpeg PATH] [--aeravid PATH] [--jobs 2] [--memory-mb 512] [--timeout 30] [-v]`.
+Command line: `videogate.py [--port 8780] [--bind 0.0.0.0] [--allow IP] [--allow-local] [--yt-dlp PATH] [--ffmpeg PATH] [--aeravid PATH] [--jobs 2] [--memory-mb 512] [--timeout 30] [--jellyfin-port 8096] [-v]`.
 
 ### How the Atari talks to it
 
@@ -1255,7 +1255,21 @@ HTTP/1.0, as EVideo's `docs/DESIGN.md` section 3 says:
 |---|---|
 | `GET /version` | `videogate 1.0, ffmpeg VERSION, yt-dlp VERSION` |
 | `GET /info?url=URL` | `text/plain` UTF-8, `key<TAB>value` a line: title, channel, duration, width, height, fps, live |
-| `GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=none&at=S&kbs=K&par=P&col=C&pal=PENS` | `200`, `application/x-aera-video`, then packets (head, working, pens, frames, end) |
+| `GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=S&ahead=S&kbs=K&par=P&col=C&pal=PENS` | `200`, `application/x-aera-video`, then packets (head, working, pens, frames, sound, end) |
+| `/info` and `/play` with `jf=ITEM&key=TOKEN` instead of `url=` | the same, for an item in Jellyfin on the Gateway's own computer |
+
+- **Sound:** `snd=s8m`, `s8s`, `s16s` or `u8m@RATE` (6000-50066 Hz), or
+  `none`. The head says the form and rate, and `A` packets carry it; a
+  video without sound gives silence.
+- **Pacing:** `ahead=` seconds sent ahead (1-120, 2 by default). A send
+  held 1 s or more stops the clock, so a paused Atari gets no stale frames.
+- **One video per Atari:** a new `/play` from the same address stops that
+  Atari's earlier one (waiting up to 10 s for its place).
+- **Jellyfin** (decided 6 Dec 2026) is the owner's, not the Gateway's: the
+  installer never installs, updates or removes it. videogate reaches it on
+  127.0.0.1 only (`--jellyfin-port`, 8096), never through a proxy. The
+  token goes in the MediaBrowser header, never in an address, a command
+  line or the log.
 
 Errors before the stream are a status and one line `videogate: why`: 400 a
 parameter, 403 not from the home network or an address on it, 404 no such

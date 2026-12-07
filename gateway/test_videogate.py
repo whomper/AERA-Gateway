@@ -172,11 +172,12 @@ json.dump(known[url], sys.stdout)
 
 
 class Gate:
-    def __init__(self, work, args):
+    def __init__(self, work, args, env=None):
         self.port = free_port()
         self.p = subprocess.Popen([sys.executable, os.path.join(HERE, "videogate.py"), "--bind", "127.0.0.1",
                                    "--port", str(self.port), "--yt-dlp", os.path.join(work, "yt-dlp"),
-                                   "--aeravid", AERAVID] + args, stderr=open(os.path.join(work, "gate.log"), "a"))
+                                   "--aeravid", AERAVID] + args, stderr=open(os.path.join(work, "gate.log"), "a"),
+                                  env=env)
         for _ in range(100):
             try:
                 socket.create_connection(("127.0.0.1", self.port), 0.2).close()
@@ -601,6 +602,27 @@ def main():
         sk.close()
     finally:
         g.stop()
+    # a proxy in the environment (a unit's Environment= line): Jellyfin still asked on the
+    # loopback, the token never sent to the proxy
+    trap = socket.socket()
+    trap.bind(("127.0.0.1", 0))
+    trap.listen(4)
+    trap.settimeout(0.5)
+    purl = "http://127.0.0.1:%d" % trap.getsockname()[1]
+    env = dict(os.environ, http_proxy=purl, HTTP_PROXY=purl, all_proxy=purl, no_proxy="")
+    g = Gate(work, ["--jellyfin-port", str(jport)], env=env)
+    try:
+        s, _, b = g.get("/info?" + q(jf=JF_EP, key=JF_KEY))
+        try:
+            trap.accept()[0].close()
+            reached = True
+        except OSError:
+            reached = False
+        check(s == 200 and not reached,
+              "http_proxy set: Jellyfin asked on the loopback, the proxy never reached (%d, %s)" % (s, reached))
+    finally:
+        g.stop()
+        trap.close()
     jsrv.shutdown()
     jsrv.server_close()
     g = Gate(work, ["--jellyfin-port", str(jport)])
