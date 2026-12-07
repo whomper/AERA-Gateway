@@ -136,9 +136,10 @@ sessions stay as they are.)
       message to the AERA Orchestrator lists what was left out and why, and the AERA Orchestrator
       checks it before its go. A reported fault that is waiting goes into
       the release then being prepared, not the one after.
-    - Each release waits for the owner's OK, after the AERA Orchestrator's go
-      (decided 28 Nov 2026; it replaces 23 Oct's "without asking"
-      until the owner decides otherwise). Then give the owner the link
+    - **Releases are approved in advance** (decided 7 Dec 2026; it
+      replaces 28 Nov's "each release waits for the owner's OK"): a
+      release goes out on the AERA Orchestrator's go once the regression gate has
+      passed, without asking the owner. Then give the owner the link
       in one line, with anything they have to do (on the Pi,
       `./update-pi.sh`), and send the AERA Orchestrator the link. Fix a bad release
       forward the same way.
