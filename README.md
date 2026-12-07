@@ -96,6 +96,13 @@ Samba. **The share has no password: anyone on the home network can open
 and change the Library through it.** Files copied in show on the Atari
 within a minute. `--no-share` takes the share off again.
 
+A media server's folders (Jellyfin's music and videos) can be shared
+the same way, to be managed from the PCs and Macs:
+`sudo aera-gateway install ftp --media Music=/home/USER/Music --media Video=/home/USER/Video`.
+The same rules apply: no password, the home network only. What you copy
+in is the folder owner's, so the media server sees it as the rest.
+`--no-media` takes them off.
+
 ## The Gateway's browser
 
 With `install web --browser`, EWeb can open a page in the Gateway's own

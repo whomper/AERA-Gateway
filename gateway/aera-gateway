@@ -189,6 +189,11 @@ class Pi:
     def makedirs(self, p):
         os.makedirs(self.path(p), exist_ok=True)
 
+    def owner(self, p):
+        """(user, group) that own p, by name"""
+        st = os.stat(self.path(p))
+        return pwd.getpwuid(st.st_uid).pw_name, grp.getgrgid(st.st_gid).gr_name
+
     def rename(self, a, b):
         try:
             os.rename(self.path(a), self.path(b))
@@ -735,6 +740,10 @@ class Ftp(Gateway):
                         help="also share the Library's folder with the PCs and Macs on the home network "
                              "(Samba, no password: anyone at home may open and change it)")
         ap.add_argument("--no-share", dest="share", action="store_false")
+        ap.add_argument("--media", action="append", metavar="NAME=DIR",
+                        help="also share DIR (a media library's folder, Jellyfin's say) as NAME with the PCs "
+                             "and Macs at home, as the Library's share is; repeat for each; exactly these")
+        ap.add_argument("--no-media", action="store_true", help="the media folders' shares off")
         ap.add_argument("-v", "--verbose", action="store_true", default=None,
                         help="log every command (never the passwords)")
         ap.add_argument("--no-verbose", dest="verbose", action="store_false")
@@ -751,6 +760,11 @@ class Ftp(Gateway):
     # alone had started before Wi-Fi had its address, and listened nowhere)
     SMB_DROPIN = "/etc/systemd/system/smbd.service.d/aera-library.conf"
     SHARE_USER = "aera-library"         # the share's guest, and the folder's owner while shared
+    # media folders shared the same way (decided 7 Dec 2026: Jellyfin's music
+    # and videos, managed from the PCs and Macs); what is written there is
+    # its folder's owner's, so the media server reads it as it reads the rest
+    MEDIA_MARK = "   comment = AERA media"
+    NOT_SHARED = re.compile(r"/(etc|usr|bin|sbin|lib|lib64|boot|proc|sys|dev|run|opt|var|root|tmp|snap)(/|$)")
     SMB_PORT = "445"
 
     def parse(self, src, args):
@@ -783,23 +797,64 @@ class Ftp(Gateway):
         self.want_share = o.share
         if o.share and not ns.library:
             raise Usage("--share: the Library first (--library DIR)")
+        self.want_media = {} if o.no_media else None
+        if o.media and o.no_media:
+            raise Usage("--media and --no-media: one or the other")
+        for v in o.media or []:
+            name, eq, d = v.partition("=")
+            name = name.strip()
+            if not eq or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,31}", name) or \
+                    name.lower() in ("library", "global", "homes", "printers", "print$", "ipc$"):
+                raise Usage("--media NAME=DIR: a name of letters and digits (32 at most, not Library), "
+                            "e.g. --media Music=/srv/music")
+            d = os.path.abspath(d) if d else ""
+            if not d or d == "/" or self.NOT_SHARED.match(d) or re.fullmatch(r"/home(/[^/]+)?/?", d):
+                raise Usage("--media %s: a folder of its own, not the system's nor a whole home folder" % v)
+            if self.want_media is None:
+                self.want_media = {}
+            if name.lower() in (n.lower() for n in self.want_media):
+                raise Usage("--media: %s twice" % name)
+            self.want_media[name] = d
 
     def shared(self, pi):
+        """are the Gateway's shares (the Library's, the media folders') on?"""
         return (pi.read(self.SMB_CONF) or "").startswith(self.SMB_MARK)
+
+    def library_shared(self, pi):
+        return self.shared(pi) and "\n[Library]\n" in pi.read(self.SMB_CONF)
+
+    def media_now(self, pi):
+        """{name: folder} of the media shares there are"""
+        if not self.shared(pi):
+            return {}
+        return dict(re.findall(r"^\[([^\]\n]+)\]\n%s\n   path = ([^\n]+)$" % re.escape(self.MEDIA_MARK),
+                               pi.read(self.SMB_CONF), re.M))
 
     def prepare(self, pi, ns):
         """the Library: aerapdf and its two built (pdf), its password
         asked, and Samba for its share, before anything changes"""
         self.ns, self.hash = ns, None
         want = getattr(self, "want_share", None)
-        self.share = bool(ns.library) and (want if want is not None else self.shared(pi))
-        if not ns.library:
-            return
-        if self.share and not pi.which("smbd"):
-            heading("Installing Samba, for the Library's share")
+        self.share = bool(ns.library) and (want if want is not None else self.library_shared(pi))
+        media = getattr(self, "want_media", None)
+        self.media = media if media is not None else self.media_now(pi)
+        self.media_owner = {}
+        for name, d in sorted(self.media.items()):
+            if not os.path.isdir(pi.path(d)):
+                raise Failed("--media %s=%s: there is no such folder on the Pi." % (name, d))
+            user, group = pi.owner(d)
+            if user == "root":
+                raise Failed("--media %s=%s: the folder is root's; share a folder of a user's (its files are "
+                             "written as its owner)." % (name, d))
+            self.media_owner[name] = (user, group)
+        if (self.share or self.media) and not pi.which("smbd"):
+            heading("Installing Samba, for the shares")
             pi.run("apt-get", "update", "-qq")
             pi.run("apt-get", "install", "-y", "-qq", "samba")
-            pi.write(self.SMB_OURS, "Samba was installed for the Library's share: --no-share stops it.\n")
+            pi.write(self.SMB_OURS, "Samba was installed for the Gateway's shares: --no-share and --no-media "
+                                    "stop it.\n")
+        if not ns.library:
+            return
         missing = [f for f in Pdf.PROGRAMS if not pi.exists("%s/%s" % (Pdf.PDF_DIR, f))]
         if missing:
             raise Failed("The Library needs EPDF's converter and its tools (%s): sudo %s install pdf, then this "
@@ -829,32 +884,41 @@ class Ftp(Gateway):
         ns = self.ns
         if not ns.library:
             pi.remove(self.LIBRARY_PASSWORD)
-            self.share_off(pi)
+            self.samba(pi, None)
             return
         if self.hash:
             pi.write(self.LIBRARY_PASSWORD, self.hash + "\n", 0o640, owner="root:eftpgate")
         if pi.ok("getent", "group", WORD_GROUP):
             join_word(pi, self.name)            # (the Library's Word files, through aera-word)
         pi.makedirs(ns.library)
-        if self.share:
-            self.share_on(pi, ns.library)
+        if not self.share:
+            pi.run("chown", "-R", "eftpgate:eftpgate", pi.path(ns.library))
+        self.samba(pi, ns.library if self.share else None)
+
+    def samba(self, pi, library):
+        """the shares as asked: the Library's (library: its folder), the
+        media folders'; none, Samba as it was"""
+        if library or self.media:
+            self.share_on(pi, library)
         else:
             self.share_off(pi)
-            pi.run("chown", "-R", "eftpgate:eftpgate", pi.path(ns.library))
 
     def share_on(self, pi, folder):
-        """the folder shared: owned by the share's own user (its guest),
-        eftpgate in its group, both able to write what the other made"""
+        """the shares on: the Library's folder (folder, or None) owned by the
+        share's own user (its guest), eftpgate in its group, both able to
+        write what the other made; each media folder as it is, written as
+        its owner"""
         u = self.SHARE_USER
         if pi.run("getent", "group", u, check=False, out="hide", errors=False).returncode != 0:
             pi.run("groupadd", "--system", u)
         if not pi.ok("id", u):
             pi.run("useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell",
                    "/usr/sbin/nologin", "--gid", u, u)
-        pi.run("usermod", "-a", "-G", u, "eftpgate")
-        pi.run("chown", "-R", "%s:%s" % (u, u), pi.path(folder))
-        pi.run("chmod", "-R", "u+rwX,g+rwX", pi.path(folder))
-        pi.run("find", pi.path(folder), "-type", "d", "-exec", "chmod", "g+s", "{}", "+")
+        if folder:
+            pi.run("usermod", "-a", "-G", u, "eftpgate")
+            pi.run("chown", "-R", "%s:%s" % (u, u), pi.path(folder))
+            pi.run("chmod", "-R", "u+rwX,g+rwX", pi.path(folder))
+            pi.run("find", pi.path(folder), "-type", "d", "-exec", "chmod", "g+s", "{}", "+")
         old = pi.read(self.SMB_CONF)
         if old is not None and not old.startswith(self.SMB_MARK) and not pi.exists(self.SMB_BEFORE):
             pi.write(self.SMB_BEFORE, old)
@@ -890,7 +954,7 @@ class Ftp(Gateway):
             for who in HOME_NETS:
                 pi.run("ufw", "delete", "allow", "from", who, "to", "any", "port", self.SMB_PORT, "proto", "tcp",
                        check=False, out="hide", errors=False)
-        say("The Library's share is off.")
+        say("The Gateway's shares are off.")
 
     def smb_dropin(self, pi):
         """smbd after the network is up, and started again if it fails: no
@@ -927,7 +991,33 @@ class Ftp(Gateway):
             "   # (who connected, never which files)",
             "   log level = 0",
             "   max log size = 1000",
-            "",
+            ""] + (self.library_section(folder) if folder else []) + self.media_sections())
+
+    def media_sections(self):
+        out = []
+        for name, d in sorted(self.media.items()):
+            user, group = self.media_owner[name]
+            out += [
+                "[%s]" % name,
+                self.MEDIA_MARK,
+                "   path = %s" % d,
+                "   read only = no",
+                "   guest ok = yes",
+                "   guest only = yes",
+                "   # written as the folder's owner, readable by all: the media server reads it as the rest",
+                "   force user = %s" % user,
+                "   force group = %s" % group,
+                "   create mask = 0644",
+                "   force create mode = 0644",
+                "   directory mask = 0755",
+                "   force directory mode = 0755",
+                "   follow symlinks = no",
+                "   wide links = no",
+                ""]
+        return out
+
+    def library_section(self, folder):
+        return [
             "[Library]",
             "   comment = AERA Library",
             "   path = %s" % folder,
@@ -944,7 +1034,7 @@ class Ftp(Gateway):
             "   veto files = /.aera/",
             "   follow symlinks = no",
             "   wide links = no",
-            ""])
+            ""]
 
     def args(self, ns):
         out = ["--port", str(ns.port), "--pasv-ports", ns.pasv_ports or self.PASV] + super().args(ns)
@@ -965,7 +1055,7 @@ class Ftp(Gateway):
         return [str(ns.port), (ns.pasv_ports or self.PASV).replace("-", ":")]
 
     def started(self, pi, ns):
-        if getattr(self, "share", False):
+        if getattr(self, "share", False) or getattr(self, "media", None):
             # (the share is for the PCs and Macs at home, not the Atari: the home network, not --allow)
             firewall(pi, [self.SMB_PORT], None)
 
@@ -991,7 +1081,10 @@ class Ftp(Gateway):
               "   sudo %s install ftp --library /srv/library" % PROG]) +
             (["", "It is shared with the PCs and Macs at home, without a password: anyone on the home",
               "network can open and change it, at \\\\%s\\Library (Windows) or smb://%s/Library (Mac)."
-              % (ip, ip)] if getattr(self, "share", False) else []))
+              % (ip, ip)] if getattr(self, "share", False) else []) +
+            (["", "Shared with the PCs and Macs at home, without a password, as the Library is:"] +
+             ["   %s (%s): \\\\%s\\%s or smb://%s/%s" % (n, d, ip, n, ip, n.replace(" ", "%20"))
+              for n, d in sorted(getattr(self, "media", {}).items())] if getattr(self, "media", None) else []))
 
 
 class Web(Gateway):

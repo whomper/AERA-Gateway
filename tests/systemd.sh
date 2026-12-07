@@ -582,6 +582,28 @@ systemctl is-active --quiet smbd || fail "smbd isn't running after an update"
 [ ! -e /etc/samba/smb.conf ] || ! grep -q "^\[Library\]" /etc/samba/smb.conf || fail "--no-share left the share"
 ! systemctl is-active --quiet smbd || fail "--no-share left smbd running"
 ok "the Library's share"
+# media folders shared beside it (decided 7 Dec 2026: a media server's, Jellyfin's): what is put
+# there is the folder's owner's and readable by all, the folder's own owner kept
+useradd -m -s /usr/sbin/nologin aeramedia
+chmod 755 /home/aeramedia
+mkdir -p "/home/aeramedia/My Music"
+chown aeramedia:aeramedia "/home/aeramedia/My Music"
+"$GW/aera-gateway" install ftp --media "Music=/home/aeramedia/My Music" > "$W/media.out" 2>&1 \
+  || { cat "$W/media.out"; fail "install ftp --media"; }
+grepq "smb://" "$W/media.out" || { cat "$W/media.out"; fail "no address for the media share"; }
+systemctl is-active --quiet smbd || fail "smbd isn't running for the media share"
+echo "a song" > "$W/song.mp3"
+smbclient //127.0.0.1/Music -N -m SMB3 -c "put $W/song.mp3 song.mp3; mkdir Album" > /dev/null 2>&1 \
+  || fail "couldn't write through the media share"
+[ "$(stat -c '%U %a' "/home/aeramedia/My Music/song.mp3")" = "aeramedia 644" ] || fail "the song isn't its owner's, 644"
+[ "$(stat -c '%U %a' "/home/aeramedia/My Music/Album")" = "aeramedia 755" ] || fail "the folder isn't its owner's, 755"
+runuser -u nobody -- cat "/home/aeramedia/My Music/song.mp3" | grepq "a song" || fail "another user can't read the song"
+smbclient //127.0.0.1/Library -N -m SMB3 -c "ls" > /dev/null 2>&1 && fail "the Library is shared without --share"
+"$GW/aera-gateway" install ftp --no-media > /dev/null
+! systemctl is-active --quiet smbd || fail "--no-media left smbd running"
+[ "$(stat -c '%U' "/home/aeramedia/My Music")" = aeramedia ] || fail "the media folder's owner changed"
+userdel -r aeramedia 2>/dev/null || true
+ok "a media folder shared, written as its owner, readable by its media server"
 "$GW/aera-gateway" install ftp --no-library > /dev/null
 [ ! -e /etc/aera-gateway/library-password ] || fail "--no-library left the password"
 [ -e /srv/library/.aera ] || fail "--no-library took the documents"

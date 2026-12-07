@@ -391,6 +391,21 @@ sudo aera-gateway install ftp --no-library
   network and is started again should it fail
   (`/etc/systemd/system/smbd.service.d/aera-library.conf`, gone with the
   share).
+- **Media folders** (`--media NAME=DIR`, repeated for each, decided 7 Dec
+  2026: a media server's folders, Jellyfin's, managed from the PCs and
+  Macs; `--no-media` takes them off): each folder is shared as `NAME` by
+  the same Samba, with the same rules (guests only, read and write, the
+  home network, SMB2 or newer), with or without the Library. Each run
+  names exactly the shares there are; an update keeps them. The folder
+  stays as it is, and what is written there is its owner's, readable by
+  all (files 0644, folders 0755), so the media server reads it as it reads
+  the rest. A folder of a user's, not root's, not a whole home folder,
+  not the system's. The Gateway never installs, changes or removes the
+  media server itself (Jellyfin, decided 6 Dec 2026).
+
+  ```
+  sudo aera-gateway install ftp --media Music=/home/USER/Music --media Video=/home/USER/Video
+  ```
 - **The folder** is a folder of the Pi's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
   the install makes it eftpgate's. Files and folders copied in by other

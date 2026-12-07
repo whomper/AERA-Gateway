@@ -38,6 +38,7 @@ class FakePi(ag.Pi):
         self.ports = set()
         self.broken = False         # the next gateway started doesn't answer
         self.ufw = False
+        self.owners = {}            # a folder's owner (user, group): media shares
         self.rules = []
         self.answers = []
         self.busy = set()           # ports another program has
@@ -259,6 +260,13 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 """
+
+
+def _owner(self, p):
+    return self.owners.get(p, ("pat", "pat"))
+
+
+FakePi.owner = _owner
 
 
 class Base(unittest.TestCase):
@@ -748,6 +756,70 @@ class DavFtpTest(Base):
         self.assertIn("[Music]", self.pi.read("/etc/samba/smb.conf"))
         self.assertIn(("systemctl", "restart", "smbd.service"), self.pi.cmds)
         self.assertNotIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
+
+    def test_ftp_media_shares(self):
+        """--media NAME=DIR (decided 7 Dec 2026: a media library's folders,
+        Jellyfin's, managed from the PCs and Macs): shared as the Library is
+        (guests, read and write, the home network, SMB2 or newer), with or
+        without the Library; written as each folder's owner, readable by all,
+        the folders' own owners kept; an update keeps them; exactly the ones
+        given; --no-media takes them off, the Library's share stays"""
+        for d in ("/home/pat/Music", "/home/pat/My Videos", "/srv/root-owned"):
+            self.pi.makedirs(d)
+        self.pi.owners["/srv/root-owned"] = ("root", "root")
+        self.pi.write("/etc/samba/smb.conf", "[global]\n   workgroup = MINE\n")
+        self.pi.ufw = True
+        for bad in (["--media", "Music"], ["--media", "Library=/srv/x"], ["--media", "Music=/home/pat"],
+                    ["--media", "Music=/etc/x"], ["--media", "M=/srv/a", "--media", "m=/srv/b"],
+                    ["--media", "M=/srv/a", "--no-media"]):
+            self.assertEqual(self.run_ag("install", "ftp", *bad), 2, bad)
+        self.assertEqual(self.run_ag("install", "ftp", "--media", "Music=/home/pat/nowhere"), 1)
+        self.assertIn("there is no such folder", self.err)
+        self.assertEqual(self.run_ag("install", "ftp", "--media", "Root=/srv/root-owned"), 1)
+        self.assertIn("the folder is root's", self.err)
+        self.assertIsNone(self.pi.read("/etc/samba/smb.conf.before-aera"))
+        self.assertEqual(self.run_ag("install", "ftp", "--media", "Music=/home/pat/Music",
+                                     "--media", "Videos=/home/pat/My Videos"), 0, self.err)
+        self.assertIn(("apt-get", "install", "-y", "-qq", "samba"), self.pi.cmds)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertTrue(conf.startswith(ag.Ftp.SMB_MARK))
+        self.assertNotIn("[Library]", conf)
+        music = conf[conf.index("[Music]"):conf.index("[Videos]")]
+        for line in ("comment = AERA media", "path = /home/pat/Music", "read only = no", "guest only = yes",
+                     "force user = pat", "force group = pat", "force create mode = 0644",
+                     "force directory mode = 0755", "wide links = no"):
+            self.assertIn(line, music)
+        self.assertIn("path = /home/pat/My Videos", conf)
+        for line in ("hosts deny = ALL", "server min protocol = SMB2", "guest account = aera-library"):
+            self.assertIn(line, conf)
+        self.assertFalse([c for c in self.pi.cmds if c[0] in ("chown", "chmod") and "/home/pat" in " ".join(c)])
+        self.assertIn(("192.168.0.0/16", "445"), self.pi.rules)
+        self.assertIn("smb://192.168.1.50/Videos", self.out)
+        self.assertIn("\\\\192.168.1.50\\Music", self.out)
+        # an update keeps them; the Library and its share beside them
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertIn("[Videos]", self.pi.read("/etc/samba/smb.conf"))
+        for f in ("aerapdf", "pdftext", "pdfedit"):
+            self.pi.write("/opt/aera-gateway-pdf/" + f, b"\x7fELF", 0o755)
+        self.assertEqual(self.run_ag("install", "ftp", "--library", "/srv/library", "--share"), 0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertIn("[Library]", conf)
+        self.assertIn("[Music]", conf)
+        # exactly the ones given
+        self.assertEqual(self.run_ag("install", "ftp", "--media", "Music=/home/pat/Music"), 0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertIn("[Music]", conf)
+        self.assertNotIn("[Videos]", conf)
+        self.assertIn("[Library]", conf)
+        # --no-share: the Library's off, the media's on; --no-media: all off, Samba's own back
+        self.assertEqual(self.run_ag("install", "ftp", "--no-share"), 0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertNotIn("[Library]", conf)
+        self.assertIn("[Music]", conf)
+        self.pi.cmds.clear()
+        self.assertEqual(self.run_ag("install", "ftp", "--no-media"), 0, self.err)
+        self.assertEqual(self.pi.read("/etc/samba/smb.conf"), "[global]\n   workgroup = MINE\n")
+        self.assertIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
 
     def test_ftp_fresh_and_firewall(self):
         self.pi.ufw = True
