@@ -890,6 +890,7 @@ class Ftp(Gateway):
             pi.write(self.LIBRARY_PASSWORD, self.hash + "\n", 0o640, owner="root:eftpgate")
         if pi.ok("getent", "group", WORD_GROUP):
             join_word(pi, self.name)            # (the Library's Word files, through aera-word)
+        join_translate(pi, self.name)           # (a translated copy: translategate's local socket)
         pi.makedirs(ns.library)
         if not self.share:
             pi.run("chown", "-R", "eftpgate:eftpgate", pi.path(ns.library))
