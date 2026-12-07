@@ -4,6 +4,8 @@
 """videogate's tests: the service on this computer with real ffmpeg and
 aeravid, a stand-in yt-dlp (a script that answers as yt-dlp -J does) and
 the video on a small web server here; the stream read as EVideo reads it.
+Jellyfin's source against a stand-in Jellyfin on the loopback (the real
+one is the Pi's own, not this test's).
 
     python3 video/test_videogate.py [AERAVID]       (make test builds aeravid)
 
@@ -78,6 +80,69 @@ def serve(folder):
     srv.handle_error = lambda *a: None      # (ffmpeg closes a connection it has seeked away from)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, port
+
+
+JF_USER = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+JF_KEY = "c0ffee00c0ffee00c0ffee00c0ffee00"
+JF_EP = "aa11bb22cc33dd44ee55ff6600778899"       # an episode, stopped at 2 s
+JF_SONG = "1234567890abcdef1234567890abcdef"     # a song: not a video
+
+
+class StandInJellyfin(Quiet):
+    """Jellyfin as videogate meets it: /Users/Me, /Items?Ids=, and
+    /Videos/ID/stream with Range; each answer only with the MediaBrowser
+    header's token. What it was asked is kept, to check no token went in
+    an address"""
+    asked = []
+
+    def jf_token(self):
+        a = self.headers.get("Authorization", "")
+        return a.startswith("MediaBrowser ") and ('Token="%s"' % JF_KEY) in a
+
+    def json(self, v):
+        b = json.dumps(v).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
+
+    def do_GET(self):
+        from urllib.parse import urlsplit, parse_qs
+        StandInJellyfin.asked.append(self.path)
+        if not self.jf_token():
+            self.send_error(401)
+            return
+        u = urlsplit(self.path)
+        qs = parse_qs(u.query)
+        if u.path == "/Users/Me":
+            return self.json({"Id": JF_USER, "Name": "atari"})
+        if u.path == "/Items":
+            ids = qs.get("Ids", [""])[0]
+            if qs.get("UserId", [""])[0] != JF_USER:
+                return self.json({"Items": [], "TotalRecordCount": 0})
+            if ids == JF_EP:
+                return self.json({"Items": [{
+                    "Id": JF_EP, "Name": "The Test Card", "Type": "Episode", "MediaType": "Video",
+                    "SeriesName": "Caf\u00e9 Signals", "ParentIndexNumber": 2, "IndexNumber": 5,
+                    "RunTimeTicks": 40000000, "UserData": {"PlaybackPositionTicks": 20000000},
+                    "MediaStreams": [{"Type": "Video", "Width": 480, "Height": 270, "RealFrameRate": 25.0},
+                                     {"Type": "Audio"}]}], "TotalRecordCount": 1})
+            if ids == JF_SONG:
+                return self.json({"Items": [{"Id": JF_SONG, "Name": "A song", "Type": "Audio", "MediaType": "Audio",
+                                             "RunTimeTicks": 1800000000}], "TotalRecordCount": 1})
+            return self.json({"Items": [], "TotalRecordCount": 0})
+        if u.path == "/Videos/%s/stream" % JF_EP and qs.get("static") == ["true"]:
+            self.path = "/clip.mkv"
+            f = self.send_head()
+            if f:
+                try:
+                    shutil.copyfileobj(f, self.wfile)
+                except OSError:
+                    pass
+                f.close()
+            return
+        self.send_error(404)
 
 
 STANDIN = r'''#!/usr/bin/env python3
@@ -256,7 +321,7 @@ def main():
                          (dict(url=url, fmt="st4", w=100, h=200, fps=1250), "w not a multiple of 16"),
                          (dict(url=url, fmt="st4", w=320, h=2000, fps=1250), "h too large"),
                          (dict(url=url, fmt="st4", w=320, h=200, fps=50), "fps too low"),
-                         (dict(url=url, fmt="st4", w=320, h=200, fps=1250, snd="s8m"), "sound, not yet"),
+                         (dict(url=url, fmt="st4", w=320, h=200, fps=1250, snd="s8m"), "sound without its rate"),
                          (dict(url="ftp://x/y", fmt="st4", w=320, h=200, fps=1250), "not http"),
                          (dict(url="http://a b/", fmt="st4", w=320, h=200, fps=1250), "a space in the address")):
             s, _, b = g.get("/play?" + q(**bad))
@@ -298,12 +363,72 @@ def main():
         pk, _ = packets(b)
         check(s == 200 and pk[-1][0] == "E" and struct.unpack(">H", pk[-1][2][:2])[0] == 1,
               "a stream that doesn't open: E with 1 (%r)" % (pk[-1][2][2:60] if pk else b""))
-        # two at once, a third refused
+        # one Atari, one video: three asked at once from here, each stops the one before (a jump,
+        # then another: the Gateway's places not held by streams nobody reads); the last plays whole
         import concurrent.futures as cf
         with cf.ThreadPoolExecutor(3) as ex:
-            fs = [ex.submit(g.get, "/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=1250)) for _ in range(3)]
-            codes = sorted(f.result()[0] for f in fs)
-        check(codes == [200, 200, 503], "two at once, the third 503: %s" % codes)
+            fs = []
+            for _ in range(3):
+                fs.append(ex.submit(g.get, "/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=1250)))
+                time.sleep(0.3)
+            res = [f.result() for f in fs]
+        last = packets(res[-1][2])[0]
+        check(res[-1][0] == 200 and sum(1 for p in last if p[0] == "V") >= 45 and last[-1][0] == "E",
+              "three from one Atari: the last plays whole (%s)" % [r[0] for r in res])
+        glog = open(os.path.join(work, "gate.log")).read()
+        check(glog.count("another video asked for") >= 2, "and the two before it stopped (the log says so)")
+        # two Ataris playing (not reading: their places held), a third Atari: 503
+        held = []
+        for src in ("127.0.0.2", "127.0.0.3"):
+            sk = socket.socket()
+            sk.bind((src, 0))
+            sk.connect(("127.0.0.1", g.port))
+            sk.sendall(("GET /play?%s HTTP/1.0\r\n\r\n" % q(url=url, fmt="st4", w=320, h=200, fps=1250)).encode())
+            held.append(sk)
+        time.sleep(1.5)
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))
+        check(s == 503 and b"too many videos at once" in b, "two other Ataris playing: a third 503 (%d)" % s)
+        for sk in held:
+            sk.close()
+        # an Atari that stops reading for a while (paused, its memory full): the clock waits, no
+        # frame is left out for the time it didn't read (a small receive buffer, so the Gateway's
+        # sends are held)
+        def held_read(pause, **kw):
+            sk = socket.socket()
+            sk.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            sk.connect(("127.0.0.1", g.port))
+            sk.sendall(("GET /play?%s HTTP/1.0\r\n\r\n" % q(**kw)).encode())
+            data = b""
+            t0 = time.time()
+            while True:
+                if pause and time.time() - t0 > 0.5:
+                    time.sleep(pause)
+                    pause = 0
+                d = sk.recv(4096)
+                if not d:
+                    break
+                data += d
+            sk.close()
+            body = data.partition(b"\r\n\r\n")[2]
+            t = [struct.unpack(">L", p[2][:4])[0] for p in packets(body)[0] if p[0] == "V"]
+            return max(b - a for a, b in zip(t, t[1:])) if len(t) > 1 else 99999
+        # (a clip of noise: every frame a whole picture's bytes, more than the loopback's buffers hold)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=25:duration=4",
+                        "-vf", "noise=alls=100:allf=t", "-c:v", "ffv1", os.path.join(www, "noise.mkv")], check=True)
+        noisy = "http://127.0.0.1:%d/noisy" % wport
+        known[noisy] = {"title": "noise", "duration": 4, "width": 480, "height": 270,
+                        "url": "http://127.0.0.1:%d/noise.mkv" % wport}
+        with open(os.path.join(work, "known.json"), "w") as f:
+            json.dump(known, f)
+        gap = held_read(5, url=noisy, fmt="tc16", w=640, h=480, fps=1250)
+        check(gap < 1500, "a 5 s pause in reading: the frames go on from where it stopped (the longest gap %d ms)" % gap)
+        for bad in (dict(ahead=0), dict(ahead=500)):
+            s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, **bad))
+            check(s == 400 and b"ahead out of" in b, "400 for %s" % bad)
+        s, _, b = g.get("/play?" + q(url=url, fmt="mono", w=160, h=96, fps=1250, at="1.5", ahead=10))
+        pk, _ = packets(b)
+        dur = struct.unpack(">L", pk[0][2][16:20])[0] if s == 200 else 0
+        check(s == 200 and dur == 2500 and pk[-1][0] == "E", "at=1.5, ahead=10: 2500 ms left, played to its end")
         # an Atari that stops reading: the service carries on with others
         sk = socket.create_connection(("127.0.0.1", g.port))
         sk.sendall(("GET /play?%s HTTP/1.0\r\n\r\n" % q(url=url, fmt="st4", w=320, h=200, fps=1250)).encode())
@@ -311,6 +436,78 @@ def main():
         s, _, b = g.get("/version", timeout=10)
         check(s == 200, "one Atari paused (not reading), another served")
         sk.close()
+        # the sound (DESIGN.md 7): as the Atari's DMA plays it, every frame of it from `at`, in time
+        # order with the picture's frames. A clip with a 1 kHz tone in it (as yt-dlp's "b": both in one
+        # stream); the picture and the tone apart (YouTube's way: requested_formats, the picture's and
+        # the sound's); one without sound (silence sent, so the Atari's clock is fed)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=480x270:rate=25:duration=4",
+                        "-f", "lavfi", "-i", "aevalsrc=0.8*sin(2*PI*1000*t):s=44100:d=4",
+                        "-c:v", "ffv1", "-c:a", "flac", os.path.join(www, "both.mkv")], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "aevalsrc=0.8*sin(2*PI*500*t):s=48000:d=4",
+                        "-c:a", "flac", os.path.join(www, "tone.mka")], check=True)
+        both = "http://127.0.0.1:%d/both" % wport
+        apart = "http://127.0.0.1:%d/apart" % wport
+        known[both] = {"title": "both", "duration": 4, "width": 480, "height": 270, "acodec": "flac",
+                       "url": "http://127.0.0.1:%d/both.mkv" % wport}
+        known[apart] = {"title": "apart", "duration": 4, "width": 480, "height": 270, "requested_formats": [
+            {"url": media, "vcodec": "ffv1", "acodec": "none"},
+            {"url": "http://127.0.0.1:%d/tone.mka" % wport, "vcodec": "none", "acodec": "flac"}]}
+        with open(os.path.join(work, "known.json"), "w") as f:
+            json.dump(known, f)
+
+        def sound(addr, snd, **kw):
+            s, _, b = g.get("/play?" + q(url=addr, fmt="st4", w=160, h=96, fps=1250, snd=snd, **kw))
+            pk, whole = packets(b)
+            hd = struct.unpack(">HHHHHHLLH", pk[0][2][:22]) if s == 200 else (0,) * 9
+            aps = [p for p in pk if p[0] == "A"]
+            data = b"".join(p[2][4:] for p in aps)
+            return s, pk, whole, hd, aps, data
+
+        def contiguous(aps, rate, bpf):
+            n, ok = 0, True
+            for p in aps:
+                ok &= struct.unpack(">L", p[2][:4])[0] == n * 1000 // rate and p[4] % 2 == 0
+                n += (p[4] - 4) // bpf
+            return ok
+
+        s, pk, whole, hd, aps, data = sound(both, "s8m@12517")
+        kinds = "".join(p[0] for p in pk)
+        check(s == 200 and whole and hd[5:7] == (1, 12517), "snd=s8m@12517: the head says sound 1 at 12517 Hz (%s)" % (hd[5:7],))
+        check(abs(len(data) - 4 * 12517) <= 12517 // 12 and contiguous(aps, 12517, 1),
+              "every frame of the sound, each packet after the last with no gap (%d of %d)" % (len(data), 4 * 12517))
+        check(kinds.endswith("AE") or kinds.endswith("VE"), "the end after the sound's last (%s)" % kinds[-4:])
+        # in time order with the frames: the sound sent before each frame never more than one
+        # frame past it, and never far behind it (what ffmpeg had made)
+        order, lag, last_a = True, 0, 0
+        for p in pk:
+            if p[0] == "A":
+                last_a = struct.unpack(">L", p[2][:4])[0] + (p[4] - 4) * 1000 // 12517
+            elif p[0] == "V":
+                t = struct.unpack(">L", p[2][:4])[0]
+                order &= last_a <= t + 81
+                lag = max(lag, t - last_a)
+        check(order and lag <= 1000, "in time order with the frames (the sound at most %d ms behind a frame)" % lag)
+        sig = [x - 256 if x > 127 else x for x in data[12517:12517 + 2000]]
+        check(max(sig) > 40 and min(sig) < -40, "the tone in it, signed 8-bit (%d to %d)" % (min(sig), max(sig)))
+        s, pk, whole, hd, aps, data = sound(apart, "s16s@24585")
+        sig = [struct.unpack(">h", data[i:i + 2])[0] for i in range(24585 * 4, 24585 * 4 + 4000, 4)]
+        check(s == 200 and hd[5:7] == (4, 24585) and abs(len(data) - 4 * 24585 * 4) <= 24585 * 4 // 12 and
+              contiguous(aps, 24585, 4) and max(sig) > 5000,
+              "a picture and its sound apart (requested_formats): s16s, the tone from the sound's own stream")
+        s, pk, whole, hd, aps, data = sound(url, "s8s@12517")
+        check(s == 200 and hd[5:7] == (2, 12517) and abs(len(data) - 4 * 12517 * 2) <= 12517 * 2 // 12 and
+              not any(data) and "V" in "".join(p[0] for p in pk),
+              "a video without sound: silence, every frame of it (%d bytes)" % len(data))
+        s, pk, whole, hd, aps, data = sound(both, "u8m@12517")
+        mid = sum(data[12517:25034]) / 12517 if len(data) >= 25034 else 0
+        check(s == 200 and hd[5] == 8 and abs(mid - 128) < 4 and max(data[12517:14517]) > 0xc0 and min(data[12517:14517]) < 0x40,
+              "u8m: unsigned, the tone round 0x80 (its mean %.1f)" % mid)
+        s, pk, whole, hd, aps, data = sound(both, "s8m@12517", at=2)
+        check(s == 200 and abs(len(data) - 2 * 12517) <= 12517 // 12 and struct.unpack(">L", aps[0][2][:4])[0] == 0,
+              "at=2: the sound's last 2 s, its times from 0 (%d bytes)" % len(data))
+        for bad in ("s8m", "s8m@1000", "s8m@99999", "s32@12517", "S8M@12517"):
+            s, _, b = g.get("/play?" + q(url=both, fmt="st4", w=160, h=96, fps=1250, snd=bad))
+            check(s == 400 and b"snd:" in b, "400 for snd=%s" % bad)
     finally:
         g.stop()
     # the proxy yt-dlp and ffmpeg go through: every host checked, a CONNECT's too
@@ -359,6 +556,59 @@ def main():
         check(s == 403 and b"home network" in b, "without --allow-local, a home address: 403 (%r)" % b.strip())
     finally:
         g.stop()
+    # Jellyfin on the loopback (no --allow-local: it is the Pi's own, not the home network)
+    jport = free_port()
+    jh = lambda *a, **k: StandInJellyfin(*a, directory=www, **k)  # noqa: E731
+    jsrv = http.server.ThreadingHTTPServer(("127.0.0.1", jport), jh)
+    jsrv.handle_error = lambda *a: None
+    threading.Thread(target=jsrv.serve_forever, daemon=True).start()
+    g = Gate(work, ["--jellyfin-port", str(jport)])
+    try:
+        s, _, b = g.get("/info?" + q(jf=JF_EP, key=JF_KEY))
+        lines = dict(l.split("\t", 1) for l in b.decode("utf-8").splitlines()) if s == 200 else {}
+        check(s == 200 and lines.get("title") == "Café Signals: The Test Card" and lines.get("duration") == "4" and
+              lines.get("width") == "480" and lines.get("series") == "Café Signals" and lines.get("season") == "2" and
+              lines.get("episode") == "5" and lines.get("resume") == "2",
+              "Jellyfin /info: title, length, size, series 2x5, resume at 2 s (%d %s)" % (s, sorted(lines.items())[:3]))
+        guid = "%s-%s-%s-%s-%s" % (JF_EP[:8], JF_EP[8:12], JF_EP[12:16], JF_EP[16:20], JF_EP[20:])
+        s, _, b = g.get("/info?" + q(jf=guid.upper(), key=JF_KEY))
+        check(s == 200, "Jellyfin /info: the id as a GUID with dashes, in capitals (%d)" % s)
+        StandInJellyfin.asked = []
+        s, ct, b = g.get("/play?" + q(jf=JF_EP, key=JF_KEY, fmt="st4", w=320, h=200, fps=1250, at=2))
+        pk, whole = packets(b)
+        vs = [p for p in pk if p[0] == "V"]
+        fmt, w, h, fps, snd, rate, dur, tl = struct.unpack(">HHHHHLLH", pk[0][2][2:22]) if pk else (0,) * 8
+        title = pk[0][2][22:22 + tl].decode("latin-1") if pk else ""
+        check(s == 200 and whole and (w, h, dur) == (320, 180, 2000) and 20 <= len(vs) <= 26 and
+              title == "Café Signals: The Test Card" and pk[-1][0] == "E" and struct.unpack(">H", pk[-1][2][:2])[0] == 0,
+              "Jellyfin /play from the resume (at=2): 320x180, 2000 ms, %d frames, ended, %r" % (len(vs), title))
+        streams = [a for a in StandInJellyfin.asked if a.startswith("/Videos/")]
+        check(streams and all(JF_KEY not in a and "api" not in a.lower() for a in StandInJellyfin.asked),
+              "Jellyfin: the stream fetched (%d requests), the token in the header, never in an address" % len(streams))
+        for bad, want, words in ((dict(jf=JF_EP, key="0" * 32), 403, b"Jellyfin refused the key"),
+                                 (dict(jf="ab" * 16, key=JF_KEY), 404, b"no such video in Jellyfin"),
+                                 (dict(jf=JF_SONG, key=JF_KEY), 415, b"not a video"),
+                                 (dict(jf="../../Users", key=JF_KEY), 400, b"jf: not a Jellyfin item"),
+                                 (dict(jf=JF_EP, key="a b"), 400, b"key: not a Jellyfin key")):
+            s, _, b = g.get("/play?" + q(fmt="st4", w=320, h=200, fps=1250, **bad))
+            check(s == want and words in b, "Jellyfin: %d %s (%d %r)" % (want, words.decode(), s, b.strip()[:50]))
+        # the lease ended with the video: its address through the proxy refused now
+        import videogate as vg
+        px = vg.CheckedProxy(False)
+        sk = socket.create_connection(("127.0.0.1", px.port), 5)
+        sk.sendall(("GET http://jellyfin.invalid/%s/Videos/%s/stream?static=true HTTP/1.0\r\n\r\n" % ("0" * 32, JF_EP)).encode())
+        check(b" 403 " in sk.recv(64), "the proxy: a Jellyfin address without a lease refused (403)")
+        sk.close()
+    finally:
+        g.stop()
+    jsrv.shutdown()
+    jsrv.server_close()
+    g = Gate(work, ["--jellyfin-port", str(jport)])
+    try:
+        s, _, b = g.get("/info?" + q(jf=JF_EP, key=JF_KEY))
+        check(s == 502 and b"Jellyfin isn't answering on the Pi." in b, "Jellyfin not running: 502, said so (%r)" % b.strip())
+    finally:
+        g.stop()
     # only the Atari named by --allow
     g = Gate(work, ["--allow", "192.168.1.77"])
     try:
@@ -369,6 +619,7 @@ def main():
     srv.shutdown()
     log = open(os.path.join(work, "gate.log")).read()
     check("clip.mkv" not in log and "/watch" not in log, "the log names hosts, never a path")
+    check(JF_KEY not in log and JF_EP not in log and "Café" not in log, "the log: no Jellyfin token, item or title")
     shutil.rmtree(work, ignore_errors=True)
     print("videogate: %s" % ("all passed" if not failed else "%d FAILED" % failed))
     sys.exit(1 if failed else 0)
