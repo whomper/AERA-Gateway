@@ -108,6 +108,13 @@ class Upstream(BaseHTTPRequestHandler):
             self.end_headers()
             if self.command != "HEAD":
                 self.wfile.write(data)
+        elif self.path == "/file.pdf":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(BIG)))
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(BIG)
         elif self.path == "/big":
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
@@ -220,6 +227,25 @@ class ProxyTest(unittest.TestCase):
         import io
         from PIL import Image
         return Image.open(io.BytesIO(data))
+
+    def test_a_file_through_the_browser_comes_plain(self):
+        """with the Pi's browser on, a file (a PDF, a download) isn't sent to
+        it: a HEAD says what it is, and it comes the plain way, whole (a fault
+        reported 7 Dec 2026: the browser saved it, and the answer came only
+        after 60 s); a page still goes to the browser (none runs here: it
+        doesn't finish)"""
+        wait = webgate.Config.snapshot_wait
+        webgate.Config.browser, webgate.Config.snapshot_wait = True, 0.5
+        self.addCleanup(setattr, webgate.Config, "browser", False)
+        self.addCleanup(setattr, webgate.Config, "snapshot_wait", wait)
+        Upstream.seen.clear()
+        r, data, _ = self.ask("GET", "/file.pdf", {"X-Gateway-Snapshot": "1"})
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, "application/pdf"))
+        self.assertEqual(data, BIG)
+        self.assertEqual([(m, p) for m, p, _, _ in Upstream.seen], [("HEAD", "/file.pdf"), ("GET", "/file.pdf")])
+        r, data, _ = self.ask("GET", "/page", {"X-Gateway-Snapshot": "1"})
+        self.assertEqual(r.status, 504)
+        self.assertTrue(data.startswith((b"webgate: the browser didn't finish", b"webgate: the Gateway's browser isn't listening")), data)
 
     @unittest.skipUnless(PICS, "needs Pillow")
     def test_picture_made_smaller(self):
