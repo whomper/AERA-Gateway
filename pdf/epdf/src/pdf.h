@@ -268,10 +268,14 @@ typedef struct {
 	long trans;
 	char from[8];
 	int same;
+	long utext;			/* the page's /Unicode (-1 none): its text in UTF-8 as read, where
+					   the Atari's set lost letters (CONVERTED-PDF.md) */
 } PPREP;
 int pdf_prepared_page(PDOC *d, long n, SBUF *text, PPREP *pp);
 /* the page's /Translation (pp from pdf_prepared_page) into text: 0, or -1 */
 int pdf_prepared_translation(PDOC *d, const PPREP *pp, SBUF *text);
+/* the page's /Unicode into text: 0, or -1 */
+int pdf_prepared_unicode(PDOC *d, const PPREP *pp, SBUF *text);
 
 
 /* ------------------------------------------------------------------ text */

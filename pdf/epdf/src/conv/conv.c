@@ -741,6 +741,25 @@ typedef struct {
 	long orig_obj;
 } CV;
 
+/* the page's text as read, in UTF-8, where the Atari's set lost letters
+   (more '?' in txt than in src: Greek and the like): its /Unicode stream's
+   object, for EPDF's own translation of the copy (CONVERTED-PDF.md); -1
+   none (nothing lost) */
+static long unicode_page(PW *w, const char *txt, long len, const char *src, long srclen)
+{
+	long qa = 0, qu = 0, i, obj;
+
+	for (i = 0; i < len; i++)
+		qa += txt[i] == '?';
+	for (i = 0; i < srclen; i++)
+		qu += src[i] == '?';
+	if (qa <= qu)
+		return -1;
+	obj = w_new(w);
+	w_stream(w, obj, "", (const unsigned char *)src, srclen);
+	return obj;
+}
+
 /* page n's text translated (CVOPT's translate): its /Translation stream's
    object (-1: none, the page was in translate_to already or had nothing
    to send), *from its language; -3 the translator failed (CVSTAT's
@@ -1189,7 +1208,7 @@ static int convert_page(CV *c, long n)
 	RDRAWING dw[NDRAW];
 	int nd = 0, k, drawn;
 	fx cut[NDRAW * 4];
-	long cut_obj[NDRAW], textobj, mono = -1, colour = -1, dbl = -1, contobj, pageobj = c->pages[n], trobj = -1, thumb = -1;
+	long cut_obj[NDRAW], textobj, mono = -1, colour = -1, dbl = -1, contobj, pageobj = c->pages[n], trobj = -1, thumb = -1, uobj;
 	THUMB tb = { 0 };
 	char trfrom[8] = "";
 	PTEXT t;
@@ -1371,6 +1390,7 @@ static int convert_page(CV *c, long n)
 	textobj = w_new(w);
 	cv_phase = "write";
 	w_stream(w, textobj, "", (const unsigned char *)(txt.s ? txt.s : ""), txt.len);
+	uobj = unicode_page(w, txt.s, txt.len, t.text.s, t.text.len);
 	if (c->o->translate_to && c->o->translate) {
 		trobj = translate_page(c, txt.s ? txt.s : "", txt.len, t.text.s, t.text.len, trfrom);
 		if (trobj == -3) {
@@ -1617,6 +1637,8 @@ whole_done:
 		w_printf(w, " /Colour %ld 0 R", colour);
 	if (dbl >= 0)
 		w_printf(w, " /Double %ld 0 R", dbl);
+	if (uobj >= 0)
+		w_printf(w, " /Unicode %ld 0 R", uobj);
 	if (trobj >= 0)
 		w_printf(w, " /Translation %ld 0 R", trobj);
 	if (c->orig_obj > 0)

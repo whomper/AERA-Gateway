@@ -35,6 +35,7 @@
 #include "libcli.h"
 #include "libname.h"
 #include "busy.h"
+#include "trview.h"
 
 void log_event(const char *what, const char *a, const char *b);	/* (epdf.c's) */
 
@@ -108,14 +109,24 @@ static void measure(void)
 
 /* the options pdfgate's query would carry, each its own line, a long value
    (pens) given again in pieces under 480 characters (LIBRARY.md); the
-   options the Library has (translate never: the Library doesn't translate) */
+   options the Library has; translate while View > Translate is on (the Pi
+   translates each page with the copy, as pdfgate's translate=: AERA-Gateway
+   1.81; an older Library refuses it and EPDF translates the copy itself) */
 static char vline[16][500];
+static char v_tr[8];		/* the translate the session's variant carries ("": none) */
+static int no_tr;		/* this Library refused translate */
+static int tr_skip;		/* a fetch made again without it */
+
+static const char *want_tr(void)
+{
+	return !no_tr && !tr_skip && tr_on() && tr_to()[0] ? tr_to() : "";
+}
 
 static int variant_lines(char *buf, int n, const char **line, int most)
 {
 	static const char *const pg[] = { NULL, "none", "mono", "colouronly", "colour" };
 	static const char *const ok[] = { "pages", "photos", "pictures", "page_width", "picture_width", "double", "pens",
-					  "column", "aspect", "thumbs", "keep" };
+					  "column", "aspect", "thumbs", "keep", "translate" };
 	PGOPT o;
 	char *p, *e;
 	int k = 0, i;
@@ -129,6 +140,8 @@ static int variant_lines(char *buf, int n, const char **line, int most)
 	o.page_double = -1;
 	o.thumbs = c_previews == GWV_ON || (c_previews == GWV_STRIP && c_thumbs);
 	o.keep = c_keep;
+	snprintf(v_tr, sizeof v_tr, "%s", want_tr());
+	o.translate = v_tr[0] ? v_tr : NULL;
 	if (sz_pen_n >= 2) {
 		o.pen_n = sz_pen_n;
 		o.pen_rgb = (const unsigned char (*)[3])sz_rgb;
@@ -167,6 +180,20 @@ static int variant_lines(char *buf, int n, const char **line, int most)
 		}
 	}
 	return k;
+}
+
+/* the variant set on the session; one with translate refused is set again
+   without it, and translate isn't asked of this Library again */
+static int set_variant(char *vb, int nvb, const char **lines, const char *pw)
+{
+	int n = variant_lines(vb, nvb, lines, 16), rc = repo_variant(rp, lines, n, pw);
+	if (rc != 1 && v_tr[0] && ftp_alive(rp->f)) {
+		log_event("library", "no-translate", rp->err);
+		no_tr = 1;
+		n = variant_lines(vb, nvb, lines, 16);
+		rc = repo_variant(rp, lines, n, pw);
+	}
+	return rc;
 }
 
 /* ---- the job ---- */
@@ -239,7 +266,7 @@ static void lib_path(const char *in, char *out, int n, int atari_last)
 
 static int connect(char *vb, int nvb, const char **lines)
 {
-	int n, rc;
+	int rc;
 	short was = ftp_timeout;
 	if (rp)
 		repo_close(rp);
@@ -247,8 +274,7 @@ static int connect(char *vb, int nvb, const char **lines)
 	rp = repo_open(host, port, pass, q_err, sizeof q_err);
 	if (rp) {
 		snprintf(rp->cache, sizeof rp->cache, "%s", cache);
-		n = variant_lines(vb, nvb, lines, 16);
-		rc = repo_variant(rp, lines, n, 0);
+		rc = set_variant(vb, nvb, lines, 0);
 		if (rc != 1)
 			snprintf(q_err, sizeof q_err, "%s", rp->err);
 	} else
@@ -268,7 +294,7 @@ static void job(void)
 	for (;;) {
 		char vb[2200];
 		const char *lines[16];
-		int n, again = 0;
+		int again = 0;
 
 		q_err[0] = 0;
 		if (q != Q_CONNECT && (!rp || !ftp_alive(rp->f) || tos_ms() - last_ok > LIB_FRESH_MS)) {
@@ -291,13 +317,26 @@ static void job(void)
 			break;
 		case Q_FETCH:
 			if (q_pw_on) {		/* (the variant again, its password last: this PREPARE's alone) */
-				n = variant_lines(vb, sizeof vb, lines, 16);
-				q_rc = repo_variant(rp, lines, n, q_pw);
+				q_rc = set_variant(vb, sizeof vb, lines, q_pw);
+				if (q_rc != 1)
+					break;
+			} else if (strcmp(v_tr, want_tr())) {	/* (View > Translate turned on or off since) */
+				q_rc = set_variant(vb, sizeof vb, lines, 0);
 				if (q_rc != 1)
 					break;
 			}
 			w_phase = 1;
 			q_rc = repo_fetch(rp, q_path, q_kind, work, q_local, sizeof q_local, &q_id, &q_ver);
+			if (q_rc == 0 && v_tr[0] && !q_pw_on && !conn_stop && ftp_alive(rp->f)) {
+				/* not made translated (the Pi's translator away, the pair not installed):
+				   made as it is, EPDF translating it itself; the next fetch asks again */
+				log_event("library", "untranslated", rp->err);
+				tr_skip = 1;
+				q_rc = set_variant(vb, sizeof vb, lines, 0);
+				tr_skip = 0;
+				if (q_rc == 1)
+					q_rc = repo_fetch(rp, q_path, q_kind, work, q_local, sizeof q_local, &q_id, &q_ver);
+			}
 			break;
 		case Q_STORE:
 			w_phase = 3;
@@ -322,8 +361,7 @@ static void job(void)
 				pf_remove(q_local);
 				q_local[0] = 0;
 			}
-			n = variant_lines(vb, sizeof vb, lines, 16);
-			if (repo_variant(rp, lines, n, 0) != 1 && q_rc == 1)
+			if (set_variant(vb, sizeof vb, lines, 0) != 1 && q_rc == 1)
 				q_rc = 0;
 			break;
 		}

@@ -1156,6 +1156,10 @@ goto-test: binary/EPDF.PRG binary/LAUNCH.PRG
 libwait-test: binary/EPDF.PRG binary/LAUNCH.PRG
 	python3 tests/hatari/libwait.py build/libwait
 .PHONY: libwait-test
+# a Library document translated on the Pi (translate=CODE), and made as it is when it can't be
+libtrans-test: binary/EPDF.PRG binary/LAUNCH.PRG build/econvert build/pdftext build/pdfedit
+	python3 tests/hatari/libtrans.py build/libtrans
+.PHONY: libtrans-test
 # a Word document opened (File > Open's Word files): made a PDF by pdfgate's LibreOffice, ST:mono
 word-test: binary/EPDF.PRG binary/LAUNCH.PRG build/econvert
 	python3 tests/hatari/word.py build/word

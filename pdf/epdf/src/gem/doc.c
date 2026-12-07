@@ -111,6 +111,7 @@ static struct thumb {
 	short w, h;
 } *thumbs EPDOC;
 static char (*firsts)[FIRST_LINE] EPDOC;
+static SBUF ruse EPDOC;			/* a converted page's /Unicode, read for its translation (u_page) */
 static SBUF rtrans EPDOC;			/* and its /Translation, when it has one (rprep.trans) */
 static int rtrans_ok EPDOC;
 
@@ -175,7 +176,7 @@ const char *doc_page_source(long n, long *len, int *wait)
 	long tl;
 
 	*wait = 0;
-	if (!doc || doc->prepared || !tr_open || !u_tried || n < 0 || n >= npages)
+	if (!doc || !tr_open || !u_tried || n < 0 || n >= npages)
 		return NULL;
 	if (usrc_page == n) {
 		usrc_taken = 1;
@@ -823,6 +824,9 @@ static void reader(void)
 				rtrans.len = 0;
 				rtrans_ok = pdf_prepared_translation(doc, &rprep, &rtrans) == 0;
 			}
+			ruse.len = 0;
+			if (rpage == u_page && rprep.utext >= 0 && pdf_prepared_unicode(doc, &rprep, &ruse) != 0)
+				ruse.len = 0;
 		} else
 			pdf_page_text(doc, rpage, rt);
 		rthumb = page_thumb(rpage);	/* (the page strip's, before the stack hands back) */
@@ -2134,6 +2138,11 @@ long doc_slice(unsigned long ms)
 		else
 			len = 0;
 		pages_note(n, &rprep);
+		if (a && ruse.len > 0)
+			usrc_note(n, ruse.s, ruse.len, a, len);
+		else if (n == u_page)
+			u_page = -1;
+		sb_free(&ruse);
 	} else {
 		if (drawn)
 			pages_drawn_note(n);

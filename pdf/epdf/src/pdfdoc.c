@@ -163,6 +163,7 @@ int pdf_prepared_page(PDOC *d, long n, SBUF *text, PPREP *pp)
 
 	pp->mono = pp->colour = -1;
 	pp->trans = -1;
+	pp->utext = -1;
 	pp->from[0] = '\0';
 	pp->same = 0;
 	pp->w = 612;
@@ -201,6 +202,7 @@ int pdf_prepared_page(PDOC *d, long n, SBUF *text, PPREP *pp)
 		}
 	}
 	pp->trans = ref_num(pd_getraw(a, "Translation"));
+	pp->utext = ref_num(pd_getraw(a, "Unicode"));
 	{
 		const char *nm = pd_name(d, a, "From");
 
@@ -217,16 +219,26 @@ int pdf_prepared_page(PDOC *d, long n, SBUF *text, PPREP *pp)
 	return 0;
 }
 
-int pdf_prepared_translation(PDOC *d, const PPREP *pp, SBUF *text)
+static int prepared_stream(PDOC *d, long obj, SBUF *text)
 {
-	POBJ *t = pp->trans >= 0 ? pdf_get(d, pp->trans) : NULL;
+	POBJ *t = obj >= 0 ? pdf_get(d, obj) : NULL;
 	const char *term = NULL;
 
 	if (!t || t->t != PO_DICT)
 		return -1;
-	if (pdf_stream(d, t, pp->trans, text, &term, 4L << 20) != 0 || term)
+	if (pdf_stream(d, t, obj, text, &term, 4L << 20) != 0 || term)
 		return -1;
 	return 0;
+}
+
+int pdf_prepared_translation(PDOC *d, const PPREP *pp, SBUF *text)
+{
+	return prepared_stream(d, pp->trans, text);
+}
+
+int pdf_prepared_unicode(PDOC *d, const PPREP *pp, SBUF *text)
+{
+	return prepared_stream(d, pp->utext, text);
 }
 
 void pdf_close(PDOC *d)
