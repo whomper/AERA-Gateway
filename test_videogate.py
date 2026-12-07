@@ -274,6 +274,16 @@ def main():
         check((ver, fmt, w, h, fps, snd, rate, dur) == (1, 4, 320, 180, 1250, 0, 0, 4000),
               "the head: %s" % ((ver, fmt, w, h, fps, snd, rate, dur),))
         check(title == "A test card ? café ?", "the title in Latin-1, ? for what it lacks: %r" % title)
+        check(pk[0][1] == 0, "the head's flags 0: the title Latin-1")
+        # tenc=utf8: every script kept (Hebrew, decided 7 Dec 2026), the head marked
+        s2, _, b2 = g.get("/play?" + q(url=url, fmt="st4", w=320, h=200, fps=1250, tenc="utf8"))
+        pk2, _ = packets(b2)
+        tl2 = struct.unpack(">H", pk2[0][2][20:22])[0] if pk2 else 0
+        t2 = pk2[0][2][22:22 + tl2].decode("utf-8", "replace") if pk2 else ""
+        check(s2 == 200 and pk2[0][1] == 1 and t2 == "A test card \u2013 caf\u00e9 \u6f22",
+              "tenc=utf8: the title in UTF-8, the head's flags 1 (%r)" % t2)
+        s3, _, b3 = g.get("/play?" + q(url=url, fmt="st4", w=320, h=200, fps=1250, tenc="koi8"))
+        check(s3 == 400 and b"tenc" in b3, "tenc=koi8: 400")
         vs = [p for p in pk if p[0] == "V"]
         times = [struct.unpack(">L", p[2][:4])[0] for p in vs]
         check(45 <= len(vs) <= 50 and times == sorted(times) and times[0] == 0, "%d frames for 4 s at 12.5, in time order" % len(vs))
@@ -629,6 +639,24 @@ def main():
     try:
         s, _, b = g.get("/info?" + q(jf=JF_EP, key=JF_KEY))
         check(s == 502 and b"Jellyfin isn't answering on the Pi." in b, "Jellyfin not running: 502, said so (%r)" % b.strip())
+    finally:
+        g.stop()
+    # a Pi too slow for the video (its ffmpeg giving the frames at half their rate): the frames
+    # left out late, and the log saying the time went on ffmpeg, with the Pi's load
+    slow = os.path.join(work, "slow-ffmpeg")
+    with open(slow, "w") as f:
+        f.write("#!%s\nimport subprocess, sys, time\n"
+                "p = subprocess.Popen(['ffmpeg'] + sys.argv[1:], stdout=subprocess.PIPE, close_fds=False)\n"
+                "while True:\n    b = p.stdout.read(65536)\n    if not b: break\n"
+                "    sys.stdout.buffer.write(b); sys.stdout.buffer.flush(); time.sleep(0.04)\n" % sys.executable)
+    os.chmod(slow, 0o755)
+    g = Gate(work, ["--allow-local", "--ffmpeg", slow])
+    try:
+        s, _, b = g.get("/play?" + q(url=url, fmt="tc16", w=320, h=200, fps=2500))
+        time.sleep(0.5)
+        glog = [l for l in open(os.path.join(work, "gate.log")).read().splitlines() if "watched a video" in l]
+        check(s == 200 and glog and "left out late" in glog[-1] and "waiting on ffmpeg (the Pi's load" in glog[-1],
+              "a slow Pi: the log says frames were left out, waiting on ffmpeg (%s)" % (glog[-1:] or "no line"))
     finally:
         g.stop()
     # only the Atari named by --allow
