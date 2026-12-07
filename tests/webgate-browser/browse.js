@@ -14,7 +14,7 @@ const home = "http://127.0.0.1:" + site + "/";
 
 function fail(why) { console.error("FAIL: " + why); process.exit(1); }
 
-function snapshot(url, cookie, form, from) {
+function snapshot(url, cookie, form, from, got) {
   const headers = {"X-Gateway-Snapshot": "1"};
   if (cookie) headers.Cookie = cookie;
   if (form) {
@@ -27,10 +27,31 @@ function snapshot(url, cookie, form, from) {
                             headers: headers, timeout: 60000}, r => {
       let b = "";
       r.on("data", d => b += d);
-      r.on("end", () => ok([r.statusCode, b]));
+      r.on("end", () => { if (got) got.headers = r.headers; ok([r.statusCode, b]); });
     }).on("error", no);
     q.end(form || undefined);
   });
+}
+
+// a press in a snapshot, as EWeb sends it (EWeb's protocol, 7 Dec 2026)
+function press(page, el, cookie) {
+  const body = "page=" + page + "&el=" + el;
+  const headers = {"Content-Type": "application/x-www-form-urlencoded", "Content-Length": Buffer.byteLength(body)};
+  if (cookie) headers.Cookie = cookie;
+  return new Promise((ok, no) => {
+    const q = http.request({host: "127.0.0.1", port: port, path: "http://webgate/press", method: "POST",
+                            headers: headers, timeout: 60000}, r => {
+      let b = "";
+      r.on("data", d => b += d);
+      r.on("end", () => ok([r.statusCode, b, r.headers["content-type"]]));
+    }).on("error", no);
+    q.end(body);
+  });
+}
+
+function mark(page, id) {
+  const m = new RegExp('<[a-z]+ [^>]*id="' + id + '"[^>]*data-gw-press="(\\d+)"').exec(page);
+  return m ? m[1] : null;
 }
 
 (async () => {
@@ -68,6 +89,49 @@ function snapshot(url, cookie, form, from) {
     if (JSON.stringify(after) !== JSON.stringify(["member=the-browsers-own", "sid=the-sites-login"]))
       fail("after the form the browser holds " + JSON.stringify(after));
     console.log("ok: a form sent from its page by the browser, the site's login kept, EWeb's cookie gone");
+    // presses: what the page's scripts take a press of is marked; a press
+    // brings back what it changed, or the page it went to
+    const got = {};
+    [status, page] = await snapshot(home + "forum", null, null, null, got);
+    const token = got.headers["x-gateway-press-page"];
+    if (status !== 200 || !/^[0-9a-f-]{1,23}$/.test(token || ""))
+      fail("the snapshot names no page for presses: " + status + " " + JSON.stringify(got.headers));
+    const ql = mark(page, "ql"), go = mark(page, "go"), deleg = mark(page, "deleg");
+    if (!ql || !go || !deleg || mark(page, "plain") || /<a [^>]*href="\/faq"[^>]*data-gw-press/.test(page))
+      fail("the presses aren't marked as they should be: " + page);
+    console.log("ok: Quick links, a scripted link and a line the document listens for marked; plain links not");
+    let kind;
+    [status, page, kind] = await press(token, ql, "eweb=while-pressed");
+    const lines = page.split("\n");
+    if (status !== 200 || kind !== "application/x-gateway-changes" || lines[0] !== "EWEB-CHANGES 1" ||
+        !/^R 1\.0\.0\.0 li \d+$/.test(lines[1]) || !page.includes("dropdown-visible") ||
+        !page.includes('style="display: block;"') || !page.includes("/faq") || page.includes("<script"))
+      fail("Quick links' press didn't bring the menu back: " + status + " " + kind + " " + page);
+    const n = Number(lines[1].split(" ")[3]);
+    if (Buffer.byteLength(page.slice(page.indexOf("\n", page.indexOf("\n") + 1) + 1)) !== n + 1)
+      fail("the part's length isn't its bytes: " + page);
+    const left = (await ctx.cookies(home)).map(c => c.name).sort();
+    if (JSON.stringify(left) !== JSON.stringify(["member", "sid"]))
+      fail("EWeb's cookie stayed after the press: " + JSON.stringify(left));
+    console.log("ok: Quick links pressed in the browser, the menu back as the part that changed");
+    [status, page] = await press(token, deleg);
+    if (status !== 200 || !/\nR 1\.0\.3 p \d+\n<p id="out">answered<\/p>\n$/.test(page))
+      fail("the document's listener didn't answer: " + status + " " + page);
+    console.log("ok: a press the document's own listener takes");
+    [status, page] = await press("0000", ql);
+    if (status !== 409)
+      fail("a press of another page wasn't 409: " + status);
+    [status, page] = await press(token, 99999);
+    if (status !== 404)
+      fail("a press of no element wasn't 404: " + status);
+    console.log("ok: another page's press 409, no such element 404");
+    [status, page] = await press(token, go);
+    if (status !== 200 || page !== "EWEB-CHANGES 1\nGO " + home + "b\n")
+      fail("the press that went elsewhere didn't say where: " + status + " " + page);
+    [status, page] = await snapshot(home + "b", null, null, null, got);
+    if (status !== 200 || !page.includes("jar[") || !got.headers["x-gateway-press-page"])
+      fail("the page it went to didn't come: " + status + " " + page);
+    console.log("ok: a press that went to another page, that page kept for the Atari's next request");
   } finally {
     await ctx.close();
   }

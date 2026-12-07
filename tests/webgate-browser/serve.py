@@ -22,10 +22,37 @@ webgate.Config.snapshot_wait = 30
 heard = open(os.path.join(work, "site-heard.txt"), "a")
 
 
+# a forum's page, made from scratch: Quick links a dropdown its script
+# opens (phpBB's way: .dropdown-visible on its container, the .dropdown
+# shown), a link its script sends elsewhere, and a line a listener on the
+# whole document answers (jQuery's delegation)
+FORUM = (b'<!DOCTYPE html><title>Forum</title><body><div id=page>'
+         b'<ul class=nav><li class="dropdown-container"><a href="#" class="dropdown-trigger" id=ql>Quick links</a>'
+         b'<div class="dropdown" style="display:none"><ul><li><a href="/faq">FAQ</a></li>'
+         b'<li><a href="/members">Members</a></li></ul></div></li></ul>'
+         b'<p><a href="#" id=go>Go on</a> <a href="/plain" id=plain>Plain</a></p>'
+         b'<span id=deleg style="cursor:pointer">Delegated</span><p id=out></p></div><script>'
+         b'document.querySelector(".dropdown-trigger").addEventListener("click", function (e) {'
+         b' e.preventDefault(); var c = this.parentNode; c.classList.toggle("dropdown-visible");'
+         b' c.querySelector(".dropdown").style.display = c.classList.contains("dropdown-visible") ? "block" : "none"; });'
+         b'document.getElementById("go").addEventListener("click", function (e) {'
+         b' e.preventDefault(); location.href = "/b"; });'
+         b'document.addEventListener("click", function (e) {'
+         b' if (e.target.id === "deleg") document.getElementById("out").textContent = "answered"; });'
+         b'</script>')
+
+
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         heard.write("%s %s\n" % (self.path, self.headers.get("Cookie")))
         heard.flush()
+        if self.path == "/forum":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(len(FORUM)))
+            self.end_headers()
+            self.wfile.write(FORUM)
+            return
         b = (b'<!DOCTYPE html><title>C</title><p id=p>no script</p><script>'
              b'document.getElementById("p").textContent = "jar[" + document.cookie + "]"</script>')
         self.send_response(200)

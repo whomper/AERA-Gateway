@@ -4,7 +4,8 @@
 # webgate and webgate-ext through a real headless Chromium (Playwright):
 # EWeb's cookies handed over with a snapshot reach only that page, never
 # Cloudflare's, never stay in the browser, never in the log; a form sent
-# through the browser from its own page (decided 2 Dec 2026).
+# through the browser from its own page (decided 2 Dec 2026); presses in a
+# snapshot (EWeb's protocol, 7 Dec 2026).
 #
 #   tests/webgate-browser.sh      (needs node with playwright; uses 127.0.0.1:8281)
 set -e
@@ -23,6 +24,8 @@ done
 node "$here/webgate-browser/browse.js" "$work/profile" "$port" "$site"
 grep -q "snapshot" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no snapshot" >&2; exit 1; }
 grep -q "a form, through the browser" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no form" >&2; exit 1; }
-! grep -q "tea\|member\|sid\|user=\|login" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: a cookie, a field or a path is in webgate's log" >&2; exit 1; }
+grep -q "a press: 1 changed" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no press" >&2; exit 1; }
+grep -q "(the page a press went to)" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: the page a press went to wasn't the kept one" >&2; exit 1; }
+! grep -q "tea\|member\|sid\|user=\|login\|dropdown\|answered\|forum\|eweb=" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: a cookie, a field or a path is in webgate's log" >&2; exit 1; }
 grep -q "^POST /login .*sid=from-eweb$" "$work/site-heard.txt" || { cat "$work/site-heard.txt"; echo "FAIL: the form didn't carry EWeb's cookie" >&2; exit 1; }
 echo "ok: webgate's log names no cookie, field or path"
