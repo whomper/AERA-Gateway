@@ -292,6 +292,8 @@ int main(int argc, char **argv)
 				o.pen_rgb[k / 6][k / 2 % 3] = (unsigned char)v;
 			}
 			o.pen_n = (int)(n / 6);
+		} else if (!strcmp(argv[i], "--true-colour")) {
+			o.true_colour = 1;	/* a true-colour screen's pages (pdfgate's truecolour=1) */
 		} else if (!strcmp(argv[i], "--column") && i + 1 < argc) {
 			o.pen_col = atoi(argv[++i]);	/* EPDF's text column in pixels (Faster display) */
 		} else if (!strcmp(argv[i], "--aspect") && i + 1 < argc) {

@@ -253,6 +253,33 @@ class Gate(unittest.TestCase):
         with open(out, "rb") as f:
             self.assertEqual(got, f.read())
 
+    @unittest.skipUnless(os.environ.get("AERAPDF"), "AERAPDF names no real aerapdf")
+    def test_real_truecolour(self):
+        """truecolour=1 through the real aerapdf (EPDF 2.60): every page's
+        /Colour in /DeviceRGB; 16 pens without it: the pages in those pens"""
+        real = os.path.abspath(os.environ["AERAPDF"])
+        fonts = os.path.abspath(os.environ.get("AERAPDF_FONTS", "/usr/share/fonts/truetype/liberation"))
+        src = os.path.join(self.dir, "small.pdf")
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tests", "pdf",
+                                                     "small-pdf.py"), src, "2"], check=True)
+        pdfgate.Config.aerapdf, pdfgate.Config.fonts = real, fonts
+        old = pdfgate.Config.seconds
+        pdfgate.Config.seconds = 300
+        pens = "".join("%02x%02x%02x" % (i * 16, i * 16, i * 16) for i in range(16))
+        try:
+            with open(src, "rb") as f:
+                pdf = f.read()
+            status, _, rgb = final(post(self.port, "?pages=colour&truecolour=1&column=600&aspect=16", pdf))
+            self.assertEqual(status, 200, rgb[:200])
+            status, _, pal = final(post(self.port, "?pages=colour&column=600&aspect=16&pens=" + pens, pdf))
+            self.assertEqual(status, 200, pal[:200])
+        finally:
+            pdfgate.Config.seconds = old
+        self.assertRegex(rgb, rb"/ColorSpace /DeviceRGB /BitsPerComponent 8")
+        self.assertNotRegex(rgb, rb"/ColorSpace \[/Indexed")
+        self.assertRegex(pal, rb"/ColorSpace \[/Indexed /DeviceRGB 15 ")
+        self.assertNotRegex(pal, rb"/ColorSpace /DeviceRGB")
+
     def test_pens(self):
         """pens=, column= and aspect= (EPDF 2.41) go to aerapdf as
         --pens-hex, --column and --aspect; anything else in them is refused"""

@@ -9,7 +9,9 @@
  *
  * The bitmap's pixels are colour registers, not VDI pens: the dither is
  * given each register's colour (vq_color of the pen that uses it, TOS's
- * pen-to-register order). A 16-bit Falcon screen takes RGB 5-6-5 as it is.
+ * pen-to-register order). A 16-bit Falcon screen takes RGB 5-6-5 as it is;
+ * a card's or an emulator's true colour (15, 16 another way, 24 or 32 bits:
+ * NVDI's or fVDI's) has each 5-6-5 row made its form by common's tcpix.c.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +26,7 @@
 #include "rdraw.h"
 #include "scrpens.h"
 #include "epdoc.h"
+#include "tcpix.h"
 
 /* pictures kept decoded: 8, or with room (a TT or Falcon with more than
    the stock memory, decided 10 Nov 2026) 24: the text view's and
@@ -37,6 +40,55 @@ static PICE *cache EPDOC;		/* MAXPICS of them, on the heap (pics_doc_init) */
 static PIC_PAL *pal;			/* taken at the first picture (not resident) */
 static int pal_planes = -1;
 static unsigned long tick EPDOC;
+
+/* a true-colour screen's form (planes > 8: vq_scrninfo's, else its
+   planes' usual one); NULL where it makes none. A 32-bit screen had
+   taken the 16-bit one's way, its pictures dithered with no palette:
+   a bus error (a tester's report, 8 Dec 2026) */
+static TC_FORM *tcf;
+static short tcf_planes;
+
+static const TC_FORM *tc_screen(void)
+{
+	short info[272];
+	int ok;
+
+	if (planes <= 8)
+		return NULL;
+	if (tcf_planes == planes)
+		return tcf;
+	if (!tcf && !(tcf = malloc(sizeof *tcf)))
+		return NULL;
+	memset(info, 0, sizeof info);
+	ok = tc_form(tcf, planes, vq_scrninfo(vdi_h, info) ? info : NULL);
+	tcf_planes = planes;
+	if (!ok) {
+		free(tcf);
+		tcf = NULL;
+	} else
+		log_event("screen-form", tc_name(tcf), NULL);
+	return tcf;
+}
+
+/* a pixel's bits in the screen's own bitmaps (planes; a true-colour
+   screen's bytes, 16 where its form is unknown) */
+int pics_pixbits(void)
+{
+	const TC_FORM *f = tc_screen();
+
+	return planes <= 8 ? planes : f ? f->bytes * 8 : 16;
+}
+
+/* a row of w true-colour pixels (5-6-5) made the screen's, at o */
+static void tc_put(unsigned char *o, const unsigned short *px, long w)
+{
+	const TC_FORM *f = tc_screen();
+
+	if (!f || f->same)
+		memcpy(o, px, (size_t)w * 2);
+	else
+		tc_row(f, px, o, w);
+}
 
 /* softer picture colours (decided 22 Nov 2026, as EWeb's): the dither
    passes on part of each pixel's error (common's pic_pal_soft: 12
@@ -197,17 +249,17 @@ unsigned char *pics_standard(PIC *p, int nplanes, PIC_PAL *pl, int flip, long *b
 				t = *a, *a = *b, *b = t;
 		}
 
-	if (nplanes == 16) {
-		/* the Falcon's high colour: RGB 5-6-5, a word a pixel, rows of whole words */
-		std = malloc((size_t)(wd * 16 * 2 * p->h));
+	if (nplanes > 8) {
+		/* true colour: the Falcon's RGB 5-6-5 as it is, a word a pixel,
+		   or each row made the screen's form; rows of whole words */
+		long row = wd * 16 * (pics_pixbits() / 8);
+
+		std = malloc((size_t)(row * p->h));
 		if (!std)
 			return NULL;
-		for (y = 0; y < p->h; y++) {
-			unsigned short *o = (unsigned short *)(std + y * wd * 32);
-
-			memcpy(o, p->px + y * p->w, (size_t)p->w * 2);
-		}
-		*bytes = wd * 32 * p->h;
+		for (y = 0; y < p->h; y++)
+			tc_put(std + y * row, p->px + y * p->w, p->w);
+		*bytes = row * p->h;
 		return std;
 	}
 	pens = malloc((size_t)p->w * (size_t)p->h);
@@ -335,7 +387,7 @@ static int bm_first(SINK *k)
 			e->bm.fd_w = (short)(k->wd * 16);
 			e->bm.fd_h = (short)e->h;
 			e->bm.fd_wdwidth = (short)k->wd;
-			e->bm.fd_nplanes = (short)k->nplanes;
+			e->bm.fd_nplanes = (short)(k->nplanes == 16 ? planes : k->nplanes);
 			e->bm.fd_stand = 0;
 		}
 	}
@@ -497,7 +549,7 @@ static void sink_row(void *u, long y, const unsigned short *px)
 		px = k->mir;
 	}
 	if (k->nplanes == 16) {
-		memcpy((unsigned char *)e->bm.fd_addr + y * k->row, px, (size_t)k->w * 2);
+		tc_put((unsigned char *)e->bm.fd_addr + y * k->row, px, k->w);
 		rows_made(e, y);
 		return;
 	}
@@ -817,12 +869,21 @@ int pics_rows(PDOC *d, PICE *e, int nplanes, PIC_PAL *pl, int *why)
 	int how, sharp = 0;
 	long shown = -1;		/* (the picture's /AERAShown copy, used for it) */
 
+	if (nplanes > 8) {
+		/* true colour: made in 5-6-5 (16 here), each row the screen's
+		   form as it is put (tc_put) */
+		if (planes > 8 && !tc_screen()) {
+			*why = PIC_UNSUPPORTED;
+			return 0;
+		}
+		nplanes = 16;
+	}
 	memset(&k, 0, sizeof k);
 	k.e = e;
 	k.nplanes = nplanes;
 	k.w = e->w;
 	k.wd = (e->w + 15) / 16;
-	k.row = k.wd * 2 * nplanes;
+	k.row = nplanes == 16 ? k.wd * 16 * (pics_pixbits() / 8) : k.wd * 2 * nplanes;
 	e->ready = 0;
 	e->vb0 = e->vb1 = 0;
 	e->made = 0;
@@ -1165,7 +1226,7 @@ int pics_ahead(long obj, int w, int h, int flip, long page)
 	}
 	if (n >= AHEAD || slot < 0 || w <= 0 || h <= 0)
 		return -1;
-	bytes = (long)((w + 15) / 16) * 2 * (planes > 8 ? 16 : planes) * h;
+	bytes = (long)((w + 15) / 16) * 2 * pics_pixbits() * h;
 	if (pics_st_free() + rdraw_spare() < 2 * bytes + AHEAD_SPARE)
 		return -1;	/* (render.ovl's room counted: a refusal gives it back, doc.c) */
 	memset(&cache[slot], 0, sizeof cache[slot]);
@@ -1260,7 +1321,7 @@ void pics_made(PICE *e, int ok, int why)
 		/* made top row first where its page shows it at the bottom:
 		   turned over now that it is whole (rows are the screen's
 		   format's whole words, so a row moves as it is) */
-		long row = e->bm.fd_wdwidth * (long)e->bm.fd_nplanes, y;	/* words */
+		long row = e->bm.fd_wdwidth * (long)(planes > 8 ? pics_pixbits() : e->bm.fd_nplanes), y;	/* words */
 
 		for (y = 0; y < e->h / 2; y++) {
 			unsigned short *a = (unsigned short *)e->bm.fd_addr + y * row,
@@ -1289,7 +1350,7 @@ void pics_done(PICE *e, unsigned char *std, long bytes, int why)
 		failed(e, why, a);
 		return;
 	}
-	if (in_st_ram(std) && (planes == 1 || planes == 16)) {
+	if (in_st_ram(std) && (planes == 1 || planes > 8)) {
 		/* one plane, or pixels: the standard bitmap is the screen's own */
 		dst = std;
 		std = NULL;
@@ -1310,7 +1371,7 @@ void pics_done(PICE *e, unsigned char *std, long bytes, int why)
 	e->bm = src;
 	e->bm.fd_addr = dst;
 	e->bm.fd_stand = 0;
-	if (std && (planes == 1 || planes == 16))
+	if (std && (planes == 1 || planes > 8))
 		memcpy(dst, std, (size_t)bytes);	/* in TT RAM: copied to ST RAM as it is */
 	else if (std)
 		vr_trnfm(vdi_h, &src, &e->bm);
@@ -1329,7 +1390,8 @@ int pics_enlarge(const PICE *src, int w, int h, MFDB *out, int *heap)
 	int np = sb->fd_nplanes, p;
 	long swd = sb->fd_wdwidth, dwd = (w + 15) / 16, y, x, prev = -1;
 	long splane = swd * 2 * (long)sb->fd_h, dplane = dwd * 2 * (long)h;
-	long bytes = dwd * 2 * (long)(np > 8 ? 16 : np) * h;
+	long bpp = np > 8 ? pics_pixbits() / 8 : 0;		/* (true colour's bytes a pixel) */
+	long bytes = np > 8 ? dwd * 16 * bpp * h : dwd * 2 * (long)np * h;
 	unsigned char *sstd = NULL, *dstd = NULL, *dev;
 	long *xs;
 	unsigned long *tab = NULL;
@@ -1379,7 +1441,7 @@ int pics_enlarge(const PICE *src, int w, int h, MFDB *out, int *heap)
 	a.fd_h = (short)h;
 	a.fd_wdwidth = (short)dwd;
 	a.fd_nplanes = (short)np;
-	if (np == 16) {
+	if (np > 8 && bpp == 2) {
 		/* (chunky: a pixel a word) */
 		const unsigned short *sp = sb->fd_addr;
 		unsigned short *dp = (unsigned short *)dev;
@@ -1392,6 +1454,22 @@ int pics_enlarge(const PICE *src, int w, int h, MFDB *out, int *heap)
 			else
 				for (x = 0; x < w; x++)
 					dp[y * dwd * 16 + x] = sp[sy * swd * 16 + xs[x]];
+			prev = sy;
+		}
+	} else if (np > 8) {
+		/* (chunky: a pixel 3 or 4 bytes) */
+		const unsigned char *sp = sb->fd_addr;
+		unsigned char *dp = dev;
+		long srow = swd * 16 * bpp, drow = dwd * 16 * bpp;
+
+		for (y = 0; y < h; y++) {
+			long sy = y * (long)src->h / h;
+
+			if (sy == prev)
+				memcpy(dp + y * drow, dp + (y - 1) * drow, (size_t)drow);
+			else
+				for (x = 0; x < w; x++)
+					memcpy(dp + y * drow + x * bpp, sp + sy * srow + xs[x] * bpp, (size_t)bpp);
 			prev = sy;
 		}
 	} else {

@@ -32,6 +32,10 @@ typedef struct {
 	   older one refuses them, "no option pens"); pen_n 0: not asked */
 	int pen_n, pen_col, pen_aspect;
 	const unsigned char (*pen_rgb)[3];
+	/* 1: a true-colour screen (truecolour=1, decided 8 Dec 2026): the whole
+	   pages in 8-bit RGB as the Atari draws them there; a Gateway without
+	   it refuses it, "no option truecolour", and is asked again without */
+	int true_colour;
 	/* the original's path as this Atari names it: added to the copy as it
 	   comes (an update at its end: the catalog's /Source /Path, as
 	   EConvert's own conversion writes it, docs/CONVERTED-PDF.md), so EPDF

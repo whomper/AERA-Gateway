@@ -93,6 +93,8 @@ int pg_query(const PGOPT *o, const char *name, char *q, int qlen)
 		q[n] = 0;
 		ADD("&column=%d&aspect=%d", o->pen_col, o->pen_aspect > 0 ? o->pen_aspect : 16);
 	}
+	if (o && o->true_colour)
+		ADD("&truecolour=1");
 	if (o && o->translate && o->translate[0]) {
 		const char *t;
 
@@ -471,6 +473,15 @@ int pg_convert(const char *host, unsigned short port, const PGOPT *o, const char
 	       pg_progress progress, void *u, char *err, int errlen)
 {
 	int rc = convert(host, port, o, in, out, progress, u, err, errlen);
+
+	if (rc == -1 && o && o->true_colour && strstr(err, "no option truecolour")) {
+		/* a Gateway before the true-colour pages: asked again without */
+		PGOPT p = *o;
+
+		p.true_colour = 0;
+		rc = pg_convert(host, port, &p, in, out, progress, u, err, errlen);
+		return rc;
+	}
 
 	if (rc == -1 && o && o->pen_n && strstr(err, "no option pens")) {
 		/* a Gateway before Faster display: the same without the pens

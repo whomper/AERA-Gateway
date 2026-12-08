@@ -851,7 +851,8 @@ Every option is optional, and each may be given once:
 | `pages` | `none`, `mono`, `colour`, `colouronly` (colour only on the pages that have colour; EPDF 2.8) |
 | `thumbs` | `1`: each page carries a preview (`/Thumb`); without it, none (EPDF 2.33) |
 | `keep` | `1`: each page's original is kept in the result (`/AERA /Original`), which makes it about the original's size bigger; without it, none (EPDF 2.50; decided 29 Nov 2026) |
-| `pens` | the Atari screen's pens, 2 to 256, 6 lower-case hex digits each, register 0 first: each picture also comes as a copy in those pens, at the size EPDF shows it (Faster display, EPDF 2.41) |
+| `pens` | the Atari screen's pens, 2 to 256, 6 lower-case hex digits each, register 0 first: each picture also comes as a copy in those pens, at the size EPDF shows it (Faster display, EPDF 2.41); with 4 to 256 pens, `pages=colour` and `colouronly` make every page's `/Colour` in those pens, as the Atari draws it (EPDF 2.60; decided 8 Dec 2026) |
+| `truecolour` | `1`: a true-colour screen's pages (15, 16, 24 or 32 bits): every page's `/Colour` in `/DeviceRGB`, 8 bits a component (EPDF 2.60; decided 8 Dec 2026). The Library's `SITE VARIANT` takes it too, as a variant of its own |
 | `column` | 64-4096: EPDF's text column in pixels, for those copies (EPDF 2.41) |
 | `aspect` | 4-64: a pixel's height to its width × 16, for those copies (EPDF 2.41) |
 | `photos` | `indexed`, `jpeg` |

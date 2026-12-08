@@ -1418,18 +1418,79 @@ static int convert_page(CV *c, long n)
 		unsigned char *d;
 		char dict[256];
 
-		if ((c->o->pages == CV_PAGES_COLOUR || c->o->pages == CV_PAGES_COLOUR_ONLY) && has_colour(r, n)) {
+		/* the colour page: where the screen's pens are known (Faster
+		   display, 4 to 256 of them) every page, as the Atari draws it on
+		   that screen (decided 8 Dec 2026: the Gateway works exactly as
+		   the Atari; a page of greys and a small logo had come as the
+		   mono page); else a page with colour enough */
+		if ((c->o->pages == CV_PAGES_COLOUR || c->o->pages == CV_PAGES_COLOUR_ONLY) &&
+		    (c->o->pen_n >= 4 || c->o->true_colour || has_colour(r, n))) {
 			/* TOS's 16 colours, in their registers' order: EPDF shows
 			   the page with each colour's pen, no dither of its own */
-			static const unsigned char pal[16][3] = {
+			static const unsigned char pal_tos[16][3] = {
 				{ 255, 255, 255 }, { 255, 0, 0 }, { 0, 255, 0 }, { 255, 255, 0 }, { 0, 0, 255 },
 				{ 255, 0, 255 }, { 0, 255, 255 }, { 187, 187, 187 }, { 136, 136, 136 }, { 170, 0, 0 },
 				{ 0, 170, 0 }, { 170, 170, 0 }, { 0, 0, 170 }, { 170, 0, 170 }, { 0, 170, 170 }, { 0, 0, 0 } };
+			/* a screen of 16 colours: its own pens where they are known */
+			const unsigned char (*pal)[3] = c->o->pen_n == 16 ?
+							(const unsigned char (*)[3])c->o->pen_rgb : pal_tos;
 			long rb4 = (r->c.w + 1) / 2;
 			int nc = 16;
 			unsigned char *dp = NULL;
 
-			if (c->o->pen_n > 16) {
+			if (c->o->true_colour) {
+				/* a true-colour screen: the page in 8-bit RGB as drawn,
+				   packed a band at a time as the 256 colours' are */
+				unsigned char *band;
+				SBUF zb;
+				ZSTREAM *zs;
+
+				sb_init(&zb);
+				band = malloc((size_t)r->c.w * 3 * r->c.rows);
+				zs = band ? zs_open(&zb) : NULL;
+				if (zs) {
+					int y, i, ok = 1;
+
+					cv_phase = "colour";
+					for (y = 0; ok && y < r->c.h; y += r->c.rows) {
+						int k = r->c.h - y < r->c.rows ? r->c.h - y : r->c.rows;
+						const uint16_t *px = r->c.px + (long)(y - r->c.y0) * r->c.w;
+						unsigned char *o = band;
+						long m = (long)k * r->c.w;
+
+						if (band_at(r, n, y, k)) {
+							ok = 0;
+							break;
+						}
+						tb_rows(&tb, px, y, k);
+						turn_now();
+						for (i = 0; i < m; i++) {
+							uint16_t p = px[i];
+
+							*o++ = (unsigned char)R8(p);
+							*o++ = (unsigned char)G8(p);
+							*o++ = (unsigned char)B8(p);
+						}
+						if (zs_write(zs, band, m * 3))
+							ok = 0;
+					}
+					if (zs_close(zs))
+						ok = 0;
+					zs = NULL;
+					if (ok) {
+						char dc[160];
+
+						colour = w_new(w);
+						snprintf(dc, sizeof dc, "/Type /XObject /Subtype /Image /Width %d /Height %d "
+							 "/ColorSpace /DeviceRGB /BitsPerComponent 8", r->c.w, r->c.h);
+						w_packed(w, colour, dc, &zb);
+					}
+				}
+				zs_free(zs);
+				sb_free(&zb);
+				free(band);
+				/* (refused memory: TOS's 16 colours below) */
+			} else if (c->o->pen_n > 16) {
 				/* for a screen of 256 colours (Faster display: its pens,
 				   CVOPT.pen_n; decided 30 Nov 2026: the 16 colours'
 				   pattern made a coloured page hard to read): the page in

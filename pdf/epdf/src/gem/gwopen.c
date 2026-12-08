@@ -136,7 +136,9 @@ static void pens_measure(void)
 {
 	DOCVIEW *v = doc_view();
 
-	sz_col = v && v->pic_w > 0 ? v->pic_w : 0;
+	/* the column the text view shows pictures in; the window's width
+	   where it isn't laid out yet (the pens are sent only with a column) */
+	sz_col = v && v->pic_w > 0 ? v->pic_w : sz_pic > 0 ? sz_pic : 0;
 	if (sz_col && planes <= 8 && !sz_rgb)
 		sz_rgb = malloc(256 * sizeof *sz_rgb);
 	sz_pen_n = sz_col && sz_rgb ? scr_pens(vdi_h, planes, sz_rgb) : 0;
@@ -189,6 +191,7 @@ static void job(void)
 										   View > Page strip on) */
 		o.keep = gw_keep;		/* (keep=1: decided 29 Nov 2026) */
 		o.password = gw_pw_on ? gw_pw : NULL;	/* (X-PDF-Password: a protected PDF's) */
+		o.true_colour = planes > 8 && gw_optimise;	/* (the page as drawn on a true-colour screen) */
 		if (sz_pen_n >= 2 && gw_optimise) {
 			o.pen_n = sz_pen_n;
 			o.pen_rgb = (const unsigned char (*)[3])sz_rgb;

@@ -64,10 +64,14 @@ build/pdftext_oom: tools/pdftext.c tests/oomwrap.c src/pdfio_host.c $(PDF_SRC) $
 	$(CC) $(HCFLAGS) -fsanitize=address,undefined -Wl,--wrap=realloc -o $@ tools/pdftext.c tests/oomwrap.c src/pdfio_host.c \
 	  $(PDF_SRC) $(COMMON_SRC) common/src/charset.c $(BSSL_SRC)
 
+# vendored code (libjpeg-turbo, nsgif, tjpgd, FreeType on the host) builds quiet but with the errors on
+# that catch a call the compiler can't see (the hub, 8 Dec 2026: -w hid them too)
+VENDOR_W := -Wno-all -Wno-extra -Werror=implicit-function-declaration -Werror=int-conversion \
+            -Werror=incompatible-pointer-types -Werror=return-type
 HPIC_SRC = src/pdfimg.c src/ccitt.c src/jbig2.c src/mq.c src/jpx.c src/rscale.c common/src/pic.c common/src/png.c common/src/jpegdc.c \
            common/third_party/tjpgd/tjpgd.c common/third_party/nsgif/src/gif.c common/third_party/nsgif/src/lzw.c
 build/imgshow: tools/imgshow.c src/pdfio_host.c $(PDF_SRC) $(COMMON_SRC) $(BSSL_SRC) $(HPIC_SRC) $(HDRS) | build
-	$(CC) $(HCFLAGS) -Icommon/third_party/tjpgd -Icommon/third_party/nsgif/include -Icommon/third_party/nsgif/src -w \
+	$(CC) $(HCFLAGS) -Icommon/third_party/tjpgd -Icommon/third_party/nsgif/include -Icommon/third_party/nsgif/src $(VENDOR_W) \
 	  -o $@ tools/imgshow.c src/pdfio_host.c $(PDF_SRC) $(COMMON_SRC) $(BSSL_SRC) $(HPIC_SRC)
 
 # the reader's memory a page (phase 0.3: a 1 MB ST); PDF_MEMCAP=KB refuses past it
@@ -163,6 +167,7 @@ test: build/pdftext_oom build/pdfedit build/zstream build/test_pgshare build/tes
 	python3 tests/password.py
 	python3 tests/zstream.py
 	python3 tests/pages256.py
+	python3 tests/greypage.py
 	python3 tests/missedpic.py build/missedpic
 	python3 tests/filtmem.py build/filtmem
 	python3 tests/crypt.py
@@ -335,7 +340,7 @@ PIC_PAD_RO ?= 64
 # after common's dspjpeg.o (CONVTEST, render.ovl) and, in EConvert, its
 # aboutbox.o and offdraw.o: common grew there (AERA-Atari f439c8a, 16 Nov 2026)
 build/m68030/djpad.o: FT_PAD = -DFT_PAD_NAME=dj_cv_pad -DFT_PAD_TEXT=$(DJ_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
-DJ_PAD ?= 224
+DJ_PAD ?= 222
 build/m68030/ecabpad.o: FT_PAD = -DFT_PAD_NAME=ec_ab_pad -DFT_PAD_TEXT=$(EC_AB_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EC_AB_PAD_DATA)
 EC_AB_PAD ?= 234
 EC_AB_PAD_DATA ?= 248
@@ -363,7 +368,7 @@ EC_TX_PAD_DATA ?= 254
 # and after its conv.o (Faster display, 2.41: +1,402 bytes), so render.o,
 # raster.o, quant.o and the rest of the converter keep their places
 build/m68030/eccvpad.o: FT_PAD = -DFT_PAD_NAME=ec_cvo_pad -DFT_PAD_TEXT=$(EC_CV_PAD) -DFT_PAD_RO=$(EC_CV_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EC_CV_PAD_BSS)
-EC_CV_PAD ?= 22
+EC_CV_PAD ?= 34
 EC_CV_PAD_RO ?= 0
 EC_CV_PAD_BSS ?= 0
 # and after its econvert.o and its libc.o (2.41: econvert.o grew, libc.o lost
@@ -371,7 +376,7 @@ EC_CV_PAD_BSS ?= 0
 build/m68030/ececpad.o: FT_PAD = -DFT_PAD_NAME=ec_ec_pad -DFT_PAD_TEXT=$(EC_EC_PAD) -DFT_PAD_RO=$(EC_EC_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=$(EC_EC_PAD_DATA) -DFT_PAD_BSS=$(EC_EC_PAD_BSS)
 build/m68030/eclcpad.o: FT_PAD = -DFT_PAD_NAME=ec_lc_pad -DFT_PAD_TEXT=$(EC_LC_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EC_LC_PAD_BSS)
 EC_EC_PAD ?= 178
-EC_EC_PAD_RO ?= 100
+EC_EC_PAD_RO ?= 34
 EC_EC_PAD_DATA ?= 248
 EC_EC_PAD_BSS ?= 184
 EC_LC_PAD ?= 112
@@ -397,7 +402,7 @@ build/m68030/rvlcpad.o: FT_PAD = -DFT_PAD_NAME=rv_lc_pad -DFT_PAD_TEXT=$(RV_LC_P
 RV_LC_PAD ?= 110
 build/m68030/rvgifpad.o: FT_PAD = -DFT_PAD_NAME=rv_gif_pad -DFT_PAD_TEXT=$(RV_GIF_PAD) -DFT_PAD_RO=$(RV_GIF_PAD_RO) -DFT_PAD_STR=$(RV_GIF_PAD_STR) -DFT_PAD_DATA=0
 RV_GIF_PAD ?= 166
-RV_GIF_PAD_RO ?= 64
+RV_GIF_PAD_RO ?= 46
 RV_GIF_PAD_STR ?= 250
 build/m68030/cspad.o: FT_PAD = -DFT_PAD_NAME=cs_cv_pad -DFT_PAD_TEXT=$(CS_PAD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 CS_PAD ?= 178
@@ -409,10 +414,10 @@ EC_PAD_BSS ?= 174
 build/m68030/ctpad.o: FT_PAD = -DFT_PAD_NAME=ct_cv_pad -DFT_PAD_TEXT=$(CT_PAD) -DFT_PAD_RO=$(CT_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 CT_PAD ?= 106
 # 2.55: its tables 4 bytes on (CONVTEST's code 4 bytes shorter: common's labs)
-CT_PAD_RO ?= 4
+CT_PAD_RO ?= 242
 # CONVTEST's own after its conv.o (2.41's Faster display: +1,402 bytes)
 build/m68030/ctcvpad.o: FT_PAD = -DFT_PAD_NAME=ct_cvo_pad -DFT_PAD_TEXT=$(CT_CV_PAD) -DFT_PAD_RO=$(CT_CV_PAD_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(CT_CV_PAD_BSS)
-CT_CV_PAD ?= 88
+CT_CV_PAD ?= 100
 CT_CV_PAD_RO ?= 194
 CT_CV_PAD_BSS ?= 248
 # and before its inflate_fast.o (its libc.o lost the heap zones)
@@ -438,11 +443,11 @@ HFT_OBJS = $(patsubst $(FT)/src/%.c,build/host-ft/%.o,$(filter $(FT)/src/%,$(FT_
 build/host-ft/%.o: $(FT)/src/%.c
 	@mkdir -p $(dir $@)
 	@$(CC) -O2 -DFT2_BUILD_LIBRARY '-DFT_CONFIG_OPTIONS_H="epdf/ftoption.h"' '-DFT_CONFIG_MODULES_H="epdf/ftmodule.h"' \
-	  -I$(FT)/include -I$(FT) -I$(dir $<) -w -c -o $@ $<
+	  -I$(FT)/include -I$(FT) -I$(dir $<) $(VENDOR_W) -c -o $@ $<
 build/host-ft/epdf/%.o: $(FT)/epdf/%.c
 	@mkdir -p $(dir $@)
 	@$(CC) -O2 -DFT2_BUILD_LIBRARY '-DFT_CONFIG_OPTIONS_H="epdf/ftoption.h"' '-DFT_CONFIG_MODULES_H="epdf/ftmodule.h"' \
-	  -I$(FT)/include -I$(FT) -w -c -o $@ $<
+	  -I$(FT)/include -I$(FT) $(VENDOR_W) -c -o $@ $<
 # its pictures through libjpeg-turbo (CMYK and progressive JPEGs too: pic.c's PIC_LIBJPEG, EWeb's)
 LJ       := common/third_party/libjpeg-turbo
 LJ_C     := jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker \
@@ -452,7 +457,7 @@ LJ_DEFS  := -DPIC_LIBJPEG -DNO_GETENV -DNO_PUTENV -DAERA_NO_FLOAT -I$(LJ)/src -I
 HLJ_OBJS = $(addprefix build/host-lj/,$(addsuffix .o,$(LJ_C)))
 build/host-lj/%.o: $(LJ)/src/%.c
 	@mkdir -p $(dir $@)
-	@$(CC) -O2 -w $(LJ_DEFS) -c -o $@ $<
+	@$(CC) -O2 $(VENDOR_W) $(LJ_DEFS) -c -o $@ $<
 CPIC_SRC = src/pdfimg.c src/ccitt.c src/jbig2.c src/mq.c src/jpx.c src/rscale.c common/src/pic.c common/src/png.c common/src/pic_lj8.c \
            common/third_party/nsgif/src/gif.c common/third_party/nsgif/src/lzw.c
 build/econvert: tools/econvert.c $(CONV_SRC) src/pdfio_host.c $(PDF_SRC) $(COMMON_SRC) $(BSSL_SRC) $(CPIC_SRC) $(HFT_OBJS) $(HLJ_OBJS) $(HDRS) src/conv/*.h | build
@@ -588,7 +593,7 @@ IMGLJ_SRC  = atari/imgbench.c src/ccitt.c src/rscale.c src/pdfio_tos.c common/sr
              $(T)/nsgif/src/gif.c $(T)/nsgif/src/lzw.c common/atari/dspjpeg.c $(LJ_SRC) $(COMMON_SRC) $(RT_C)
 IMGLJ_OBJ  = $(patsubst %.c,%.o,$(IMGLJ_SRC))
 build/m68030lj/%.o: XFLAGS += -DPIC_LIBJPEG -DNO_GETENV -DNO_PUTENV -DAERA_NO_FLOAT -fwrapv -I$(LJ)/src -I$(LJ)/config \
-                              -I$(T)/nsgif/include -I$(T)/nsgif/src -Wno-error -w
+                              -I$(T)/nsgif/include -I$(T)/nsgif/src -Wno-error $(VENDOR_W)
 binary/IMGDSP.PRG: XCPU = -m68030 -msoft-float
 binary/IMGDSP.PRG: $(addprefix build/m68030lj/,$(IMGLJ_OBJ)) build/m68030lj/crt0.o build/m68030lj/nf.o common/atari/link.ld | binary
 	$(XCC) $(XCPU) -nostdlib -static -no-pie -Wl,--emit-relocs -Wl,-T,common/atari/link.ld -Wl,--gc-sections \
@@ -615,7 +620,7 @@ CV_XFLAGS = -DPDF_DRAW -DPIC_LIBJPEG -DNO_GETENV -DNO_PUTENV -DAERA_NO_FLOAT -fw
             -I$(T)/nsgif/include -I$(T)/nsgif/src -Isrc/conv -Isrc/view $(FT_INC) '-DFT_CONFIG_OPTIONS_H="epdf/ftoption.h"' \
             '-DFT_CONFIG_MODULES_H="epdf/ftmodule.h"'
 build/m68030cv/%.o: XFLAGS += $(CV_XFLAGS)
-build/m68030cv/$(LJ)/%.o build/m68030cv/$(T)/%.o: XFLAGS += -w
+build/m68030cv/$(LJ)/%.o build/m68030cv/$(T)/%.o: XFLAGS += $(VENDOR_W)
 build/m68030cv/common/src/inflate.o build/m68030cv/src/pdffilt.o: XFLAGS += -DINFLATE_ASM
 # the heap zones (doc.c's pictures on a 68000) are EPDF.PRG's only: common's libc.c
 # has them with LIBC_ZONES (AERA-Atari c6ef2f0: free() and realloc() check them)
@@ -757,9 +762,9 @@ build/m68030/ctlcpad.o: FT_PAD = -DFT_PAD_NAME=ct_lc_pad -DFT_PAD_TEXT=$(CT_LC_P
 EC_DIR_PAD ?= 198
 EC_DIR_PAD_RO ?= 184
 EC_DIR_PAD_BSS ?= 254
-EC_GD_PAD ?= 226
+EC_GD_PAD ?= 130
 EC_PP_PAD ?= 0
-EC_PD_PAD ?= 208
+EC_PD_PAD ?= 50
 CT_PP_PAD ?= 0
 CT_PD_PAD ?= 208
 CT_LC_PAD ?= 0
@@ -798,7 +803,7 @@ GEM_SRC = src/gem/epdf.c src/gem/doc.c src/gem/rdraw.c common/src/ovl.c src/gem/
           src/gem/gwopen.c src/gem/gatedlg.c src/pigate.c src/pftime_tos.c src/conv/cvio_tos.c src/gem/strip.c common/src/conn.c \
           common/src/tls_none.c common/atari/net_tos.c common/atari/sting.c common/ui/scrsize.c \
           src/gem/trview.c src/view/trpara.c common/src/translate.c common/ui/langs.c common/ui/panebar.c common/ui/settings.c common/ui/dlgbuild.c \
-          common/ui/scrpens.c src/gem/prjob.c common/ui/print.c common/ui/filepick.c common/src/dirlist.c common/ui/fsel.c \
+          common/ui/scrpens.c common/ui/tcpix.c src/gem/prjob.c common/ui/print.c common/ui/filepick.c common/src/dirlist.c common/ui/fsel.c \
           src/gem/edjob.c src/pdfcopy.c src/pdfsave.c src/gem/epovl.c src/gem/epdoc.c common/ui/winset.c common/ui/askpass.c common/ui/eye.c \
           src/gem/libcli.c src/libname.c common/src/repo.c common/src/ftp.c common/src/ctime.c
 GEM_OBJ = $(patsubst %.c,build/m68000/%.o,$(GEM_SRC)) build/m68000/version.o build/m68000/sting_s.o
@@ -983,26 +988,26 @@ build/m68000/eppad_eo.o: FT_PAD = -DFT_PAD_NAME=ep_pad_eo -DFT_PAD_TEXT=$(EP_PAD
 build/m68000/eppad_pd.o: FT_PAD = -DFT_PAD_NAME=ep_pad_pd -DFT_PAD_TEXT=$(EP_PAD_PD) -DFT_PAD_RO=0 -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 EP_PAD_GD ?= 226
 EP_PAD_EO ?= 140
-EP_PAD_PD ?= 204
+EP_PAD_PD ?= 130
 build/m68000/eppad_z.o: FT_PAD = -DFT_PAD_NAME=ep_pad_z -DFT_PAD_TEXT=$(EP_PAD_Z) -DFT_PAD_RO=$(EP_PAD_Z_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 build/m68000/eppad_y.o: FT_PAD = -DFT_PAD_NAME=ep_pad_y -DFT_PAD_TEXT=$(EP_PAD_Y) -DFT_PAD_RO=$(EP_PAD_Y_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0
 build/m68000/eppad_x.o: FT_PAD = -DFT_PAD_NAME=ep_pad_x -DFT_PAD_TEXT=$(EP_PAD_X) -DFT_PAD_RO=$(EP_PAD_X_RO) -DFT_PAD_STR=0 -DFT_PAD_DATA=0 -DFT_PAD_BSS=$(EP_PAD_X_BSS)
 EP_PAD_A ?= 108
-EP_PAD_A_RO ?= 194
+EP_PAD_A_RO ?= 146
 EP_PAD_A_STR ?= 38
-EP_PAD_A_DATA ?= 152
+EP_PAD_A_DATA ?= 136
 EP_PAD_B ?= 204
-EP_PAD_C ?= 158
+EP_PAD_C ?= 82
 EP_PAD_D ?= 136
 EP_PAD_E ?= 206
 EP_PAD_E_DATA ?= 234
-EP_PAD_F ?= 116
-EP_PAD_G ?= 34
+EP_PAD_F ?= 110
+EP_PAD_G ?= 0
 EP_PAD_H ?= 116
 EP_PAD_H_RO ?= 238
 EP_PAD_I ?= 198
 EP_PAD_I_RO ?= 248
-EP_PAD_J ?= 148
+EP_PAD_J ?= 60
 EP_PAD_K ?= 172
 EP_PAD_L ?= 112
 EP_PAD_L_DATA ?= 148
@@ -1030,7 +1035,7 @@ EP_PAD_Z ?= 184
 EP_PAD_Z_RO ?= 160
 EP_PAD_U_RO ?= 226
 EP_PAD_U_DATA ?= 186
-EP_PAD_B_BSS ?= 52
+EP_PAD_B_BSS ?= 12
 EP_PAD_J_BSS ?= 64
 EP_PAD_M_BSS ?= 224
 EP_PAD_M_RO ?= 244
@@ -1160,6 +1165,10 @@ libwait-test: binary/EPDF.PRG binary/LAUNCH.PRG
 libtrans-test: binary/EPDF.PRG binary/LAUNCH.PRG build/econvert build/pdftext build/pdfedit
 	python3 tests/hatari/libtrans.py build/libtrans
 .PHONY: libtrans-test
+# a JPEG on a Falcon with the DSP held by another program: the 68030 decodes it
+dsplock-test: binary/EPDF.PRG binary/LAUNCH.PRG
+	python3 tests/hatari/dsplock.py build/dsplock
+.PHONY: dsplock-test
 # a Word document opened (File > Open's Word files): made a PDF by pdfgate's LibreOffice, ST:mono
 word-test: binary/EPDF.PRG binary/LAUNCH.PRG build/econvert
 	python3 tests/hatari/word.py build/word

@@ -494,19 +494,45 @@ static void enlarge_icon(const GRECT *c, short x, short y)
    (decided 10 Nov 2026): a
    black band with white words, a row high */
 static int band_pct EPDOC;		/* the per cent the band shows */
+/* win_band_tick's redraw: the band's words that changed alone, nothing
+   under them (the page's rows copied first and the band over them made
+   the whole bar flash at each per cent, 8 Dec 2026) */
+static int band_only;
+static char band_was[48];		/* the words drawn last */
 
 static void sharper_band(const GRECT *c, short x, short y, short w, long obj)
 {
 	char t[48];
-	short p[4], n, cx = c->x, cy = c->y, cx1 = (short)(c->x + c->w - 1), cy1 = (short)(c->y + c->h - 1);
+	short p[4], n, k = 0, tx, fits, cx = c->x, cy = c->y, cx1 = (short)(c->x + c->w - 1), cy1 = (short)(c->y + c->h - 1);
+	short x0 = x, x1 = (short)(x + w - 1);	/* the band's columns */
 	int pm = doc_pic_permille(obj);
+	/* centred as its longest words, so a per cent's third digit moves
+	   none of the rest */
+	short most = (short)sizeof "Drawing a sharper page... 100%" - 1;
 
 	band_pct = pm < 0 ? 0 : pm / 10;
 	snprintf(t, sizeof t, pm < 0 ? "Drawing a sharper page..." : "Drawing a sharper page... %d%%", band_pct);
 	n = (short)strlen(t);
-	p[0] = x < cx ? cx : x;
+	fits = n * cw <= w;
+	tx = (short)(x + (w - (most * cw <= w ? most : n) * cw) / 2);
+	if (band_only) {
+		/* the cells from the first that differs to the longer one's end */
+		short m = (short)strlen(band_was);
+
+		if (!fits)
+			return;
+		while (k < n && k < m && t[k] == band_was[k])
+			k++;
+		if (k == n && k == m)
+			return;
+		x0 = (short)(tx + k * cw);
+		x1 = (short)(tx + (n > m ? n : m) * cw - 1);
+		if (x1 > x + w - 1)
+			x1 = (short)(x + w - 1);
+	}
+	p[0] = x0 < cx ? cx : x0;
 	p[1] = y < cy ? cy : y;
-	p[2] = (short)(x + w - 1 > cx1 ? cx1 : x + w - 1);
+	p[2] = x1 > cx1 ? cx1 : x1;
 	p[3] = (short)(y + ch - 1 > cy1 ? cy1 : y + ch - 1);
 	if (p[2] < p[0] || p[3] < p[1])
 		return;
@@ -516,17 +542,18 @@ static void sharper_band(const GRECT *c, short x, short y, short w, long obj)
 	vsf_perimeter(vdi_h, 0);
 	vr_recfl(vdi_h, p);
 	fill_set = 0;
-	if (n * cw <= w) {
+	if (fits && k < n) {
 		short q[4] = { p[0], p[1], p[2], p[3] };
 
 		text_clip(vdi_h, q);
 		vswr_mode(vdi_h, MD_TRANS);
 		vst_color(vdi_h, 0);
-		text_n(vdi_h, (short)(x + (w - n * cw) / 2), y, t, n);
+		text_n(vdi_h, (short)(tx + k * cw), y, t + k, (short)(n - k));
 		text_noclip(vdi_h);
 		vst_color(vdi_h, 1);
 	}
 	vswr_mode(vdi_h, MD_REPLACE);
+	snprintf(band_was, sizeof band_was, "%s", t);
 }
 
 /* a page's picture drawn sharp (PICS_PAGE + page) with its stored page to
@@ -545,6 +572,12 @@ static void draw_pic(const GRECT *c, short y, const DVPIC *pr)
 {
 	PICE *e = pics_get(pr->obj, pr->w, pr->h, pr->flip), *st = stand_in(pr, e);
 	short x = pic_x(pr->w), right = (short)(c->x + c->w), tx = (short)(work.x + MARGIN);
+
+	if (band_only) {
+		if (st && (pr->row == 0 || y <= work.y))
+			sharper_band(c, x, y, (short)pr->w, pr->obj);
+		return;
+	}
 	long y0 = pr->row * ch, y1 = y0 + ch > pr->h ? pr->h : y0 + ch;
 	/* the rows made: all of it, or (made a row at a time) those so far,
 	   from the top down */
@@ -764,7 +797,7 @@ static void draw_rows(const GRECT *c, long r0, long r1)
 	text_clip(vdi_h, clip);
 	T_START();
 	fill_set = 0;				/* others may have changed the fill since */
-	if (edges_clean) {
+	if (edges_clean || band_only) {
 		if (right > text_right)
 			right = text_right;	/* the strip after the columns is white */
 	} else
@@ -784,6 +817,8 @@ static void draw_rows(const GRECT *c, long r0, long r1)
 			draw_pic(c, y, &v->pic);
 			continue;
 		}
+		if (band_only)
+			continue;	/* (the band's words alone) */
 		if (n > cols)
 			n = cols;
 		if (kind == DV_HEAD || n <= 0 || kind == DV_WAIT) {
@@ -1360,6 +1395,11 @@ static void draw_zoom(const GRECT *c)
 
 	if (x < work.x)
 		x = work.x;
+	if (band_only) {
+		if (zoom.p.obj >= PICS_PAGE && e && e->state != PICS_READY && e->state != PICS_FAILED)
+			sharper_band(c, x, work.y, vw, zoom.p.obj);
+		return;
+	}
 	/* only what the picture doesn't cover blanked first: a drag moves it
 	   without the window flashing white */
 	blank(c, work.x, x, work.y, work.h);
@@ -1413,7 +1453,7 @@ static void draw_zoom(const GRECT *c)
 /* w x h at the screen's depth fits in memory, with room to spare */
 static int zoom_fits(long w, long h)
 {
-	long bytes = (w + 15) / 16 * 2 * (planes > 8 ? 16 : planes) * h;
+	long bytes = (w + 15) / 16 * 2 * pics_pixbits() * h;
 
 	return pics_st_free() >= bytes + 128 * 1024L;	/* (a bitmap: ST RAM) */
 }
@@ -1450,7 +1490,7 @@ static int zoom_page_pic(const DVPIC *b, int pct, DVPIC *out)
    memory holds both */
 static void zoom_set_pic(const DVPIC *p)
 {
-	long bytes = (p->w + 15) / 16 * 2 * (planes > 8 ? 16 : planes) * (long)p->h;
+	long bytes = (p->w + 15) / 16 * 2 * pics_pixbits() * (long)p->h;
 	PICE *b;
 
 	zoom_pre_free();
@@ -2254,14 +2294,20 @@ void win_band_tick(void)
 		if (zoom.p.obj >= PICS_PAGE && (pm = doc_pic_permille(zoom.p.obj)) >= 0 && pm / 10 != band_pct) {
 			GRECT g = { work.x, work.y, work.w, (short)ch };
 
+			band_only = 1;
 			win_redraw(&g);
+			band_only = 0;
 		}
 		return;
 	}
 	for (r = 0; r <= rows && dv_row(v, r, &kind, &s, &n, &page, &off); r++)
 		if (kind == DV_PIC && doc_stand_in(v->pic.obj) >= 0) {
 			if ((pm = doc_pic_permille(v->pic.obj)) >= 0 && pm / 10 != band_pct)
+			{
+				band_only = 1;
 				win_draw_rows(r, r + 1);	/* (its top in view: the band's row) */
+				band_only = 0;
+			}
 			return;
 		}
 }

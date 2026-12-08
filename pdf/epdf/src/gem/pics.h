@@ -44,7 +44,8 @@ void pics_unwant_outside(long p0, long p1);	/* the view moved: the shown ones as
 /* the decoder's answer for a picture made whole: std (the standard
    bitmap) or NULL (why) */
 void pics_done(PICE *e, unsigned char *std, long bytes, int why);
-PIC_PAL *pics_palette(void);		/* NULL on a 16-bit screen */
+PIC_PAL *pics_palette(void);		/* NULL on a true-colour screen */
+int pics_pixbits(void);			/* a pixel's bits in the screen's bitmaps */
 PIC_PAL *pics_palette16(void);		/* pens 0-15's, for a page in 16 colours on 256 (doc.c's pages4) */
 /* src's part pxy copied to the screen (vro_cpyfm), a 4-plane page on an
    8-plane screen widened as it goes */

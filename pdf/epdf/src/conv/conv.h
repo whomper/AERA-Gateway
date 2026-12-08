@@ -44,6 +44,10 @@ typedef struct {
 	   width in points up to it; 0: page_w) and its pixels' shape (16 a
 	   square pixel, 32 ST medium's: docview's pic_aspect; 0: 16) */
 	int pen_col, pen_aspect;
+	/* 1: the screen is true colour (16 bits a pixel or more; decided 8 Dec
+	   2026: the page as the Atari draws it there): every page's whole page
+	   in 8-bit RGB, no mono page; pen_n is then 0 */
+	int true_colour;
 	long canvas_max;		/* the page canvas's most bytes, 0 any: a page drawn in
 				   bands under it (slower) */
 	/* the memory free now (EConvert: GEMDOS's), or NULL: a page refused

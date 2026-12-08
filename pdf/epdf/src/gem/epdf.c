@@ -656,6 +656,12 @@ static int all_may_close(void)
 
 static int settings_dialog(void);
 
+/* the exchange's times (gateway-time in the log) */
+static struct {
+	unsigned long start, work, recv, in;	/* its start, the phases' starts; ms in its turns */
+	long turns;
+} gwt;
+
 /* the document open isn't converted: the Gateway converts it while it is
    shown (Options > Open on the Gateway ticked) */
 static void gateway_begin(void)
@@ -693,7 +699,26 @@ static void gateway_begin(void)
 	else if (r == GW_NO_MEMORY)
 		alert(1, "[3][Not enough memory to send it to the Gateway.][ OK ]");
 	menus_due = 1;			/* (D19: greyed while it runs) */
+	if (r == GW_STARTED) {
+		memset(&gwt, 0, sizeof gwt);
+		gwt.start = tos_ms();
+	}
 	log_event("gateway", r == GW_STARTED ? "started" : "not-started", NULL);
+}
+
+static void gw_time_note(unsigned long t0)
+{
+	char w[64];
+	long d, t;
+	unsigned long now = tos_ms();
+
+	gwt.turns++;
+	gwt.in += now - t0;
+	gw_words(w, (int)sizeof w, &d, &t);
+	if (!gwt.work && w[0] != 'S')		/* past "Sending to the Gateway..." */
+		gwt.work = now;
+	if (!gwt.recv && w[0] == 'R')		/* "Receiving from the Gateway..." */
+		gwt.recv = now;
 }
 
 /* the Gateway has done: its copy opened in place of the PDF, or why not */
@@ -711,6 +736,16 @@ static void gateway_end(void)
 		gw_word = 0;
 	snprintf(q, sizeof q, "%d", r);
 	log_event("gateway-done", q, NULL);
+	{
+		/* where the time went: each phase's, and EPDF's share of it in
+		   the exchange's turns (a slow line or a slow EPDF, from a log) */
+		char m[120];
+		unsigned long now = tos_ms(), w = gwt.work ? gwt.work : now, v = gwt.recv ? gwt.recv : now;
+
+		snprintf(m, sizeof m, "send %lu work %lu receive %lu ms, %ld turns %lu ms", w - gwt.start,
+			 v - w, now - v, gwt.turns, gwt.in);
+		log_event("gateway-time", m, NULL);
+	}
 	if (r == 0 && gw_owner) {
 		char src[256];
 		EPDOC_T *was = epdoc_current();
@@ -786,10 +821,14 @@ static void opened(void)
 {
 	bg_opened();
 	tr_new_document();
-	gateway_begin();
 	win_title();
 	menu_states();
 	win_layout();
+	/* the Gateway after the layout: its request names the screen's pens
+	   and the column the pictures are shown in (before it the column was
+	   0 and no pens were sent: a 256-colour screen had its pages in 16,
+	   greys and colours dithered, 8 Dec 2026) */
+	gateway_begin();
 	win_draw_all();
 }
 
@@ -3280,6 +3319,9 @@ static int gw_turn;			/* the Gateway's exchange and the reading take turns */
 static int lib_turn;			/* and the Library's */
 static int lib_warming;			/* the Library's session opening from the start */
 static int tr_turn;			/* and the translation */
+static int net_turn;			/* the pictures and a transfer with the Pi take turns */
+#define NET_SLICE_BUSY 10		/* ms of a transfer's turn while the user works */
+#define NET_PACE 10			/* ms between a transfer's turns (BG_PACE's 50 else) */
 
 /* the reading on for a piece of the slice; 1 when a page came, whose rows
    are drawn in a turn of their own (a page's rows and the slice that read
@@ -3650,6 +3692,7 @@ int main(void)
 			      tr_busy() || ljob_on || prjob_on() || edjob_on() || lib_busy() || lib_warming;
 		/* a document behind with reading left (several documents) */
 		EPDOC_T *behind = winset_count(&wins) > 1 ? epdoc_next_with_work(last_behind, epdoc_current()) : NULL;
+		int net_job = gw_busy() || lib_busy();	/* a transfer with the Pi under way */
 
 		if (!pending)
 			epovl_idle();	/* (epdfedit.ovl given back once its job is over) */
@@ -3683,6 +3726,12 @@ int main(void)
 			   4 Dec 2026, and the file dialog came before it) */
 			if (lib_warming && t > BG_PACE)
 				t = BG_PACE;
+			/* a transfer to or from the Pi: the next turn soon, not after
+			   the 50 ms pace (a 40 ms slice and a 50 ms rest had the line
+			   still more than half the time: the network driver's buffers
+			   full while EPDF rested, 8 Dec 2026) */
+			if (net_job && t > NET_PACE)
+				t = NET_PACE;
 
 			if (pw >= 0) {
 				if (!(flags & MU_TIMER) || (unsigned long)pw < t)
@@ -3772,6 +3821,10 @@ int main(void)
 				}
 			} else if ((doc_pic_busy() || pics_waiting()) && bg_may_work() &&
 				   !(doc_pending() && doc_pic_ahead_only()) &&
+				   /* (the Gateway's or the Library's exchange every other
+				      turn: View > Pages drawing its page held a transfer
+				      still till the page was whole, 8 Dec 2026) */
+				   !(net_job && (net_turn ^= 1)) &&
 				   ((pic_turn ^= 1) || !doc_pending() || pics_focus_busy())) {
 				/* (the page in focus's picture: every turn, the reading
 				   and the rest after it: decided 8 Nov 2026) */
@@ -3809,17 +3862,27 @@ int main(void)
 			} else if (lib_warming && ((lib_turn ^= 1) || !doc_pending())) {
 				bg_begin();
 				lib_warming = lib_warm();
-			} else if (lib_busy() && (bg_may_work() || !doc_is_open()) && ((lib_turn ^= 1) || !doc_pending())) {
-				/* (with no document yet: the first may be the Library's) */
-				/* the Library's exchange (opening or storing), every other turn with the reading */
+			} else if (lib_busy() && ((lib_turn ^= 1) || !doc_pending())) {
+				/* the Library's exchange (opening or storing), every other
+				   turn with the reading; while the user works (the mouse,
+				   a key) a short slice, never none: the transfer waits on
+				   the network, and stopping it with each move of the mouse
+				   left the line still (8 Dec 2026) */
 				bg_begin();
-				if (lib_slice(40))
+				if (lib_slice(bg_may_work() || !doc_is_open() ? 40 : NET_SLICE_BUSY))
 					lib_ended();
-			} else if (gw_busy() && bg_may_work() && ((gw_turn ^= 1) || !doc_pending())) {
-				/* the Gateway's exchange, every other turn with the reading */
+			} else if (gw_busy() && ((gw_turn ^= 1) || !doc_pending())) {
+				/* the Gateway's exchange, every other turn with the reading
+				   (a short slice while the user works, as the Library's) */
 				bg_begin();
-				if (gw_slice(40))
-					gateway_end();
+				{
+					unsigned long t0 = tos_ms();
+					int end = gw_slice(bg_may_work() ? 40 : NET_SLICE_BUSY);
+
+					gw_time_note(t0);
+					if (end)
+						gateway_end();
+				}
 			} else if (tr_busy() && bg_may_work() && ((tr_turn ^= 1) || !doc_pending())) {
 				/* View > Translate: the page in view's translation, every
 				   other turn with the reading (Translate off: never here) */

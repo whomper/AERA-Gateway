@@ -859,6 +859,7 @@ static int on_the_gateway(const char *in, const char *out, char *err, int errlen
 	po.keep = keep_set;			/* (keep=1: a Gateway without it asked again without) */
 	po.translate = tr_code[0] ? tr_code : NULL;
 	po.source_path = in;	/* (added to the copy as it comes: EPDF draws its pages from the original) */
+	po.true_colour = optimise_set && planes > 8;	/* (a true-colour screen's pages, as EPDF's) */
 	if (optimise_set && scr_pen_n >= 2) {
 		/* Faster display: this screen's pens (pens=: a Gateway without
 		   them is asked again without, pigate.c) */
@@ -1026,6 +1027,7 @@ again:
 				o.translate_to = tr_code;
 				o.translate = tr_direct;
 			}	/* (EPDF's sharp and zoomed pages: the original found by it) */
+			o.true_colour = optimise_set && planes > 8;	/* (the page as EPDF draws it there) */
 			if (optimise_set && scr_pen_n >= 2) {
 				o.pen_n = scr_pen_n;
 				memcpy(o.pen_rgb, scr_rgb, sizeof o.pen_rgb);
