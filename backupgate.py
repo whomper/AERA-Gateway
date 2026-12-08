@@ -24,6 +24,12 @@ and its answer a piece at a time; common's http.c keeps the connection):
     GET  /v1/manifest?a=&s=[&v=]       a version's files (the newest without v):
                                        Compare is this one answer
     GET  /v1/file?a=&s=&v=&p=          a file of a version, Range for a piece
+    GET  /v1/history?a=&s=&p=          the versions that hold a file, newest
+                                       first: version TAB size TAB date TAB
+                                       time TAB crc (Restore's versions)
+    GET  /v1/counts?a=&s=              every path any version holds, and in
+                                       how many: count TAB path (Compare's
+                                       Ver. column)
     POST /v1/begin?a=&s=               start (or go on with) a backup: the
                                        files already safe, to be skipped, as
                                        a manifest ("EBACKUP 1 partial N")
@@ -510,6 +516,28 @@ def do_ataris(q):
     return 200, "".join(lines).encode("latin-1"), None
 
 
+def do_history(q):
+    a, s = check_name(q.get("a"), "Atari"), check_name(q.get("s"), "set")
+    p = atari_path(q.get("p"))[1]
+    d = set_dir(a, s)
+    lines = []
+    for v in reversed(versions(d)):
+        e = read_manifest(os.path.join(d, v, "MANIFEST")).get(p)
+        if e:
+            lines.append("%s\t%d\t%d\t%d\t%08x\n" % (v, e[0], e[1], e[2], e[4]))
+    return 200, "".join(lines).encode(), None
+
+
+def do_counts(q):
+    a, s = check_name(q.get("a"), "Atari"), check_name(q.get("s"), "set")
+    d = set_dir(a, s)
+    n = {}
+    for v in versions(d):
+        for p in read_manifest(os.path.join(d, v, "MANIFEST")):
+            n[p] = n.get(p, 0) + 1
+    return 200, "".join("%d\t%s\n" % (c, p) for p, c in sorted(n.items())).encode("latin-1"), None
+
+
 def do_versions(q):
     a, s = check_name(q.get("a"), "Atari"), check_name(q.get("s"), "set")
     d = set_dir(a, s)
@@ -599,7 +627,7 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.read_body(PIECE_MAX if path == "/v1/put" else LIST_MAX)
             routes = {"/v1/begin": do_begin, "/v1/commit": do_commit, "/v1/abort": do_abort} if post else \
                      {"/v1/manifest": do_manifest, "/v1/sets": do_sets, "/v1/ataris": do_ataris,
-                      "/v1/versions": do_versions}
+                      "/v1/versions": do_versions, "/v1/history": do_history, "/v1/counts": do_counts}
             if path in ("/", "/v1", "/v1/") and not post:
                 free = max(0, free_bytes() - Config.reserve) >> 20
                 self.answer(200, ("backupgate %s is running. Put this address in EBackup's Settings, "
