@@ -436,6 +436,22 @@ class LibraryTest(unittest.TestCase):
         f.sendcmd("SITE VARIANT translate=Greek")
         self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("501"))
 
+    def test_truecolour_variant(self):
+        """truecolour=1 (EPDF 2.60; decided 8 Dec 2026): a true-colour
+        screen's copy (aerapdf's --true-colour), a variant of its own beside
+        the plain one; any other value refused at PREPARE"""
+        f = self.ftp()
+        f.sendcmd("SITE VARIANT pages=colour")
+        self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("200 ready"))
+        self.assertNotIn("--true-colour", self.aerapdf_runs()[-1])
+        self.assertEqual(f.sendcmd("SITE VARIANT truecolour=1"), "200 variant set")
+        self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("200 ready"))
+        self.assertIn("--true-colour", self.aerapdf_runs()[-1])
+        self.assertEqual(len(os.listdir(os.path.join(self.root, ".aera", "variants"))), 2)
+        f.sendcmd("SITE VARIANT RESET")
+        f.sendcmd("SITE VARIANT truecolour=2")
+        self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("501"))
+
     def test_aerapdf_fails(self):
         os.environ["LIB_AERAPDF"] = "--fail"
         f = self.ftp()

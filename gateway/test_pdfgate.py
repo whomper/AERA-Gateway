@@ -216,6 +216,19 @@ class Gate(unittest.TestCase):
             status, _, body = final(post(self.port, q, PDF))
             self.assertEqual(status, 400, q)
 
+    def test_truecolour(self):
+        """truecolour=1 (EPDF 2.60; decided 8 Dec 2026) is aerapdf's
+        --true-colour, for a 15 to 32-bit screen; without it, none; any
+        other value refused"""
+        status, _, body = final(post(self.port, "?pages=colour&truecolour=1", PDF))
+        self.assertEqual(status, 200)
+        self.assertTrue(body.endswith(b" --true-colour"), body)
+        status, _, body = final(post(self.port, "?pages=colour", PDF))
+        self.assertNotIn(b"--true-colour", body)
+        for q in ("?truecolour=0", "?truecolour=2", "?truecolour=", "?truecolour=yes"):
+            status, _, body = final(post(self.port, q, PDF))
+            self.assertEqual(status, 400, q)
+
     @unittest.skipUnless(os.environ.get("AERAPDF"), "AERAPDF names no real aerapdf")
     def test_real_keep(self):
         """keep=1 through the real aerapdf: each page's original in the
@@ -438,7 +451,8 @@ class Gate(unittest.TestCase):
         self.assertEqual(status, 200, body)
         self.assertIn(b"--password-fd", body)
         self.assertNotIn(secret.encode(), body)
-        log = err.getvalue()
+        # (pdfgate's own lines: Python's warnings name python3.13 and addresses)
+        log = "".join(line for line in err.getvalue().splitlines(True) if line.startswith("pdfgate: "))
         self.assertIn("401", log)
         for x in (secret, b64, "not-the-one", "X-PDF-Password", str(len(secret.encode()))):
             self.assertNotIn(x, log)

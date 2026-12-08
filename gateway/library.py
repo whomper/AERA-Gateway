@@ -63,7 +63,7 @@ LOGIN_WAIT = 10                 # seconds a login waits for that check, at most
 # decided 7 Dec 2026, EPDF's request, so that text the Atari's characters
 # lack is translated from the document itself)
 VARIANT_OPTIONS = ("pages", "photos", "pictures", "page_width", "picture_width", "double", "pens", "column", "aspect",
-                   "thumbs", "keep", "translate")
+                   "thumbs", "keep", "translate", "truecolour")
 
 
 LOCKED = "locked"                # Tools.index: a PDF that needs a password
