@@ -1308,6 +1308,57 @@ class ClaudeTest(Base):
         self.assertFalse(self.pi.exists("/opt/videogate"))
         self.assertIn(("userdel", "videogate-update"), self.pi.cmds)
 
+    def test_backup(self):
+        """EBackup's backupgate (decided 8 Dec 2026, port 8980): the store at
+        /var/lib/backupgate or --store, its own and the only folder written;
+        an update keeps it; remove keeps the backups"""
+        self.pi.ufw = True
+        self.assertEqual(self.run_ag("install", "ebackup", "--allow", "192.168.1.60"), 0, self.err)
+        self.assertEqual(self.execstart("backupgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/backupgate.py "
+                                                       "--port 8980 --store /var/lib/backupgate --allow 192.168.1.60")
+        unit = self.unit("backupgate")
+        for want in ("User=backupgate", "ReadWritePaths=/var/lib/backupgate", "ProtectSystem=strict",
+                     "ProtectHome=yes", "NoNewPrivileges=yes"):
+            self.assertIn(want, unit)
+        self.assertTrue(os.path.isdir(self.pi.path("/var/lib/backupgate")))
+        self.assertEqual(os.listdir(self.pi.path("/var/lib/backupgate")), [])       # (the link test cleaned up)
+        self.assertIn(("chown", "backupgate:backupgate", self.pi.path("/var/lib/backupgate")), self.pi.cmds)
+        self.assertIn("ext4", self.out)
+        self.assertIn("http://", self.out)
+        # a USB disk's folder; an update keeps it, and a reserve set by hand
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/mnt/disk/backups/"), 0, self.err)
+        self.pi.write(ag.unit_path("backupgate"), self.unit("backupgate").replace(
+            "--store /mnt/disk/backups", "--store /mnt/disk/backups --reserve 4096"))
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.assertEqual(self.execstart("backupgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/backupgate.py "
+                                                       "--port 8980 --store /mnt/disk/backups --allow 192.168.1.60 "
+                                                       "--reserve 4096")
+        self.assertIn("ReadWritePaths=/mnt/disk/backups\n", self.unit("backupgate"))
+        # in a home folder: the homes read-only, the store writable
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/home/pi/backups"), 0, self.err)
+        self.assertIn("ProtectHome=read-only", self.unit("backupgate"))
+        self.assertIn("ReadWritePaths=/home/pi/backups", self.unit("backupgate"))
+        # remove: the service goes, the backups stay
+        self.pi.write("/home/pi/backups/ST/Docs/MANIFEST", "EBACKUP 1\n")
+        self.assertEqual(self.run_ag("remove", "backup"), 0, self.err)
+        self.assertIsNone(self.unit("backupgate"))
+        self.assertTrue(self.pi.exists("/home/pi/backups/ST/Docs/MANIFEST"))
+        self.assertIn("kept", self.out)
+
+    def test_backup_store_refused(self):
+        """a store without hard links (FAT, exFAT, APFS) is refused before
+        anything changes, saying ext4; nor a system folder"""
+        with unittest.mock.patch.object(ag.os, "link", side_effect=OSError(1, "Operation not permitted")):
+            self.assertEqual(self.run_ag("install", "backup", "--store", "/media/usb/backups"), 1)
+        self.assertIn("ext4", self.err)
+        self.assertIsNone(self.unit("backupgate"))
+        self.assertNotIn(("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", "backupgate"),
+                         self.pi.cmds)
+        self.assertEqual(os.listdir(self.pi.path("/media/usb/backups")), [])
+        for bad in ("/etc/backups", "/", "/mnt/my disk"):
+            self.assertEqual(self.run_ag("install", "backup", "--store", bad), 2, bad)
+            self.assertIsNone(self.unit("backupgate"))
+
     def test_video_32_bit(self):
         """a 32-bit Pi: yt-dlp's armv7l build, and no Deno (there is none for it), said so"""
         self.pi.arch = "armv7l"
@@ -1528,7 +1579,7 @@ class ClaudeTest(Base):
         # the dashboard: for the Mac or PC, so the home network, not the Atari's --allow
         self.assertEqual(self.execstart("dashgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py "
                                                      "--port 8888")
-        self.assertIn("Installed: mail, dav, ftp, web, %stranslate, radio, update, video, dash, claude" %
+        self.assertIn("Installed: mail, dav, ftp, web, %stranslate, radio, update, video, backup, dash, claude" %
                       ("pdf, " if os.path.isdir(os.path.join(ag.Pdf.PDF_SRC, "epdf")) else ""), self.out)
         # again, without --mail or --allow: everything kept as it is
         self.assertEqual(self.run_ag("install", "all", "--from", self.src), 0, self.err)
@@ -1540,7 +1591,7 @@ class ClaudeTest(Base):
         # install all leaves translate out on a Pi too small for its engine, and installs the others
         self.pi.write("/proc/meminfo", "MemTotal:        1948304 kB\n")
         self.assertEqual(self.run_ag("install", "all", "--allow", "192.168.1.60", "--from", self.src), 0, self.err)
-        self.assertIn("Installed: dav, ftp, web, %sradio, update, video, dash, claude" %
+        self.assertIn("Installed: dav, ftp, web, %sradio, update, video, backup, dash, claude" %
                       ("pdf, " if os.path.isdir(os.path.join(ag.Pdf.PDF_SRC, "epdf")) else ""), self.out)
         self.assertIn("translate (its engine needs a Pi with 4 GB of memory or more; this one has 1902 MB)", self.out)
         self.assertIsNone(self.unit("translategate"))

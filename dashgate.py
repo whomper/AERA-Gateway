@@ -73,6 +73,7 @@ SERVICES = [
     ("radio", "radiogate", "radiogate.py", "EPlay", "web radio as MP3", [8580]),
     ("update", "updategate", "updategate.py", "EUpdate", "HTTP to GitHub's HTTPS", [8680]),
     ("video", "videogate", "videogate.py", "EVideo", "videos in the Atari's own frames", [8780]),
+    ("backup", "backupgate", "backupgate.py", "EBackup", "backups kept as versions", [8980]),
     ("claude", "claude-st", "claude_bridge.py", "ClaudeST", "STinG to claude.ai", [2323]),
 ]
 BY_KEY = {s[0]: s for s in SERVICES}
