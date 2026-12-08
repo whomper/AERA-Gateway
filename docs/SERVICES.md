@@ -42,6 +42,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `radio`     | EPlay                     | 8580                             | HTTP and HTTPS to radio stations; radio-browser.info for logos |
 | `update`    | EUpdate                   | 8680                             | HTTPS to GitHub alone                           |
 | `video`     | EVideo                    | 8780                             | HTTP and HTTPS to video sites, through yt-dlp   |
+| `backup`    | EBackup                   | 8980 (reserved, decided 8 Dec 2026: backupgate is coming) | nothing: keeps the backups on the Pi |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
