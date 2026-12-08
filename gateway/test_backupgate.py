@@ -29,9 +29,19 @@ sys.path.insert(0, HERE)
 import aeragate      # noqa: E402
 import backupgate    # noqa: E402
 
-aeragate.DASH_SOCKET = ""
-aeragate.say = lambda *w: LOG.append(" ".join(str(x) for x in w))
 LOG = []
+
+
+def setUpModule():
+    # (only while these tests run: the other gateways' tests read aeragate's own log)
+    global _saved
+    _saved = aeragate.DASH_SOCKET, aeragate.say
+    aeragate.DASH_SOCKET = ""
+    aeragate.say = lambda *w: LOG.append(" ".join(str(x) for x in w))
+
+
+def tearDownModule():
+    aeragate.DASH_SOCKET, aeragate.say = _saved
 
 
 def q(**kw):
@@ -215,7 +225,7 @@ class Gate(unittest.TestCase):
         self.assertEqual(st, 422)
         self.assertTrue(out.startswith(b"crc "))
         st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
-        self.assertEqual(out, b"backup 0\n")
+        self.assertEqual(out, b"EBACKUP 1 partial 0\n")
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
 
     def test_a_backup_cut_short_goes_on(self):
@@ -228,7 +238,8 @@ class Gate(unittest.TestCase):
         self.assertEqual((st, out), (200, b"at 8192\n"))
         # the Atari comes back: begin says what is safe, a put at the wrong place says where to go on
         st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
-        self.assertEqual(out.decode("latin-1"), "backup 1\n4\t3\t4\t0\t%08x\tC:\\DONE.TXT\n" % zlib.crc32(b"done"))
+        self.assertEqual(out.decode("latin-1"),
+                         "EBACKUP 1 partial 1\n4\t3\t4\t0\t%08x\tC:\\DONE.TXT\n" % zlib.crc32(b"done"))
         st, out, _ = self.req("POST", "/v1/put?" + q(off=16384, **args), data[16384:24576])
         self.assertEqual((st, out), (409, b"at 8192\n"))
         st, out, _ = self.req("POST", "/v1/put?" + q(off=8192, **args), data[8192:])

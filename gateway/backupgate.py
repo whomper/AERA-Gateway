@@ -25,7 +25,8 @@ and its answer a piece at a time; common's http.c keeps the connection):
                                        Compare is this one answer
     GET  /v1/file?a=&s=&v=&p=          a file of a version, Range for a piece
     POST /v1/begin?a=&s=               start (or go on with) a backup: the
-                                       files already safe, to be skipped
+                                       files already safe, to be skipped, as
+                                       a manifest ("EBACKUP 1 partial N")
     POST /v1/put?a=&s=&p=&off=&size=&date=&time=&attr=[&crc=]
                                        a piece of a file; the last one with
                                        its CRC-32: "safe" once on the disk
@@ -314,10 +315,7 @@ def do_begin(q):
     pt = Partial(a, s)
     os.makedirs(pt.dir, exist_ok=True)
     safe = pt.safe()
-    lines = ["backup %d\n" % len(safe)]
-    for p, (size, date, tm, attr, crc) in sorted(safe.items()):
-        lines.append("%d\t%d\t%d\t%d\t%08x\t%s\n" % (size, date, tm, attr, crc, p))
-    return 200, "".join(lines).encode("latin-1"), "begins (%d files safe already)" % len(safe)
+    return 200, manifest_text("partial", safe), "begins (%d files safe already)" % len(safe)
 
 
 def do_put(q, body):
