@@ -24,6 +24,7 @@ changes it.
 | `radio`     | EPlay               | 8580                             | web radio (MP3, AAC, Ogg, HLS) as MP3 for the Atari, with titles, covers, logos and a station search |
 | `update`    | EUpdate             | 8680                             | the AERA programs' updates for an ST: GitHub's releases and their files, over HTTPS to GitHub alone |
 | `video`     | EVideo              | 8780                             | videos from YouTube and the other sites yt-dlp knows, or a plain MP4 link, sent in the Atari screen's own form |
+| `backup`    | EBackup             | 8980                             | backups of the Atari's folders, kept on the Pi as versions (the store on ext4: the SD card or a USB disk) |
 | `claude`    | ClaudeST            | 2323                             | Claude on the Atari, over HTTPS to claude.ai or the Anthropic API |
 | `dash`      | your Mac or PC      | 8888, and 8889 for its admin pages | a dashboard: what runs, who is connected, the settings; with `--password`, each service's log and settings changed from the browser |
 

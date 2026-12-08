@@ -42,7 +42,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `radio`     | EPlay                     | 8580                             | HTTP and HTTPS to radio stations; radio-browser.info for logos |
 | `update`    | EUpdate                   | 8680                             | HTTPS to GitHub alone                           |
 | `video`     | EVideo                    | 8780                             | HTTP and HTTPS to video sites, through yt-dlp   |
-| `backup`    | EBackup                   | 8980 (reserved, decided 8 Dec 2026: backupgate is coming) | nothing: keeps the backups on the Pi |
+| `backup`    | EBackup                   | 8980                             | nothing: keeps the backups on the Pi            |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
@@ -1309,6 +1309,57 @@ page or video, 502 the site or yt-dlp failed, 503 too many at once.
   ffmpeg (two threads, `--memory-mb`, at nice 10) and one aeravid (nice 10).
 - **Log (7.3):** who watched a video on which host, for how long and how
   much, and how it ended; never the address's path or the title.
+
+## backup: EBackup
+
+Backups for EBackup, any Atari (an ST, STE, TT, Falcon or FireBee, under
+TOS, MiNT or MagiC): each backup set's versions kept on the Pi, a file that
+didn't change shared with the version before by a hard link, so a version
+costs only what changed.
+
+- **Program:** `gateway/backupgate.py`, EBackup's own (its `gate/`),
+  copied by `tools/sync-backup.sh` at the EBackup commit in
+  `gateway/EBACKUP`, with EBackup's test, `gateway/test_backupgate.py`.
+  EBackup owns the protocol: backupgate's docstring.
+- **Port:** 8980 (decided 8 Dec 2026).
+
+### Install
+
+```
+sudo aera-gateway install backup [--allow ATARI_IP] [--store DIR]
+```
+
+| Option | What it does |
+|---|---|
+| `--store DIR` | the folder the backups are kept in (`/var/lib/backupgate` by default), such as a USB disk's `/mnt/disk/backups` |
+| `--port N` | another port (8980 by default) |
+| `-v` / `--no-verbose` | log every request |
+
+- **The store needs a Linux file system (ext4)** (decided 8 Dec 2026):
+  the versions share files by hard links, which FAT, exFAT and APFS don't
+  have. The installer tries a hard link in the store before anything
+  changes and refuses a store without them, saying so; backupgate checks
+  again each time it starts.
+- The store is made if missing and given to the user `backupgate` (0700);
+  it is the only folder the service may write (`ReadWritePaths=`,
+  `ProtectSystem=strict`). A store in a home folder leaves the homes
+  read-only and the store writable.
+- backupgate leaves `--reserve` MB free on the store's disk (1024 by
+  default; set by hand on the unit's line, an update keeps it).
+- An update keeps the store and the settings. `remove backup` takes the
+  service and keeps the backups where they are.
+
+In EBackup on the Atari: Options > Settings > Gateway, the Pi's address
+and port 8980. From a browser on the home network, `http://PI_IP:8980/v1/`
+says it is running and how much room is left.
+
+### Limits, security, log
+
+- The home network only, or `--allow`; backupgate connects nowhere.
+- The Atari's names and paths are checked before they touch the disk: no
+  `.` or `..`, nothing empty, no slash, no control character.
+- **Log (7.3):** which Atari backed up, how many files were sent and kept, and how many
+  old versions were removed; never a path or a file's contents.
 
 ## claude: ClaudeST
 

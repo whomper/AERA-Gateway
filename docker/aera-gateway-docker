@@ -62,14 +62,15 @@ KEPT = (("eftpgate", "/var/lib/eftpgate", "eftpgate", 0o700),
         ("translate/models", "/opt/translategate/models", "translategate", 0o755),
         ("webgate", "/var/lib/webgate", "webgate", 0o700),
         ("videogate", "/var/lib/videogate", "videogate", 0o700),
+        ("backupgate", "/var/lib/backupgate", "backupgate", 0o700),
         ("dashgate", "/var/lib/dashgate", "dashgate", 0o700),
         ("aera-gateway", "/etc/aera-gateway", "root", 0o755))
 # the services in the installer's order, and each one's unit
 UNITS = {"mail": "emailgate", "dav": "ecalgate", "ftp": "eftpgate", "web": "webgate", "pdf": "pdfgate",
          "translate": "translategate", "radio": "radiogate", "update": "updategate", "video": "videogate",
-         "dash": "dashgate", "claude": "claude-st"}
+         "backup": "backupgate", "dash": "dashgate", "claude": "claude-st"}
 LOCAL = ("dav", "ftp", "web", "radio", "video")         # --allow-local
-VERBOSE = ("dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "dash")
+VERBOSE = ("dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "dash")
 
 
 def say(*words):

@@ -23,11 +23,11 @@ import re
 import subprocess
 import urllib.request
 
-OURS = re.compile(r"^(emailgate|ecalgate|eftpgate|webgate|pdfgate|translategate|radiogate|updategate|videogate|"
+OURS = re.compile(r"^(emailgate|ecalgate|eftpgate|webgate|pdfgate|translategate|radiogate|updategate|videogate|backupgate|"
                   r"dashgate|claude-st|aera-word|aera-wordconv|aera-translate|aera-word-users|aerahelper)")
 DOCKER_OWN = re.compile(r"^aera-gateway-(data|docker|log)\.service$")
 # the services' ports (on the host's network, the host's own are there too)
-PORTS = {110, 143, 587, 2121, 2323, 8180, 8280, 8380, 8480, 8580, 8680, 8780, 8888, 8889}
+PORTS = {110, 143, 587, 2121, 2323, 8180, 8280, 8380, 8480, 8580, 8680, 8780, 8980, 8888, 8889}
 
 
 def out(*cmd):
@@ -70,7 +70,7 @@ for d in ("/opt/aera-gateway-pdf", "/opt/aera-gateway-pens", "/opt/aera-gateway-
     for path in sorted(glob.glob(d + "/*")):
         lines.append("there %s" % path)
 for port, path in ((8180, "/"), (8380, "/version"), (8480, "/status"), (8580, "/version"), (8680, "/version"),
-                   (8780, "/version")):
+                   (8780, "/version"), (8980, "/v1/")):
     try:
         with urllib.request.urlopen("http://127.0.0.1:%d%s" % (port, path), timeout=20) as r:
             text = r.read().decode("utf-8", "replace")
@@ -78,6 +78,6 @@ for port, path in ((8180, "/"), (8380, "/version"), (8480, "/status"), (8580, "/
         text = "(%s)" % type(e).__name__
     # (what changes from one minute to the next: how long it has run, the connections)
     for line in text.splitlines()[:8]:
-        if not re.match(r"(uptime|since|requests|connections|load)\b", line):
+        if not re.match(r"(uptime|since|requests|connections|load|free)\b", line):
             lines.append("says %d%s: %s" % (port, path, line))
 print("\n".join(lines))

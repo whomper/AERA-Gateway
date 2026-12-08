@@ -74,7 +74,7 @@ downloads translate's languages, which takes a few minutes.
 |---|---|
 | `AERA_ALLOW` | your Atari's address (several: `IP1,IP2`); empty: the home network (Linux only) |
 | `AERA_MAIL` | EMail's servers: `"imap.example.com smtp.example.com[:587] [pop.example.com]"`; empty: no mail |
-| `AERA_SERVICES` | `all`, or some of `mail dav ftp web pdf translate radio update video claude dash` |
+| `AERA_SERVICES` | `all`, or some of `mail dav ftp web pdf translate radio update video backup claude dash` |
 | `AERA_LIBRARY` | `1`: the Library, in the compose file's `./library` folder (change it in `volumes:`) |
 | `AERA_LIBRARY_PASSWORD` | the Library behind this password (8 characters or more) |
 | `AERA_DASH_ALLOW` | who may see the dashboard (`IP1,IP2`); empty: the home network |
@@ -109,7 +109,9 @@ the container), where a new container finds it:
 - translate's languages;
 - ClaudeST's settings, key and chats;
 - the browser's profile, with its logins;
-- the admin pages' and the Library's passwords, and the admin pages' certificate.
+- the admin pages' and the Library's passwords, and the admin pages' certificate;
+- EBackup's backups (on a disk of their own: mount its folder, on ext4,
+  at `/data/backupgate` in `volumes:`).
 
 The Library's documents are in the folder mounted at `/srv/library`.
 

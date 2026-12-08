@@ -904,6 +904,54 @@ running videogate
 ! id videogate-update > /dev/null 2>&1 || fail "remove video left the updater's user"
 ok "video"
 
+echo "== backup: backupgate (EBackup's backups), a store of its own, a backup made and read back"
+"$GW/aera-gateway" install backup --allow 127.0.0.1 --store /srv/aera-backups > "$W/backup.out" 2>&1 || \
+  { cat "$W/backup.out"; fail "install backup"; }
+grepq ext4 "$W/backup.out" || fail "install backup doesn't say the store needs ext4"
+running backupgate
+listens 8980
+unit_has backupgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/backupgate.py --port 8980 --store /srv/aera-backups --allow 127.0.0.1$"
+unit_has backupgate "^User=backupgate"
+[ "$(systemctl show backupgate.service -p ProtectSystem --value)" = strict ] && \
+  systemctl show backupgate.service -p ReadWritePaths --value | grepq -x "/srv/aera-backups" || \
+  fail "backupgate may write elsewhere than its store"
+[ "$(stat -c %U /srv/aera-backups)" = backupgate ] || fail "the store isn't backupgate's"
+python3 - <<'PY'
+import http.client, zlib
+from urllib.parse import urlencode
+c = http.client.HTTPConnection("127.0.0.1", 8980, timeout=30)
+def req(method, path, body=None):
+    c.request(method, path, body=body)
+    r = c.getresponse()
+    return r.status, r.read()
+st, out = req("GET", "/v1/")
+assert st == 200 and out.startswith(b"backupgate "), out
+data = b"Wilhelmina's letter\r\n" * 500
+q = lambda **k: urlencode(dict(a="Falcon", s="Docs", **k))
+assert req("POST", "/v1/begin?" + q(), b"")[0] == 200
+st, out = req("POST", "/v1/put?" + q(p="C:\\LETTERS\\WILHELM.TXT", off=0, size=len(data), date=0x5588,
+                                   time=0x9000, attr=0x20, crc="%08x" % (zlib.crc32(data) & 0xFFFFFFFF)), data)
+assert (st, out) == (200, b"safe\n"), (st, out)
+lst = "%d\t%d\t%d\t%d\t%s\n" % (len(data), 0x5588, 0x9000, 0x20, "C:\\LETTERS\\WILHELM.TXT")
+assert req("POST", "/v1/list?" + q(first=1), lst.encode())[0] == 200
+st, out = req("POST", "/v1/commit?" + q(keep=5), b"")
+assert st == 200, (st, out)
+st, out = req("GET", "/v1/versions?" + q())
+v = out.decode().splitlines()[0].split("\t")[0]
+st, out = req("GET", "/v1/file?" + q(v=v, p="C:\\LETTERS\\WILHELM.TXT"))
+assert st == 200 and out == data, (st, len(out))
+print("ok: a backup made, its version listed and its file read back")
+PY
+! journalctl -u backupgate --no-pager | grepq -i "wilhelm" || fail "a file's path is in backupgate's journal"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with backup"; }
+unit_has backupgate "backupgate.py --port 8980 --store /srv/aera-backups --allow 127.0.0.1$"
+running backupgate
+"$GW/aera-gateway" remove backup
+[ ! -e /etc/systemd/system/backupgate.service ] || fail "remove backup left its unit"
+[ -n "$(find /srv/aera-backups/Falcon/Docs -name WILHELM.TXT)" ] || fail "remove backup took the backups"
+rm -rf /srv/aera-backups
+ok "backup"
+
 echo "== Spotify, as 1.61 and 1.62 left it: an update removes it (decided 28 Nov 2026)"
 useradd --system --no-create-home --shell /usr/sbin/nologin spotgate
 mkdir -p /opt/spotgate /var/lib/spotgate
