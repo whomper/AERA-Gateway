@@ -275,6 +275,25 @@ class Gate(unittest.TestCase):
                             b"too long")
         self.assertIn(st, (400, 409))
 
+    def test_history_and_counts(self):
+        a, s = "Falcon", "History"
+        st, out, _ = self.backup(a, s, {"C:\\F.TXT": (b"one", 1, 1), "C:\\G.TXT": (b"g", 1, 1)})
+        v1 = out.decode().split()[0]
+        st, out, _ = self.backup(a, s, {"C:\\F.TXT": (b"two!", 2, 2), "C:\\G.TXT": (b"g", 1, 1)},
+                                 send={"C:\\F.TXT"})
+        v2 = out.decode().split()[0]
+        st, out, _ = self.backup(a, s, {"C:\\F.TXT": (b"two!", 2, 2)}, send=set())
+        v3 = out.decode().split()[0]
+        st, out, _ = self.req("GET", "/v1/history?" + q(a=a, s=s, p="C:\\F.TXT"))
+        rows = [l.split("\t") for l in out.decode().splitlines()]
+        self.assertEqual([r[0] for r in rows], [v3, v2, v1])
+        self.assertEqual([(r[1], r[2]) for r in rows], [("4", "2"), ("4", "2"), ("3", "1")])
+        self.assertEqual(rows[2][4], "%08x" % zlib.crc32(b"one"))
+        st, out, _ = self.req("GET", "/v1/counts?" + q(a=a, s=s))
+        self.assertEqual(out.decode("latin-1"), "3\tC:\\F.TXT\n2\tC:\\G.TXT\n")
+        st, out, _ = self.req("GET", "/v1/history?" + q(a=a, s=s, p="C:\\NONE"))
+        self.assertEqual((st, out), (200, b""))
+
     def test_the_list_of_ataris_and_sets(self):
         self.backup("Mega STE", "Boot disk", {"C:\\AUTO\\X.PRG": (b"prg", 1, 1)})
         st, out, _ = self.req("GET", "/v1/ataris")
