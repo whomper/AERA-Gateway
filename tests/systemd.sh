@@ -860,7 +860,7 @@ ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 
 (cd "$W" && exec python3 -m http.server 8790 --bind 127.0.0.1 > /dev/null 2>&1) &
 site=$!
 sleep 1
-python3 - <<'PY'
+python3 - <<'PY' || { journalctl -u videogate -n 40 --no-pager; fail "a video didn't play (videogate's journal above)"; }
 import socket, struct
 from urllib.parse import quote
 def ask(path, most=1 << 20):
