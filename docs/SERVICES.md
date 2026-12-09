@@ -42,7 +42,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `radio`     | EPlay                     | 8580                             | HTTP and HTTPS to radio stations; radio-browser.info for logos |
 | `update`    | EUpdate                   | 8680                             | HTTPS to GitHub alone                           |
 | `video`     | EVideo                    | 8780                             | HTTP and HTTPS to video sites, through yt-dlp   |
-| `backup`    | EBackup                   | 8980                             | nothing: keeps the backups on the Pi            |
+| `backup`    | EBackup                   | 8980                             | nothing: keeps the backups on the Gateway            |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
@@ -360,7 +360,7 @@ HOST, CIPHER`, `213 SIZE`, `226 sent`.
 ### The Library
 
 The family's Document Repository (decided 1 Dec 2026): documents kept on
-the Pi, opened and saved from the Atari through the family's file dialog;
+the Gateway, opened and saved from the Atari through the family's file dialog;
 EPDF uses it first. eftpgate serves it as a site of its own, on the same
 ports: `USER library` (any case). Its protocol is EPDF's
 [docs/LIBRARY.md](https://github.com/whomper/EPDF/blob/main/docs/LIBRARY.md),
@@ -388,7 +388,7 @@ sudo aera-gateway install ftp --no-library
   A restart needs no step by hand (decided 4 Dec 2026; before, smbd bound
   to the home interface alone could start before Wi-Fi had its address,
   and listened nowhere until restarted): smbd listens on every address of
-  the Pi's, so one that comes late is served at once, starts after the
+  the Gateway's, so one that comes late is served at once, starts after the
   network and is started again should it fail
   (`/etc/systemd/system/smbd.service.d/aera-library.conf`, gone with the
   share).
@@ -407,7 +407,7 @@ sudo aera-gateway install ftp --no-library
   ```
   sudo aera-gateway install ftp --media Music=/home/USER/Music --media Video=/home/USER/Video
   ```
-- **The folder** is a folder of the Pi's own, outside `/home` and the
+- **The folder** is a folder of the Gateway's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
   the install makes it eftpgate's. Files and folders copied in by other
   means are added within seconds (Linux's inotify; every 50 s where there
@@ -422,7 +422,7 @@ sudo aera-gateway install ftp --no-library
   of 127 characters at most`), so that a PC or a Mac can take every name;
   so is a name the Library wouldn't list (`553 a name can't start with a
   dot`, `553 that name is the system's` for `Thumbs.db` and `desktop.ini`). A NAS or USB share is a
-  separate decision (packages on the Pi).
+  separate decision (packages on the Gateway).
 - **The password**, if any, is asked (twice at a terminal; a script gives
   it on stdin), 8 characters or more. It is kept only as a salted
   PBKDF2-SHA256 hash in `/etc/aera-gateway/library-password` (root's;
@@ -452,7 +452,7 @@ sudo aera-gateway install ftp --no-library
   refuses it instead (`553 the Library keeps PDFs`).
 - **A password-protected PDF** (decided 1 Dec 2026) is stored as it is and
   indexed by its name alone (pdftext's exit 5): its text can't be read
-  without the password, and the Pi never keeps one. MLSD marks it
+  without the password, and the Gateway never keeps one. MLSD marks it
   `AERA.locked=1`. Its variant is made only when the Atari gives the
   password, `SITE VARIANT password=BASE64` as the variant's last lines
   (pieces of 480 characters at most, joined), for the next PREPARE alone,
@@ -826,7 +826,7 @@ and Courier's). LibreOffice (MPL 2.0) is only run, as a program, by
 `/run/aera-word-bg.sock` (the Library's background work, `Nice=19`,
 `IOSchedulingClass=idle`), sockets for the group `aera-word-users`
 (pdfgate and eftpgate). Each conversion runs as a user of its own
-(`DynamicUser`), with no network (`PrivateNetwork`), nothing of the Pi's to
+(`DynamicUser`), with no network (`PrivateNetwork`), nothing of the Gateway's to
 write but its state (its LibreOffice profile, made once and copied for
 each), 768 MB and 120 s; the document comes in on the socket and the PDF
 goes back on it, so it never sees the Library. LibreOffice's macro
@@ -1144,7 +1144,7 @@ only ends it.
 
 
 Spotify (`spotify`, spotgate, port 8581, in 1.61 and 1.62) was removed
-(decided 28 Nov 2026). An install or update takes it off a Pi that has
+(decided 28 Nov 2026). An install or update takes it off a Gateway that has
 it: its two units, its player in /opt/spotgate, its pipe in /run/aera, its
 Spotify sign-in in
 /var/lib/spotgate, the user spotgate and its firewall rules for 8581.
@@ -1240,13 +1240,13 @@ sudo aera-gateway install video [--allow ATARI_IP]
 | `--allow-local` / `--no-allow-local` | also play videos on the home network |
 | `-v` / `--no-verbose` | log every request |
 
-What it puts on the Pi (decided 5 Dec 2026):
+What it puts on the Gateway (decided 5 Dec 2026):
 
 - **ffmpeg**, if it is missing, to decode the videos.
 - **aeravid**, built here from `aeravid.c` with the C compiler (gcc,
   installed if missing), in `/opt/videogate/bin`; an update builds it again
   only when `aeravid.c` has changed.
-- **yt-dlp**, its makers' standalone build for the Pi (`yt-dlp_linux_aarch64`,
+- **yt-dlp**, its makers' standalone build for the Gateway's machine (`yt-dlp_linux_aarch64`,
   `yt-dlp_linux_armv7l` on a 32-bit system), and **Deno**, the JavaScript
   yt-dlp needs for YouTube (none is made for a 32-bit ARM system: there some
   YouTube videos may not play), both in `/opt/videogate/bin`, each taken only
@@ -1297,7 +1297,7 @@ page or video, 502 the site or yt-dlp failed, 503 too many at once.
 - The home network only, or `--allow`. The video's host and its media's
   host are checked by aeragate: never on the home network without
   `--allow-local`. yt-dlp and ffmpeg reach the web only through a proxy of
-  videogate's own on the Pi's loopback, which checks every host they ask
+  videogate's own on the Gateway's loopback, which checks every host they ask
   for the same way, a redirect's and each HLS piece's included, and dials
   only the address it checked (CONNECT for https: their TLS stays theirs,
   certificates checked); a refused host gets 403 and a log line naming
@@ -1314,7 +1314,7 @@ page or video, 502 the site or yt-dlp failed, 503 too many at once.
 ## backup: EBackup
 
 Backups for EBackup, any Atari (an ST, STE, TT, Falcon or FireBee, under
-TOS, MiNT or MagiC): each backup set's versions kept on the Pi, a file that
+TOS, MiNT or MagiC): each backup set's versions kept on the Gateway, a file that
 didn't change shared with the version before by a hard link, so a version
 costs only what changed.
 
@@ -1350,7 +1350,7 @@ sudo aera-gateway install backup [--allow ATARI_IP] [--store DIR]
 - An update keeps the store and the settings. `remove backup` takes the
   service and keeps the backups where they are.
 
-In EBackup on the Atari: Options > Settings > Gateway, the Pi's address
+In EBackup on the Atari: Options > Settings > Gateway, the Gateway's address
 and port 8980. From a browser on the home network, `http://PI_IP:8980/v1/`
 says it is running and how much room is left.
 
@@ -1447,7 +1447,7 @@ sudo aera-gateway install dash [--allow IP] [--port N] [-v] [--password [--admin
 
 `install all` includes it, for the home network: `--allow` there names the
 Ataris, and the Mac or PC isn't one. In Docker it is on by default
-(`AERA_DASH_ALLOW` for `--allow`). An `update` doesn't add it to a Pi that
+(`AERA_DASH_ALLOW` for `--allow`). An `update` doesn't add it to a Gateway that
 hasn't got it: `sudo aera-gateway install dash` once.
 
 ### Requests
@@ -1497,7 +1497,7 @@ sudo aera-gateway install dash --no-admin
 
 `--password` asks for the password (8 characters or more), twice at a
 terminal; a script gives it on stdin. Then the admin pages are at
-`https://GATEWAY_IP:8889/`, over HTTPS with the Pi's own certificate,
+`https://GATEWAY_IP:8889/`, over HTTPS with the Gateway's own certificate,
 made at install for its names and addresses (ten years). The browser asks
 you to trust it the first time. The overview stays at
 `http://GATEWAY_IP:8888/`, open to the home network, with a Configure button that opens them in a window of their own (it says how to turn them on when they are off).
