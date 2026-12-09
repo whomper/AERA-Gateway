@@ -27,6 +27,14 @@ def wait_for(cond, seconds=3):
     return False
 
 
+class NagleTest(unittest.TestCase):
+    def test_no_nagle(self):
+        """each answer at once (TCP_NODELAY): with Nagle a kept-open
+        connection's answers each waited about 40 ms for a delayed ACK"""
+        self.assertTrue(dashgate.Handler.disable_nagle_algorithm)
+        self.assertTrue(dashgate.AdminHandler.disable_nagle_algorithm)
+
+
 class StatsTest(unittest.TestCase):
     def test_counts(self):
         st = dashgate.Stats()

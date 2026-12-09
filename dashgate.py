@@ -996,6 +996,9 @@ FILES = {"/dash.css": ("text/css; charset=utf-8", CSS), "/dash.js": ("text/javas
 class Handler(http.server.BaseHTTPRequestHandler):
     server_version = "dashgate/" + VERSION
     protocol_version = "HTTP/1.1"
+    # an answer's head and body go out at once: with Nagle, a kept-open
+    # connection's every answer waited for the browser's delayed ACK
+    disable_nagle_algorithm = True
     stats = None
 
     def log_message(self, fmt, *args):
@@ -1319,6 +1322,9 @@ def service_body(key, d, found, sess, log, said):
 class AdminHandler(http.server.BaseHTTPRequestHandler):
     server_version = "dashgate/" + VERSION
     protocol_version = "HTTP/1.1"
+    # an answer's head and body go out at once: with Nagle, a kept-open
+    # connection's every answer waited for the browser's delayed ACK
+    disable_nagle_algorithm = True
     stats = None
     admin = None
 

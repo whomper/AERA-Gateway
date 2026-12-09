@@ -247,6 +247,47 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.put_file(a, s, "C:\\HALF.BIN", data, 1, 1, 0), (200, b"safe\n"))
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
 
+    def test_answers_go_out_at_once(self):
+        """each answer whole and at once (TCP_NODELAY, one write): a client that delays its ACKs, as STinG may, and
+        sends each request in one write, waited Linux's 40 ms delayed ACK on every piece while backupgate wrote
+        the headers and the body apart with Nagle on (9 Dec 2026)"""
+        import socket
+        import time
+        self.assertTrue(backupgate.Handler.disable_nagle_algorithm)
+        s = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+        quick = getattr(socket, "TCP_QUICKACK", None)
+        f = s.makefile("rb")
+
+        def post(path, body):
+            if quick is not None:
+                s.setsockopt(socket.IPPROTO_TCP, quick, 0)      # ACKs delayed, as a slow stack's
+            s.sendall(b"POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s"
+                      % (path.encode(), len(body), body))
+            status = int(f.readline().split()[1])
+            n = 0
+            while True:
+                line = f.readline()
+                if line in (b"\r\n", b""):
+                    break
+                if line.lower().startswith(b"content-length:"):
+                    n = int(line.split(b":")[1])
+            return status, f.read(n)
+
+        try:
+            self.assertEqual(post("/v1/begin?" + q(a="Fast", s="Big"), b"")[0], 200)
+            piece, n = bytes(32768), 20
+            t = time.time()
+            for i in range(n):
+                st, out = post("/v1/put?" + q(a="Fast", s="Big", p="C:\\BIG.DAT", off=i * len(piece),
+                                              size=(n + 1) * len(piece), date=0, time=0, attr=0), piece)
+                self.assertEqual((st, out), (200, b"at %d\n" % ((i + 1) * len(piece))))
+            ms = (time.time() - t) * 1000 / n
+        finally:
+            f.close()
+            s.close()
+        # with Nagle on it was 40 ms or more a piece; now a few
+        self.assertLess(ms, 20, "%.1f ms a piece" % ms)
+
     def test_paths_and_names_are_checked(self):
         bad = ["..\\X", "C:\\..\\X", "C:\\A\\..\\..\\X", "C:\\", "C:X", "C:\\A\\\\B", "C:\\A/B", "1:\\X",
                "C:\\A\x01B", "C:\\."]
