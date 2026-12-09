@@ -95,6 +95,21 @@ def heard(said, text, seconds=3):
     return False
 
 
+
+class LiveNumberTest(unittest.TestCase):
+    def test_one_tenth_two_pages(self):
+        """two live view pages in one tenth of a second (without Nagle's
+        waits): each its own picture's number, so that the second's
+        shot.jpg is the screen now, not the first one's kept picture"""
+        with unittest.mock.patch.dict(webgate.LIVE, clear=True), \
+                unittest.mock.patch.object(webgate.time, "time", lambda: 1796839888.42):
+            a, b = webgate.live_n(), webgate.live_n()
+        self.assertEqual(a, 17968398884)
+        self.assertEqual(b, a + 1)
+        with unittest.mock.patch.dict(webgate.LIVE, clear=True):
+            later = webgate.live_n()
+        self.assertGreater(later, b)        # the time again once it is past
+
 class NagleTest(unittest.TestCase):
     """each answer at once: with Nagle on, a kept-open connection's answers
     (head and body, two writes) each waited about 44 ms for a delayed ACK"""
