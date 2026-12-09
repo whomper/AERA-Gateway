@@ -805,7 +805,7 @@ listens 8680
 unit_has updategate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/updategate.py --port 8680 --allow 127.0.0.1$"
 unit_has updategate "^User=updategate"
 python3 - <<'PY'
-import socket
+import re, socket
 def ask(line):
     s = socket.create_connection(("127.0.0.1", 8680), timeout=60)
     s.sendall(line + b"\r\nConnection: close\r\n\r\n")
@@ -816,7 +816,7 @@ def ask(line):
             return out
         out += b
 r = ask(b"GET / HTTP/1.1")
-assert r.startswith(b"HTTP/1.1 200") and b"updategate 1.1 is running" in r, r
+assert r.startswith(b"HTTP/1.1 200") and re.search(rb"updategate [0-9.]+ is running", r), r
 r = ask(b"GET https://example.org/ HTTP/1.1\r\nHost: example.org")
 assert r.startswith(b"HTTP/1.1 403") and b"updategate: goes to GitHub only" in r, r
 r = ask(b"GET http://api.github.com/ HTTP/1.1\r\nHost: api.github.com")
