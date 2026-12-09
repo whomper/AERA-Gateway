@@ -85,6 +85,16 @@ DOCS = {
 }
 
 
+def heard(said, text, seconds=3):
+    """wait for webgate's log line: it is said on the server's thread after
+    the answer is sent, so a test that reads the answer may be there first"""
+    for _ in range(int(seconds / 0.02)):
+        if any(text in s for s in said):
+            return True
+        time.sleep(0.02)
+    return False
+
+
 class NagleTest(unittest.TestCase):
     """each answer at once: with Nagle on, a kept-open connection's answers
     (head and body, two writes) each waited about 44 ms for a delayed ACK"""
@@ -1411,6 +1421,7 @@ class SnapshotTest(unittest.TestCase):
                              {"X-Gateway-Snapshot": "1", "Referer": "https://example.com/forum/",
                               "Content-Type": "application/x-www-form-urlencoded; charset=utf-8",
                               "Cookie": "member=7; cf_clearance=abc"})
+            self.assertTrue(heard(said, "a form, through the browser"))
         t.join()
         self.assertEqual(r.status, 200)
         w = seen[0]
@@ -1596,6 +1607,7 @@ class PressTest(unittest.TestCase):
                 {"path": "1.2", "tag": "<script>", "html": "<p>a bad name</p>"},
                 {"path": "1.3.1", "tag": "li", "html": "<li>two</li>"}]},
                 headers={"Cookie": "member=7; cf_clearance=abc"})
+            self.assertTrue(heard(said, "a press:"))
         self.assertEqual(w["press"], {"page": "ab12-cd", "el": 3})
         self.assertEqual(w["url"], "")
         self.assertEqual(w["cookies"], [{"name": "member", "value": "7"}])
