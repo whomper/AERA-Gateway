@@ -6,8 +6,8 @@
 EBackup backs up the folders and files of any Atari (an ST, STE, TT,
 Falcon or FireBee, under TOS, MiNT or MagiC) to the Gateway (decided 8 Dec
 2026). This keeps them: each backup set's versions in a folder of its own
-under the store, named at install (the Pi's SD card by default, a USB disk
-if given). A version is a folder of the files as they were; a file that
+under the store, named at install (the Gateway's own storage by default,
+another disk if given). A version is a folder of the files as they were; a file that
 did not change since the version before is a hard link to it there, so a
 version costs only what changed, and removing an old version frees only
 what no other version shares. Up to N versions are kept (the Atari sends
@@ -66,7 +66,7 @@ The store's layout:
     STORE/<atari>/<set>/.partial/                the backup under way
 
 The store is the folder --store names (the installer's recipe fills it
-in: /var/lib/backupgate on the SD card, or a folder on a USB disk), and
+in: /var/lib/backupgate by default, or a folder on another disk), and
 backupgate writes nowhere else. The disk may be shared with other uses (a
 Mac's Time Machine on a big USB disk): nothing outside the store is
 touched, and a put that would leave less than --reserve MB free on the
@@ -255,7 +255,7 @@ def links_ok(store):
 
 
 def new_version_name(d):
-    """the time on the Pi's clock; where that isn't after the newest
+    """the time on the Gateway's clock; where that isn't after the newest
     version (two in a second, a clock put back), the newest's name and a
     count, so the names always sort as the versions came"""
     v = time.strftime("%Y-%m-%d_%H%M%S")
@@ -558,6 +558,10 @@ def query(path):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "backupgate/" + VERSION
+    # each answer goes out at once (TCP_NODELAY) and whole (answer(): one write): with Nagle on, a short answer
+    # waited for the Atari's delayed ACK, once a 32 KB piece; a client that delays its ACKs, as STinG may, went
+    # from 365 to over 700 KB/s on this computer's loopback (9 Dec 2026)
+    disable_nagle_algorithm = True
 
     def log_message(self, fmt, *args):
         # http.server's own errors: their text can hold the request line,
@@ -583,9 +587,11 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         if self.close_connection:
             self.send_header("Connection", "close")
-        self.end_headers()
+        # the headers and the body in one write, not two (end_headers' flush, then the body's)
+        self._headers_buffer.append(b"\r\n")
         if self.command != "HEAD":
-            self.wfile.write(body)
+            self._headers_buffer.append(body)
+        self.flush_headers()
 
     def who(self, q):
         a = q.get("a")
