@@ -95,7 +95,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import aeragate
 
-VERSION = "1.0"
+VERSION = "1.1"
 
 PIECE_MAX = 1 << 20         # the most a put carries (the Atari sends 8 to 32 KB)
 LIST_MAX = 1 << 20          # the most a list piece carries
