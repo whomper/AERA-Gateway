@@ -1275,8 +1275,9 @@ HTTP/1.0, as EVideo's `docs/DESIGN.md` section 3 says:
 | `GET /play?url=URL&fmt=F&w=W&h=H&fps=R&snd=S&at=S&ahead=S&kbs=K&par=P&col=C&pal=PENS` | `200`, `application/x-aera-video`, then packets (head, working, pens, frames, sound, end) |
 | `/info` and `/play` with `jf=ITEM&key=TOKEN` instead of `url=` | the same, for an item in Jellyfin on the Gateway's own computer |
 
-- **Sound:** `snd=s8m`, `s8s`, `s16s` or `u8m@RATE` (6000-50066 Hz), or
-  `none`. The head says the form and rate, and `A` packets carry it; a
+- **Sound:** `snd=s8m`, `s8s`, `s16s`, `u8m`, `m8m` or `m8s` (G.711
+  u-law), or `p12m` or `p12s` (12-bit, two samples in three bytes)
+  `@RATE` (6000-50066 Hz), or `none`. The head says the form and rate, and `A` packets carry it; a
   video without sound gives silence.
 - **Pacing:** `ahead=` seconds sent ahead (1-120, 2 by default). A send
   held 1 s or more stops the clock, so a paused Atari gets no stale frames.
