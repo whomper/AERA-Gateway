@@ -32,7 +32,9 @@ sudo apt install -y git && git clone https://github.com/whomper/AERA-Gateway ~/A
 ```
 
 `~/AERA-Gateway/update-pi.sh` brings the latest release later, every
-setting kept. The dashboard is at `http://GATEWAY_IP:8888/`.
+setting kept; `sudo aera-gateway auto-update --every 24` does it by itself,
+every 24 hours (or any number from 1 to 168). The dashboard is at
+`http://GATEWAY_IP:8888/`.
 
 In Docker, on a NAS or any 64-bit Linux, or on a Mac or PC with Docker Desktop:
 

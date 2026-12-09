@@ -1759,3 +1759,71 @@ class ClaudeTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AutoUpdateTest(Base):
+    """aera-gateway auto-update (decided 9 Dec 2026): a timer that runs this
+    copy's update-pi.sh --if-new every HOURS, set, changed, shown and off"""
+
+    def timer(self):
+        return self.pi.read("/etc/systemd/system/aera-gateway-autoupdate.timer")
+
+    def test_on_changed_and_off(self):
+        self.assertEqual(self.run_ag("auto-update"), 0, self.err)
+        self.assertIn("off", self.out)
+        self.assertEqual(self.run_ag("auto-update", "--every", "6"), 0, self.err)
+        svc = self.pi.read("/etc/systemd/system/aera-gateway-autoupdate.service")
+        copy = os.path.dirname(HERE)
+        self.assertIn("ExecStart=/usr/bin/flock -n /run/aera-gateway-autoupdate.lock %s/update-pi.sh --if-new"
+                      % copy, svc)
+        self.assertIn("Type=oneshot", svc)
+        self.assertIn("OnUnitActiveSec=6h\n", self.timer())
+        self.assertIn("OnBootSec=15min", self.timer())
+        self.assertIn(("systemctl", "enable", "aera-gateway-autoupdate.timer"), self.pi.cmds)
+        self.assertIn(("systemctl", "restart", "aera-gateway-autoupdate.timer"), self.pi.cmds)
+        self.assertIn("every 6 hours", self.out)
+        # shown, by itself and in status
+        self.run_ag("auto-update")
+        self.assertIn("every 6 hours", self.out)
+        self.run_ag("status")
+        self.assertIn("Automatic update: every 6 hours", self.out)
+        # another interval replaces it
+        self.assertEqual(self.run_ag("auto-update", "--every", "24"), 0, self.err)
+        self.assertIn("OnUnitActiveSec=24h\n", self.timer())
+        self.assertNotIn("6h", self.timer())
+        # off: the timer and its service gone
+        self.assertEqual(self.run_ag("auto-update", "--off"), 0, self.err)
+        self.assertIsNone(self.timer())
+        self.assertFalse(self.pi.exists("/etc/systemd/system/aera-gateway-autoupdate.service"))
+        self.assertIn(("systemctl", "disable", "--now", "aera-gateway-autoupdate.timer"), self.pi.cmds)
+        self.run_ag("status")
+        self.assertIn("Automatic update: off", self.out)
+
+    def test_hours_checked(self):
+        for bad in ("0", "169", "-1"):
+            self.assertEqual(self.run_ag("auto-update", "--every", bad), 2, bad)
+        self.assertEqual(self.run_ag("auto-update", "--every", "2", "--off"), 2)
+        self.assertIsNone(self.timer())
+
+    def test_an_update_keeps_it(self):
+        self.assertEqual(self.run_ag("install", "dav"), 0, self.err)
+        self.assertEqual(self.run_ag("auto-update", "--every", "12"), 0, self.err)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertIn("OnUnitActiveSec=12h\n", self.timer())
+
+    def test_not_from_a_copy_without_git(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.makedirs(os.path.join(d, "gateway"))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            with self.assertRaises(ag.Failed) as e:
+                ag.auto_update(self.pi, argparse.Namespace(every=6, off=False), os.path.join(d, "gateway"))
+        self.assertIn("git copy", str(e.exception))
+        self.assertIsNone(self.timer())
+
+    def test_not_in_docker(self):
+        self.pi.write("/run/systemd/container", "docker\n")
+        self.assertEqual(self.run_ag("auto-update", "--every", "6"), 1)
+        self.assertIn("docker compose pull", self.err)
+        self.assertIsNone(self.timer())

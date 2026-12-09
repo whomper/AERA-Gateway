@@ -952,6 +952,23 @@ running backupgate
 rm -rf /srv/aera-backups
 ok "backup"
 
+echo "== auto-update: a timer runs update-pi.sh --if-new every HOURS (decided 9 Dec 2026)"
+if [ -d "$GW/../.git" ]; then
+  "$GW/aera-gateway" auto-update --every 6 > "$W/auto.out" 2>&1 || { cat "$W/auto.out"; fail "auto-update --every 6"; }
+  systemd-analyze verify /etc/systemd/system/aera-gateway-autoupdate.service \
+    /etc/systemd/system/aera-gateway-autoupdate.timer || fail "the automatic update's units don't verify"
+  systemctl is-enabled --quiet aera-gateway-autoupdate.timer || fail "the automatic update's timer isn't on"
+  systemctl is-active --quiet aera-gateway-autoupdate.timer || fail "the automatic update's timer isn't running"
+  [ -n "$(systemctl show aera-gateway-autoupdate.timer -p NextElapseUSecMonotonic --value)" ] || \
+    fail "the automatic update's timer has no next run"
+  "$GW/aera-gateway" status | grepq "Automatic update: every 6 hours" || fail "status doesn't show the automatic update"
+  "$GW/aera-gateway" auto-update --off > /dev/null
+  [ ! -e /etc/systemd/system/aera-gateway-autoupdate.timer ] || fail "auto-update --off left its timer"
+  ok "auto-update"
+else
+  echo "(no git copy here: auto-update not tried)"
+fi
+
 echo "== Spotify, as 1.61 and 1.62 left it: an update removes it (decided 28 Nov 2026)"
 useradd --system --no-create-home --shell /usr/sbin/nologin spotgate
 mkdir -p /opt/spotgate /var/lib/spotgate

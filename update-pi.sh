@@ -8,6 +8,8 @@
 #
 #   ~/AERA-Gateway/update-pi.sh
 #   ~/AERA-Gateway/update-pi.sh --allow ATARI_IP [--mail IMAP SMTP[:587] [POP3]] [--browser]
+#   ~/AERA-Gateway/update-pi.sh --if-new     only when there is a newer release
+#                                            (aera-gateway auto-update's timer)
 #
 # With options, it installs every service for that Atari as well
 # (aera-gateway install all; mail only with --mail): on a new Pi,
@@ -36,10 +38,14 @@ git_in() {
 }
 
 main() {
-  local here changes now latest
+  local here changes now latest if_new=0
   here=$(cd "$(dirname "$0")" && pwd)
+  if [ "${1:-}" = --if-new ]; then
+    [ $# -eq 1 ] || die "--if-new takes nothing more"
+    if_new=1; shift
+  fi
   case ${1:-} in
-    -h|--help) sed -n '4,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,21p' "$0"; exit 0 ;;
     ""|--allow|--allow=*|--mail|--browser|--from) ;;
     *) die "$1: the options are those of aera-gateway install all (see --help)" ;;
   esac
@@ -59,6 +65,10 @@ main() {
   now=$(git_in "$here" describe --tags --exact-match 2>/dev/null || git_in "$here" rev-parse --short HEAD)
   if [ "$now" = "$latest" ]; then
     say "== AERA-Gateway $latest, the latest release"
+    if [ $if_new -eq 1 ]; then
+      say "Nothing new: the services are left as they are."
+      exit 0
+    fi
   else
     git_in "$here" -c advice.detachedHead=false checkout --quiet "$latest" || die "can't switch $here to $latest"
     say "== AERA-Gateway: $now -> $latest, the latest release"
