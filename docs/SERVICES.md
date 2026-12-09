@@ -1489,7 +1489,10 @@ that lets the page run only its own script and ask only the Gateway.
 
 Decided 28 Nov 2026: for each service, its statistics, its settings and
 its log, and its settings changed or the service restarted, from the
-browser, behind a password.
+browser, behind a password. The first page also sets the Gateway's
+automatic update (decided 9 Dec 2026): every 1 to 168 hours, or off, as
+`aera-gateway auto-update` does. The dashboard itself shows it among its
+settings. In Docker it is left out: a release there is a new image.
 
 ```
 sudo aera-gateway install dash --password [--admin-port N]

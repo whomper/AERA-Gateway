@@ -23,10 +23,12 @@ node "$here/admin-browser/browse.js" "$port"
 python3 - "$work/asked.jsonl" <<'PY'
 import json, sys
 asked = [json.loads(l) for l in open(sys.argv[1])]
-kinds = [(a["do"], a["key"], a.get("allow")) for a in asked]
+kinds = [(a["do"], a.get("key"), a.get("allow")) for a in asked if a["do"] != "auto"]
+autos = [a["every"] for a in asked if a["do"] == "auto"]
 assert ("set", "web", ["192.168.1.60", "192.168.1.61"]) in kinds, kinds
 assert ("restart", "web", None) in kinds, kinds
 assert all(k == "web" for _, k, _ in kinds), kinds
-print("ok: dashadmin asked to log, change and restart webgate, and nothing else")
+assert autos == [12], autos
+print("ok: dashadmin asked to set the automatic update, log, change and restart webgate, and nothing else")
 PY
 ! grep -q "tea at four" "$work/serve.log" || { echo "FAIL: the password is in dashgate's log" >&2; exit 1; }

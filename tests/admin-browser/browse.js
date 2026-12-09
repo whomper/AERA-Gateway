@@ -21,6 +21,11 @@ function fail(why) { console.error('FAIL: ' + why); process.exit(1); }
   await p.click('button[type=submit]');
   await p.waitForSelector('a[href="/s/web"]', { timeout: 10000 }).catch(async () =>
     fail('not signed in: ' + (await p.textContent('body')).slice(0, 200)));
+  // the automatic update, on the first page: set to every 12 hours
+  await p.waitForSelector('text=Automatic update', { timeout: 10000 }).catch(() => fail('no automatic update card'));
+  await p.fill('form[action="/auto"] input[name=every]', '12');
+  await p.click('form[action="/auto"] >> text=Save');
+  await p.waitForSelector('text=Done.', { timeout: 15000 }).catch(() => fail('the automatic update not set'));
   await p.click('a[href="/s/web"]');
   await p.waitForSelector('text=192.168.1.60 went to example.org', { timeout: 15000 }).catch(() => fail('no log'));
   await p.fill('input[name=allow]', '192.168.1.60, 192.168.1.61');
@@ -34,5 +39,5 @@ function fail(why) { console.error('FAIL: ' + why); process.exit(1); }
   if (!(await p.locator('input[type=password]').count())) fail('a service page after signing out');
   console.log('origins: ' + JSON.stringify(posts));
   await b.close();
-  console.log('ok: a real Chromium signed in (after a wrong password), read a log, saved a change, restarted, signed out');
+  console.log('ok: a real Chromium signed in (after a wrong password), set the automatic update, read a log, saved a change, restarted, signed out');
 })().catch(e => fail(String(e)));
