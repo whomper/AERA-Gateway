@@ -426,6 +426,7 @@ class RealSitesTest(unittest.TestCase):
 
 
 # ---- backups: a real disk's worth
+PIECE = 32768                   # EBackup's piece to the Gateway (8 KB only on a 1 MB machine)
 def real_disk(rnd):
     """an Atari's C: and D: as they are: GEM and AUTO, a few programs,
     thousands of small documents and pictures, some MOD files and two
@@ -449,9 +450,10 @@ def real_disk(rnd):
 
 
 class BackupTest(unittest.TestCase):
-    """backupgate: a whole disk backed up as EBackup does it, in 8 KB pieces,
-    then a night's changes, and files restored byte for byte from both
-    versions"""
+    """backupgate: a whole disk backed up as EBackup does it (the last
+    version's manifest first, 32 KB pieces, the list in parts of 32 KB at
+    most; EBackup's review), then a night's changes, and files restored
+    byte for byte from both versions"""
 
     @classmethod
     def setUpClass(cls):
@@ -486,12 +488,14 @@ class BackupTest(unittest.TestCase):
 
     def backup(self, files, send):
         a, s = "Falcon", "Whole disk"
+        st, _ = self.req("GET", "/v1/manifest?" + self.q(a=a, s=s))     # (the last version's list first)
+        self.assertIn(st, (200, 404))
         self.assertEqual(self.req("POST", "/v1/begin?" + self.q(a=a, s=s), b"")[0], 200)
         for p in send:
             data, date, tm = files[p]
             off = 0
             while True:
-                b = data[off:off + 8192]
+                b = data[off:off + PIECE]
                 args = dict(a=a, s=s, p=p, off=off, size=len(data), date=date, time=tm, attr=0x20)
                 last = off + len(b) >= len(data)
                 if last:
@@ -502,9 +506,18 @@ class BackupTest(unittest.TestCase):
                     self.assertEqual(out, b"safe\n")
                     break
                 off += len(b)
-        lst = "".join("%d\t%d\t%d\t%d\t%s\n" % (len(d), date, tm, 0x20, p) for p, (d, date, tm) in files.items())
-        st, out = self.req("POST", "/v1/list?" + self.q(a=a, s=s, first=1), lst.encode("latin-1"))
-        self.assertEqual(st, 200, out)
+        # the list after the puts, in parts of at most 32 KB cut at a line,
+        # first=1 on the first part alone (as EBackup sends a whole disk's)
+        lst = "".join("%d\t%d\t%d\t%d\t%s\n" % (len(d), date, tm, 0x20, p)
+                      for p, (d, date, tm) in files.items()).encode("latin-1")
+        parts = 0
+        while lst:
+            cut = len(lst) if len(lst) <= 32768 - 600 else lst.rindex(b"\n", 0, 32768 - 600) + 1
+            args = dict(a=a, s=s, first=1) if not parts else dict(a=a, s=s)
+            st, out = self.req("POST", "/v1/list?" + self.q(**args), lst[:cut])
+            self.assertEqual(st, 200, out)
+            lst, parts = lst[cut:], parts + 1
+        self.parts = parts
         st, out = self.req("POST", "/v1/commit?" + self.q(a=a, s=s, keep=5), b"")
         self.assertEqual(st, 200, out)
         return out.decode().split()[0]
@@ -521,6 +534,7 @@ class BackupTest(unittest.TestCase):
         self.assertGreater(sum(len(d) for d, _, _ in one.values()), 25 << 20)
         t0 = time.monotonic()
         v1 = self.backup(one, list(one))
+        self.assertGreaterEqual(self.parts, 3)              # (a whole disk's list comes in parts)
         first = time.monotonic() - t0
         two = dict(one)
         changed = sorted(rnd.sample(sorted(one), 25))

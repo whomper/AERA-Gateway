@@ -34,7 +34,7 @@ real sites' case.
 | pdfgate | a manual's shape: 120 pages of text, a photo on every third page (40 JPEGs), as EPDF sends it; through the real aerapdf on CI | about 20 MB |
 | webgate | a news front page: 380 KB of HTML and 40 KB of CSS, gzipped, 24 photos up to 3000x2000 and a logo with alpha, each picture asked for as EWeb asks | about 25 MB of pictures, less than a tenth of it sent to the Atari |
 | webgate | real sites (Wikipedia, GOV.UK, BBC News, the Guardian, python.org, Hacker News), each page whole: `AERA_REAL_SITES=1`, with the internet | as the sites are that day |
-| backupgate | an Atari's C: and D:: AUTO and GEMSYS, 1,600 letters in 40 folders, 300 pictures, 60 MOD files and two big archives, backed up as EBackup does in 8 KB pieces; then a night's changes (25 changed, 3 new, 3 gone), and files restored from both versions | about 30 MB, 2,000 files |
+| backupgate | an Atari's C: and D:: AUTO and GEMSYS, 1,600 letters in 40 folders, 300 pictures, 60 MOD files and two big archives, backed up as EBackup does (the last version's manifest first, 32 KB pieces, the list in 32 KB parts); then a night's changes (25 changed, 3 new, 3 gone), and files restored from both versions | about 30 MB, 2,000 files |
 | eftpgate's Library | 400 documents of 10 to 60 pages in 20 folders: All documents, a title as typed, a search, a folder's list, each within 3 s; and a 40 MB document stored and sent back | 400 documents, 40 MB |
 
 Each case also has a time limit, so a change that slows the Gateway down
