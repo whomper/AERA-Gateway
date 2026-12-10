@@ -2687,6 +2687,30 @@ class SessionFiles(unittest.TestCase):
         self.assertEqual(self.be.chat_file(b), ("GAME.PRG", prog))
         self.assertIn("FOR i=1 TO 9", out[0][1])                # (the text shown as before)
 
+    def test_a_fenced_block_inside_a_text_file_and_a_name_with_spaces(self):
+        """a body ends at the last fence before the next file or the end,
+        not at a fence inside it; a long name may have spaces (ClaudeST's
+        review)"""
+        from backends import Attachment, with_text_files
+        md = "# Notes\r\n\r\n```\r\nprint(1)\r\n```\r\n\r\nThe end.\r\n"
+        text, _ = with_text_files("Two files", [Attachment("My notes.md", md.encode()),
+                                                Attachment("LOOP.LST", b"NEXT i\r\n")])
+        text += "\n\nThanks"
+        out = self.run_events([{"id": "u5", "type": "user", "message": {"content": text}}])
+        self.assertEqual(self.files(out[0][1]), ["Attached My notes.md", "Attached LOOP.LST"])
+        a, b = self.ids(out[0][1])
+        self.assertEqual(self.be.chat_file(a)[1], md.replace("\r\n", "\n").rstrip("\n"))
+        self.assertEqual(self.be.chat_file(b)[1], "NEXT i")
+
+    def test_text_counted_in_the_64_mb(self):
+        self.be.DATA_MAX = 1000
+        first = self.be._file_line("File a.py (as written)", "k1", name="a.py", text="x" * 600).split("\t")[0][3:]
+        second = self.be._file_line("File a.py (as written)", "k2", name="a.py", text="\u00e9" * 300)
+        second = second.split("\t")[0][3:]
+        with self.assertRaises(RuntimeError):
+            self.be.chat_file(first)            # the oldest dropped: 600 + 600 bytes of UTF-8
+        self.assertEqual(self.be.chat_file(second)[1], "\u00e9" * 300)
+
     def test_a_wrong_length_and_a_users_own_code(self):
         import base64
         b64 = base64.b64encode(b"abc").decode()

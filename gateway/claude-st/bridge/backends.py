@@ -477,14 +477,24 @@ def system_turn(p, text):
 
 
 # the files ClaudeST writes into a message (Attachment.as_text), and only
-# in that form: a text file's name, then its body in a fence; any other
-# file's name, size and type, then its base64 in a fence
-_AS_TEXT = re.compile(r"^(?P<name>[^\s/\\:`]{1,255}\.[A-Za-z0-9]{1,8}):\n```\n(?P<body>.*?)\n```(?=\n\n|\Z)",
-                      re.M | re.S)
+# in that form: a text file's name (spaces and all, as MagiC's and MiNT's),
+# then its body in a fence; any other file's name, size and type, then its
+# base64 in a fence. A text body ends at the last fence before the next
+# file or the end, so a fenced block inside it is kept (ClaudeST's review)
+_AS_TEXT = re.compile(r"^(?P<name>[^\n/\\:`]{1,255}\.[A-Za-z0-9]{1,8}):\n```\n", re.M)
+_FENCE_END = re.compile(r"\n```(?=\n\n|\Z)")
 _AS_B64 = re.compile(r"^(?P<name>[^\n/\\`]{1,255}) \((?P<n>\d+) bytes, (?P<mime>[\w.+-]+/[\w.+-]+)\), in base64:\n"
                      r"```\n(?P<b64>[A-Za-z0-9+/=\n]+)\n```(?=\n\n|\Z)", re.M)
 _EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
         "application/pdf": "pdf"}
+
+
+def _held(f):
+    """the bytes a chat's file holds in memory"""
+    if f.get("data") is not None:
+        return len(f["data"])
+    t = f.get("text")
+    return len(t.encode("utf-8", "replace")) if isinstance(t, str) else 0
 
 
 def _session_files(file_line, key, content, text):
@@ -507,9 +517,15 @@ def _session_files(file_line, key, content, text):
         n[kind] = n.get(kind, 0) + 1
         out.append(file_line("Attached %s %d.%s" % (kind, n[kind], ext), "%s:b%d" % (key, i),
                              name="%s%d.%s" % (kind, n[kind], ext), data=data))
-    for m in _AS_TEXT.finditer(text or ""):
+    text = text or ""
+    heads = [m.start() for m in _AS_TEXT.finditer(text)] + [m.start() for m in _AS_B64.finditer(text)]
+    for m in _AS_TEXT.finditer(text):
+        nxt = min([h for h in heads if h > m.start()] + [len(text)])
+        ends = list(_FENCE_END.finditer(text, m.end() - 1, nxt))
+        if not ends:
+            continue
         out.append(file_line("Attached " + m.group("name"), "%s:t%d" % (key, m.start()),
-                             name=m.group("name"), text=m.group("body")))
+                             name=m.group("name"), text=text[m.end():max(m.end(), ends[-1].start())]))
     for m in _AS_B64.finditer(text or ""):
         try:
             data = base64.b64decode(m.group("b64"), validate=False)
@@ -842,14 +858,15 @@ class Backend:
         if len(files) >= 500:
             files.pop(next(iter(files)))
         files[fid] = dict(src)
-        # what is held as bytes (a session's pictures) at most DATA_MAX in all,
-        # the oldest dropped first: it opens again with its chat
-        held = sum(len(f["data"]) for f in files.values() if f.get("data") is not None)
+        # what is held in memory (a session's pictures, the text of the files
+        # it attached and wrote) at most DATA_MAX in all, the oldest dropped
+        # first: it opens again with its chat
+        held = sum(_held(f) for f in files.values())
         for old in list(files):
             if held <= self.DATA_MAX or old == fid:
                 break
-            if files[old].get("data") is not None:
-                held -= len(files.pop(old)["data"])
+            if _held(files[old]):
+                held -= _held(files.pop(old))
         return "\n\n" + FILE + fid + "\t" + label
 
     DATA_MAX = 64 << 20
