@@ -403,7 +403,8 @@ def merge_moved(classic, session):
     only what was said after the move."""
     if not session:
         return classic
-    key = lambda m: (m[0], " ".join(m[1].split())[:200])
+    # (a message's own words: its file lines, which differ between the two, left out)
+    key = lambda m: (m[0], " ".join(m[1].split("\n\n" + FILE)[0].split())[:200])
     if not classic or key(session[0]) == key(classic[0]):
         return session
     if any(key(m) == key(session[0]) for m in classic):     # overlap: join there
@@ -475,7 +476,68 @@ def system_turn(p, text):
     return None
 
 
-def code_messages(events):
+# the files ClaudeST writes into a message (Attachment.as_text), and only
+# in that form: a text file's name, then its body in a fence; any other
+# file's name, size and type, then its base64 in a fence
+_AS_TEXT = re.compile(r"^(?P<name>[^\s/\\:`]{1,255}\.[A-Za-z0-9]{1,8}):\n```\n(?P<body>.*?)\n```(?=\n\n|\Z)",
+                      re.M | re.S)
+_AS_B64 = re.compile(r"^(?P<name>[^\n/\\`]{1,255}) \((?P<n>\d+) bytes, (?P<mime>[\w.+-]+/[\w.+-]+)\), in base64:\n"
+                     r"```\n(?P<b64>[A-Za-z0-9+/=\n]+)\n```(?=\n\n|\Z)", re.M)
+_EXT = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp",
+        "application/pdf": "pdf"}
+
+
+def _session_files(file_line, key, content, text):
+    """FILE lines for the files a session's user message holds (decided 10 Dec
+    2026): pictures and PDFs sent as content blocks (base64 only: nothing is
+    fetched), and the files ClaudeST wrote into its text (as_text)"""
+    out, n = [], {}
+    for i, b in enumerate(content if isinstance(content, list) else []):
+        src = b.get("source") if isinstance(b, dict) else None
+        if not (isinstance(src, dict) and b.get("type") in ("image", "document") and src.get("type") == "base64"):
+            continue
+        ext = _EXT.get(src.get("media_type"))
+        try:
+            data = base64.b64decode(src.get("data") or "", validate=True)
+        except (ValueError, TypeError):
+            continue
+        if not ext or not data:
+            continue
+        kind = "document" if ext == "pdf" else "picture"
+        n[kind] = n.get(kind, 0) + 1
+        out.append(file_line("Attached %s %d.%s" % (kind, n[kind], ext), "%s:b%d" % (key, i),
+                             name="%s%d.%s" % (kind, n[kind], ext), data=data))
+    for m in _AS_TEXT.finditer(text or ""):
+        out.append(file_line("Attached " + m.group("name"), "%s:t%d" % (key, m.start()),
+                             name=m.group("name"), text=m.group("body")))
+    for m in _AS_B64.finditer(text or ""):
+        try:
+            data = base64.b64decode(m.group("b64"), validate=False)
+        except (ValueError, TypeError):
+            continue
+        if len(data) != int(m.group("n")):
+            continue
+        out.append(file_line("Attached " + m.group("name"), "%s:x%d" % (key, m.start()),
+                             name=m.group("name"), data=data))
+    return "".join(out)
+
+
+def _written_file(b):
+    """(path, content) of a Write (Claude Code) or create_file (a moved
+    chat) step, or None: the file as that step wrote it"""
+    inp = b.get("input") if isinstance(b.get("input"), dict) else {}
+    if b.get("name") == "Write":
+        path, body = inp.get("file_path"), inp.get("content")
+    elif b.get("name") == "create_file":
+        path, body = inp.get("path"), inp.get("file_text", inp.get("content"))
+    else:
+        return None
+    if isinstance(path, str) and path.strip() and isinstance(body, str):
+        return path, body
+    return None
+
+
+def code_messages(events, file_line=None, sid=""):
     """Session events -> [(role, text)]: your messages, and Claude's text
     with each run of tool calls folded into one grey line, as claude.ai
     shows them (tool_summary); the turns Claude Code sent itself (a
@@ -507,12 +569,14 @@ def code_messages(events):
                                  if isinstance(b, dict) and b.get("type") == "text")
             label = system_turn(p, text) if text.strip() else None
             text = _REMINDER.sub("", text) if not label else text
+            files = (_session_files(file_line, "%s:%s" % (sid, event_id(ev)), content, text)
+                     if file_line and not label else "")
             if label:
                 flush()
                 add_a(GREY + label)
-            elif text.strip():
+            elif text.strip() or files:
                 flush()
-                out.append(("U", text.strip()))
+                out.append(("U", (text.strip() + files).strip()))
         elif t == "assistant":
             for b in content if isinstance(content, list) else [{"type": "text", "text": content or ""}]:
                 if b.get("type") == "text" and b.get("text", "").strip():
@@ -520,6 +584,12 @@ def code_messages(events):
                     add_a(b["text"].strip())
                 elif b.get("type") == "tool_use":
                     tools.append(b)
+                    w = _written_file(b) if file_line else None
+                    if w:           # (the file as it was written: later edits aren't in it)
+                        flush()
+                        name = os.path.basename(w[0].rstrip("/")) or "file"
+                        add_a(file_line("File %s (as written)" % name, "%s:%s:%s" % (sid, event_id(ev), w[0]),
+                                        name=name, text=w[1]).strip())
     flush()
     return out
 
@@ -768,10 +838,21 @@ class Backend:
         chat."""
         fid = "F" + hashlib.sha1(key.encode("utf-8", "replace")).hexdigest()[:12]
         files = self._chat_files()
-        if fid not in files and len(files) >= 500:
+        files.pop(fid, None)
+        if len(files) >= 500:
             files.pop(next(iter(files)))
         files[fid] = dict(src)
+        # what is held as bytes (a session's pictures) at most DATA_MAX in all,
+        # the oldest dropped first: it opens again with its chat
+        held = sum(len(f["data"]) for f in files.values() if f.get("data") is not None)
+        for old in list(files):
+            if held <= self.DATA_MAX or old == fid:
+                break
+            if files[old].get("data") is not None:
+                held -= len(files.pop(old)["data"])
         return "\n\n" + FILE + fid + "\t" + label
+
+    DATA_MAX = 64 << 20
 
     def chat_file_name(self, file_id):
         """The 8.3 name to suggest before saving a file of a chat."""
@@ -789,6 +870,7 @@ class Backend:
             log.info("a chat's file: from its attachment text, %d characters", len(f["text"]))
             return name, f["text"]
         if f.get("data") is not None:
+            log.info("a chat's file: from the session's record, %d bytes", len(f["data"]))
             return name, f["data"]
         return name, self._chat_file_bytes(f)
 
@@ -1337,7 +1419,7 @@ class ClaudeAiBackend(Backend):
                   self._memory().get(session_id))
         self.chat_choice = (model, effort) if model else None
         self._code_last = {session_id: (event_id(events[-1]) or self._code_tail) if events else None}
-        return info.get("title") or "Untitled session", code_messages(events)
+        return info.get("title") or "Untitled session", code_messages(events, self._file_line, session_id)
 
     # seconds to wait for the first sign of an answer: past it, the session
     # most likely can't answer (a usage limit), and the bridge, which serves
@@ -1731,7 +1813,7 @@ class ClaudeAiBackend(Backend):
             self.chat_readonly = True
             return classic
         self._code_last = {sid: (event_id(events[-1]) or self._code_tail) if events else None}
-        return merge_moved(classic, code_messages(events))
+        return merge_moved(classic, code_messages(events, self._file_line, sid))
 
     def send_moved(self, chat_id, sid, text, on_delta, files=None):
         try:
