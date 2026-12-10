@@ -498,6 +498,27 @@ sudo aera-gateway install ftp --no-library
   `451 the Word file took too long`. A STOR or SITE EDIT over it is refused
   before the data, `553 a Word file: save it under another name`; named by
   `L ID` in an edit's page list, its pages are its PDF's.
+- **The Library window** (EPDF's LIBRARY.md, option B; its screens
+  decided 3 Dec 2026). MLSD gives each document `AERA.added` (when its id
+  first came in, UTC) and `AERA.state` for the session's variant:
+  `ready` (it opens at once), `making` (being prepared) or `locked`, left
+  out otherwise. `SITE SORT` takes `pages`, `added` and `state` too.
+  `SITE FIND TITLE FROM COUNT [words]` lists the documents here and below
+  whose names hold every word, the last a prefix, case and accents
+  ignored (no words: all of them), as MLSD lines with the path from here,
+  and answers `226 found N ready M`; `SITE FIND RECENT FROM COUNT` the
+  last 50 opened (a RETR), newest first. SITE SEARCH's sixth field is a
+  snippet, about 12 words around the best page's match, each matched word
+  between STX and ETX. `SITE PREPARE LATER PATH` answers `200 queued` at
+  once and has the variant made in the background, one at a time
+  (`450 protected: the password comes with PREPARE` for a protected one).
+  `SITE TRASH LIST FROM COUNT` lists the trash, newest first (its name,
+  id, version, when, pages, size and the path it had); `SITE TRASH
+  RESTORE NAME` puts one back as a new version of its id (`226 restored
+  ID VER PATH`; "NAME 2" when its name is another's, at the top when its
+  folder is gone); `SITE TRASH EMPTY` removes it all for good; and
+  `RETR /.aera/trash/NAME` sends one as it is. Each list sends 50 lines a
+  request at most.
 - **Log (7.3):** who logged in and what was done (stored, prepared,
   searched, moved to the trash, a Word file made a PDF and how long it
   took, how many Word files wait), never a path, a name or the words
