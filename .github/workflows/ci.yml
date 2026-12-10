@@ -38,14 +38,15 @@ jobs:
         run: |
           cc -O2 -Wall -Werror -o "$RUNNER_TEMP/aeravid" gateway/aeravid.c
           python3 gateway/test_videogate.py "$RUNNER_TEMP/aeravid"
-      - name: pdfgate with the real aerapdf this release carries (its password answers, and a JPEG in the Library)
+      - name: pdfgate with the real aerapdf this release carries (its password answers, a JPEG in the Library, a 120-page manual)
         if: matrix.python == '3.12'
         run: |
           make -s -C pdf -j4 aerapdf pdftext pdfedit
           AERAPDF=pdf/aerapdf AERAPDF_FONTS=pdf/epdf/third_party/liberation/fonts \
             python -m unittest -v test_pdfgate.Gate.test_real_password_header test_pdfgate.Gate.test_real_keep \
             test_pdfgate.Gate.test_real_protected test_pdfgate.Gate.test_real_truecolour \
-            test_library.LibraryTest.test_real_picture
+            test_library.LibraryTest.test_real_picture \
+            test_realworld.PdfTest.test_a_big_pdf_through_the_real_aerapdf
         env:
           PYTHONPATH: gateway
 

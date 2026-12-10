@@ -44,6 +44,7 @@ tools/
 docs/
   SERVICES.md     the services' reference: requests, answers, refusals, limits, logs
   DOCKER.md       the Gateway in Docker: which systems, how
+  TESTING.md      how the Gateway is tested: what runs where, the real-world cases
   DEVELOPING.md   this: the source, the apps' copies, releases, tests
 docker/           the Docker image, made by aera-gateway install all under its own systemd: its Dockerfile,
                   aera-gateway-docker (/data and the compose file's settings) and its units, compose files
@@ -72,9 +73,9 @@ The `gateway` branch is `git subtree split --prefix=gateway` of `main`.
 The Gateway gets formal releases only, vX.Y, made from `main` by the Release
 workflow (Actions > Release > Run workflow, with the notes): it reads
 `VERSION` in `gateway/aera-gateway`, runs CI's tests, and tags `main`. A
-release that doesn't work is never deleted or reused: revert on `main`,
-raise `VERSION`, release the next number, and say in the bad release's
-notes that it is withdrawn and which one to use.
+release that doesn't work is fixed forward: a new release with the next
+number, with one line in its notes saying what it fixes; the old one stays
+as it is, never deleted, reverted or marked withdrawn (decided 7 Nov 2026).
 
 ## Tests
 
@@ -87,4 +88,8 @@ tests/docker.sh                on a spare computer with Docker: the image, every
 ```
 
 CI runs all four on every push, the first with Python 3.9, 3.11, 3.12 and
-3.13 (Raspberry Pi OS bullseye, bookworm and trixie, Ubuntu 24.04).
+3.13 (Raspberry Pi OS bullseye, bookworm and trixie, Ubuntu 24.04). The
+first includes `gateway/test_realworld.py`, the real-world cases (traffic of
+a real size; `AERA_REAL_SITES=1` adds real sites). Every release also runs
+on a real Raspberry Pi with a real Falcon. [TESTING.md](TESTING.md) lists
+what runs where and each real-world case.

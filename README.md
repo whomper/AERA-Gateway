@@ -80,7 +80,7 @@ gateway/    the services, the installer (aera-gateway) and their tests
 pdf/ pens/ jsc/   EPDF's converter, EWeb's pens and script compiler, built on the Gateway
 docker/     the Docker image
 tests/      real installs: systemd, the snap, Docker
-docs/       each service's protocol, Docker, developing
+docs/       each service's protocol, Docker, developing, testing
 ```
 
 ## Tests
@@ -90,9 +90,13 @@ pip install paramiko pyftpdlib pyopenssl pillow
 python3 -m unittest discover -s gateway -p 'test_*.py'
 ```
 
-`tests/systemd.sh`, `tests/snap.sh` and `tests/docker.sh` install for real
-on a spare computer; CI runs them all, on Raspberry Pi OS's Debian too, on
-every push.
+The Gateway runs on a real Raspberry Pi in daily use, with a real Atari
+Falcon, and each release goes out to it. Beside that, `tests/systemd.sh`,
+`tests/snap.sh` and `tests/docker.sh` install for real on a spare computer,
+and CI runs them all, on Raspberry Pi OS's Debian too, on every push. The
+tests use traffic of a real size as well as small fixtures: a 12 MB mail, a
+120-page manual, a news site's front page, a whole disk's backup.
+[docs/TESTING.md](docs/TESTING.md) has what runs where.
 
 ## Licence
 
