@@ -427,7 +427,9 @@ doc = m.group(1)
 assert "AERA.pages=3;" in f.sendcmd("MLST /Books/Wilhelmina.pdf"), "pdftext didn't count the pages"
 rows = []
 assert f.retrlines("SITE SEARCH 0 50 Gateway converts", rows.append).startswith("226 found 1"), rows
-assert rows[0].startswith(doc + "\t1\t3\t") and rows[0].endswith("\t/Books/Wilhelmina.pdf"), rows
+# (the sixth field, 1.90's: the snippet, the matches between STX and ETX)
+assert rows[0].startswith(doc + "\t1\t3\t") and rows[0].split("\t")[4] == "/Books/Wilhelmina.pdf", rows
+assert "\x02Gateway\x03" in rows[0].split("\t")[5], rows
 f.sendcmd("SITE VARIANT pages=mono&page_width=640&picture_width=640")
 f.putcmd("SITE PREPARE /Books/Wilhelmina.pdf")
 while True:
@@ -521,7 +523,7 @@ for _ in range(60):             # within a minute
 else:
     raise SystemExit("FAIL: a file written through the share wasn't in the Library within a minute: %r" % rows)
 doc = re.search(r"AERA\.id=(\d+)", rows[0]).group(1)
-assert any(r.endswith("\t/Shared/Dropped.pdf") for r in found), found
+assert any(r.split("\t")[4] == "/Shared/Dropped.pdf" for r in found), found
 open("/tmp/aera-share-doc", "w").write(doc)
 print("ok: written through the share, in MLSD and SITE SEARCH within a minute")
 PY
@@ -544,7 +546,7 @@ for _ in range(180):            # (found, then made a PDF in the background, its
     f.retrlines("SITE SEARCH 0 50 harbour committee", found.append)
     f.quit()
     row = next((r for r in rows if r.endswith(" Minutes.docx")), "")
-    if "AERA.kind=word;AERA.pages=1" in row and any(r.endswith("\t/Shared/Minutes.docx") for r in found):
+    if "AERA.kind=word;AERA.pages=1" in row and any(r.split("\t")[4] == "/Shared/Minutes.docx" for r in found):
         break
     time.sleep(1)
 else:
