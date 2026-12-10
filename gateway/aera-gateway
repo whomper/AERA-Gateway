@@ -748,6 +748,16 @@ class Ftp(Gateway):
                         help="also share DIR (a media library's folder, Jellyfin's say) as NAME with the PCs "
                              "and Macs at home, as the Library's share is; repeat for each; exactly these")
         ap.add_argument("--no-media", action="store_true", help="the media folders' shares off")
+        ap.add_argument("--timemachine", metavar="DIR",
+                        help="a Time Machine destination for the Macs at home, in DIR (a folder on an ext4 "
+                             "disk), behind a password (asked; from stdin in a script)")
+        ap.add_argument("--timemachine-size", type=int, metavar="GB",
+                        help="the most it may use; Time Machine removes the oldest backups to stay under it "
+                             "(default: no limit)")
+        ap.add_argument("--timemachine-password", action="store_true",
+                        help="a new password for Time Machine's share (asked; from stdin in a script)")
+        ap.add_argument("--no-timemachine", action="store_true",
+                        help="the Time Machine share off (the backups stay in DIR)")
         ap.add_argument("-v", "--verbose", action="store_true", default=None,
                         help="log every command (never the passwords)")
         ap.add_argument("--no-verbose", dest="verbose", action="store_false")
@@ -768,6 +778,11 @@ class Ftp(Gateway):
     # and videos, managed from the PCs and Macs); what is written there is
     # its folder's owner's, so the media server reads it as it reads the rest
     MEDIA_MARK = "   comment = AERA media"
+    # Time Machine for the Macs at home (decided 10 Dec 2026): a share of its
+    # own, behind a password, Samba's Apple extension (fruit) on
+    TM_MARK = "   comment = AERA Time Machine"
+    TM_SHARE = "TimeMachine"
+    TM_USER = "timemachine"             # its Samba user, and the folder's owner
     NOT_SHARED = re.compile(r"/(etc|usr|bin|sbin|lib|lib64|boot|proc|sys|dev|run|opt|var|root|tmp|snap)(/|$)")
     SMB_PORT = "445"
 
@@ -818,7 +833,26 @@ class Ftp(Gateway):
                 self.want_media = {}
             if name.lower() in (n.lower() for n in self.want_media):
                 raise Usage("--media: %s twice" % name)
+            if name.lower() == self.TM_SHARE.lower():
+                raise Usage("--media %s: that name is Time Machine's" % v)
             self.want_media[name] = d
+        self.want_tm = None                 # (None: as it is; "": off; else (folder, GB or None))
+        self.tm_password = bool(o.timemachine_password)
+        if o.no_timemachine and (o.timemachine or o.timemachine_size or o.timemachine_password):
+            raise Usage("--timemachine and --no-timemachine: one or the other")
+        if o.no_timemachine:
+            self.want_tm = ""
+        elif o.timemachine:
+            d = os.path.normpath(os.path.abspath(o.timemachine))
+            if d == "/" or self.NOT_SHARED.match(d) or re.fullmatch(r"/home(/[^/]+)?/?", d) or \
+                    any(c.isspace() for c in d):
+                raise Usage("--timemachine: a folder of its own, without spaces, not the system's nor a whole "
+                            "home folder (such as /mnt/disk/timemachine)")
+            self.want_tm = (d, o.timemachine_size)
+        elif o.timemachine_size is not None:
+            self.want_tm = ("?", o.timemachine_size)     # (the folder there is now)
+        if o.timemachine_size is not None and not 1 <= o.timemachine_size <= 1000000:
+            raise Usage("--timemachine-size: a number of GB, 1 or more")
 
     def shared(self, pi):
         """are the Gateway's shares (the Library's, the media folders') on?"""
@@ -833,6 +867,71 @@ class Ftp(Gateway):
             return {}
         return dict(re.findall(r"^\[([^\]\n]+)\]\n%s\n   path = ([^\n]+)$" % re.escape(self.MEDIA_MARK),
                                pi.read(self.SMB_CONF), re.M))
+
+    def tm_now(self, pi):
+        """(folder, GB or None) of Time Machine's share, or None"""
+        if not self.shared(pi):
+            return None
+        m = re.search(r"^\[%s\]\n%s\n   path = ([^\n]+)$" % (self.TM_SHARE, re.escape(self.TM_MARK)),
+                      pi.read(self.SMB_CONF), re.M)
+        if not m:
+            return None
+        g = re.search(r"^   fruit:time machine max size = (\d+)G$", pi.read(self.SMB_CONF)[m.end():], re.M)
+        return m.group(1), int(g.group(1)) if g else None
+
+    def tm_prepare(self, pi):
+        """Time Machine as asked: its folder checked for extended attributes
+        (ext4: Time Machine keeps its own there), its password asked"""
+        now = self.tm_now(pi)
+        want = getattr(self, "want_tm", None)
+        if want is None:
+            self.tm = now
+        elif want == "":
+            self.tm = None
+        elif want[0] == "?":
+            if not now:
+                raise Usage("--timemachine-size: Time Machine first (--timemachine DIR)")
+            self.tm = (now[0], want[1])
+        else:
+            self.tm = (want[0], want[1] if want[1] is not None else (now[1] if now and now[0] == want[0] else None))
+        self.tm_pw = None
+        if getattr(self, "tm_password", False) and not self.tm:
+            raise Usage("--timemachine-password: Time Machine first (--timemachine DIR)")
+        if not self.tm:
+            return
+        d = self.tm[0]
+        pi.makedirs(d)
+        probe = pi.path(d + "/.aera-xattr-test")
+        try:
+            with open(probe, "w"):
+                pass
+            os.setxattr(probe, "user.aera", b"1")
+            ok = True
+        except OSError:
+            ok = False
+        finally:
+            try:
+                os.remove(probe)
+            except OSError:
+                pass
+        if not ok:
+            raise Failed("%s can't keep extended attributes, which Time Machine's backups need: the folder must "
+                         "be on a Linux file system (ext4), not FAT, exFAT or APFS. Format the disk as ext4, or "
+                         "give another folder." % d)
+        # (asked when turned on, or when asked for; an update never asks)
+        new = want not in (None, "") and want[0] != "?" and (
+            now is None or not pi.ok("pdbedit", "-L", "-u", self.TM_USER))
+        if new or getattr(self, "tm_password", False):
+            if pi.tty():
+                pw = pi.ask("A password for Time Machine's share, user %s (input hidden): " % self.TM_USER,
+                            secret=True)
+                if pw and pw != pi.ask("The same again: ", secret=True):
+                    raise Failed("The two passwords differ: nothing was changed.")
+            else:
+                pw = pi.stdin_line()
+            if len(pw) < 8:
+                raise Failed("Time Machine's password needs 8 characters or more: nothing was changed.")
+            self.tm_pw = pw
 
     def prepare(self, pi, ns):
         """the Library: aerapdf and its two built (pdf), its password
@@ -851,12 +950,17 @@ class Ftp(Gateway):
                 raise Failed("--media %s=%s: the folder is root's; share a folder of a user's (its files are "
                              "written as its owner)." % (name, d))
             self.media_owner[name] = (user, group)
-        if (self.share or self.media) and not pi.which("smbd"):
+        self.tm_prepare(pi)
+        if (self.share or self.media or self.tm) and not pi.which("smbd"):
             heading("Installing Samba, for the shares")
             pi.run("apt-get", "update", "-qq")
             pi.run("apt-get", "install", "-y", "-qq", "samba")
             pi.write(self.SMB_OURS, "Samba was installed for the Gateway's shares: --no-share and --no-media "
                                     "stop it.\n")
+        if self.tm and not glob.glob(pi.path("/usr/lib/*/samba/vfs/fruit.so")) and \
+                not pi.exists("/usr/lib/samba/vfs/fruit.so"):
+            # (Samba's Apple extension, which Time Machine needs: part of Samba, its own package on Debian)
+            pi.run("apt-get", "install", "-y", "-qq", "samba-vfs-modules")
         if not ns.library:
             return
         missing = [f for f in Pdf.PROGRAMS if not pi.exists("%s/%s" % (Pdf.PDF_DIR, f))]
@@ -903,7 +1007,7 @@ class Ftp(Gateway):
     def samba(self, pi, library):
         """the shares as asked: the Library's (library: its folder), the
         media folders'; none, Samba as it was"""
-        if library or self.media:
+        if library or self.media or getattr(self, "tm", None):
             self.share_on(pi, library)
         else:
             self.share_off(pi)
@@ -924,6 +1028,8 @@ class Ftp(Gateway):
             pi.run("chown", "-R", "%s:%s" % (u, u), pi.path(folder))
             pi.run("chmod", "-R", "u+rwX,g+rwX", pi.path(folder))
             pi.run("find", pi.path(folder), "-type", "d", "-exec", "chmod", "g+s", "{}", "+")
+        if getattr(self, "tm", None):
+            self.tm_on(pi)
         old = pi.read(self.SMB_CONF)
         if old is not None and not old.startswith(self.SMB_MARK) and not pi.exists(self.SMB_BEFORE):
             pi.write(self.SMB_BEFORE, old)
@@ -935,6 +1041,20 @@ class Ftp(Gateway):
         pi.run("systemctl", "disable", "--now", "nmbd.service", check=False, out="hide", errors=False)
         pi.run("systemctl", "enable", "smbd.service", out="hide")
         pi.run("systemctl", "restart", "smbd.service")
+
+    def tm_on(self, pi):
+        """Time Machine's folder and its user: the folder theirs alone, the
+        password (when one was given) into Samba's own store"""
+        u, d = self.TM_USER, self.tm[0]
+        if not pi.ok("id", u):
+            pi.run("useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell",
+                   "/usr/sbin/nologin", u)
+        pi.makedirs(d)
+        pi.run("chown", "%s:%s" % (u, u), pi.path(d))
+        pi.run("chmod", "700", pi.path(d))
+        if self.tm_pw:
+            pi.run("smbpasswd", "-a", "-s", u, input="%s\n%s\n" % (self.tm_pw, self.tm_pw), out="hide")
+            pi.run("smbpasswd", "-e", u, out="hide")
 
     def share_off(self, pi):
         """the share taken off (Samba's own settings back, if it had any);
@@ -996,7 +1116,46 @@ class Ftp(Gateway):
             "   # (who connected, never which files)",
             "   log level = 0",
             "   max log size = 1000",
-            ""] + (self.library_section(folder) if folder else []) + self.media_sections())
+            ""] + self.tm_globals() + (self.library_section(folder) if folder else []) + self.media_sections() +
+            self.tm_section())
+
+    def tm_globals(self):
+        """Samba's Apple extension for every share while Time Machine's is on:
+        a Mac asks for it once, on the first share it opens"""
+        if not getattr(self, "tm", None):
+            return []
+        return [
+            "   # Time Machine (decided 10 Dec 2026): Samba's Apple extension, which a Mac asks",
+            "   # for on the first share it opens",
+            "   vfs objects = catia fruit streams_xattr",
+            "   fruit:metadata = stream",
+            "   fruit:model = MacSamba",
+            "   fruit:posix_rename = yes",
+            "   fruit:veto_appledouble = no",
+            "   fruit:nfs_aces = no",
+            "   fruit:wipe_intentionally_left_blank_rfork = yes",
+            "   fruit:delete_empty_adfiles = yes",
+            ""]
+
+    def tm_section(self):
+        if not getattr(self, "tm", None):
+            return []
+        d, gb = self.tm
+        return [
+            "[%s]" % self.TM_SHARE,
+            self.TM_MARK,
+            "   path = %s" % d,
+            "   valid users = %s" % self.TM_USER,
+            "   guest ok = no",
+            "   read only = no",
+            "   force user = %s" % self.TM_USER,
+            "   create mask = 0600",
+            "   directory mask = 0700",
+            "   fruit:time machine = yes"] + (
+            ["   fruit:time machine max size = %dG" % gb] if gb else []) + [
+            "   follow symlinks = no",
+            "   wide links = no",
+            ""]
 
     def media_sections(self):
         out = []
@@ -1060,7 +1219,7 @@ class Ftp(Gateway):
         return [str(ns.port), (ns.pasv_ports or self.PASV).replace("-", ":")]
 
     def started(self, pi, ns):
-        if getattr(self, "share", False) or getattr(self, "media", None):
+        if getattr(self, "share", False) or getattr(self, "media", None) or getattr(self, "tm", None):
             # (the share is for the PCs and Macs at home, not the Atari: the home network, not --allow)
             firewall(pi, [self.SMB_PORT], None)
 
@@ -1089,7 +1248,14 @@ class Ftp(Gateway):
               % (ip, ip)] if getattr(self, "share", False) else []) +
             (["", "Shared with the PCs and Macs at home, without a password, as the Library is:"] +
              ["   %s (%s): \\\\%s\\%s or smb://%s/%s" % (n, d, ip, n, ip, n.replace(" ", "%20"))
-              for n, d in sorted(getattr(self, "media", {}).items())] if getattr(self, "media", None) else []))
+              for n, d in sorted(getattr(self, "media", {}).items())] if getattr(self, "media", None) else []) +
+            (["", "Time Machine's share is on, in %s%s." % (self.tm[0], ", up to %d GB" % self.tm[1] if self.tm[1]
+                                                              else " (no limit: it may fill the disk; "
+                                                                   "--timemachine-size GB sets one)"),
+              "On each Mac: Finder > Go > Connect to Server, smb://%s/%s, user %s and the password;"
+              % (ip, self.TM_SHARE, self.TM_USER),
+              "then System Settings > General > Time Machine > Add Backup Disk, and choose %s." % self.TM_SHARE]
+             if getattr(self, "tm", None) else []))
 
 
 class Web(Gateway):

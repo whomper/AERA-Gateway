@@ -821,6 +821,80 @@ class DavFtpTest(Base):
         self.assertEqual(self.pi.read("/etc/samba/smb.conf"), "[global]\n   workgroup = MINE\n")
         self.assertIn(("systemctl", "disable", "--now", "smbd.service"), self.pi.cmds)
 
+    def test_ftp_timemachine(self):
+        """--timemachine DIR (decided 10 Dec 2026): a Time Machine share for the
+        Macs at home, behind a password (the user timemachine), Samba's Apple
+        extension on; the folder theirs alone, on a disk with extended
+        attributes; a size limit if given; an update keeps it and asks
+        nothing; --no-timemachine takes it off and keeps the backups"""
+        self.pi.ufw = True
+        for bad in (["--timemachine", "/home/pat"], ["--timemachine", "/etc/tm"], ["--timemachine", "/mnt/my disk"],
+                    ["--timemachine", "/mnt/tm", "--no-timemachine"], ["--timemachine", "/mnt/tm",
+                                                                     "--timemachine-size", "0"],
+                    ["--media", "TimeMachine=/srv/x"]):
+            self.assertEqual(self.run_ag("install", "ftp", *bad), 2, bad)
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine-size", "500"), 2)     # (no share yet)
+        self.pi.stdin = ["short"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/mnt/disk/tm"), 1)
+        self.assertIn("8 characters", self.err)
+        self.assertIsNone(self.pi.read("/etc/samba/smb.conf"))
+        self.pi.stdin = ["tea at four"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/mnt/disk/tm", "--timemachine-size", "500"),
+                         0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        tm = conf[conf.index("[TimeMachine]"):]
+        for line in ("comment = AERA Time Machine", "path = /mnt/disk/tm", "valid users = timemachine",
+                     "guest ok = no", "read only = no", "fruit:time machine = yes",
+                     "fruit:time machine max size = 500G", "wide links = no"):
+            self.assertIn(line, tm)
+        for line in ("vfs objects = catia fruit streams_xattr", "fruit:metadata = stream", "hosts deny = ALL",
+                     "server min protocol = SMB2"):
+            self.assertIn(line, conf)
+        self.assertIn(("smbpasswd", "-a", "-s", "timemachine"), [c[:4] for c in self.pi.cmds])
+        self.assertIn(("chown", "timemachine:timemachine", self.pi.path("/mnt/disk/tm")), self.pi.cmds)
+        self.assertIn(("chmod", "700", self.pi.path("/mnt/disk/tm")), self.pi.cmds)
+        self.assertIn(("192.168.0.0/16", "445"), self.pi.rules)
+        self.assertIn("smb://192.168.1.50/TimeMachine", self.out)
+        self.assertIn("up to 500 GB", self.out)
+        self.assertNotIn("tea at four", self.out + self.err)
+        self.assertEqual(os.listdir(self.pi.path("/mnt/disk/tm")), [])        # (the probe gone)
+        # an update keeps it, asks for nothing, the size kept
+        self.pi.cmds.clear()
+        self.pi.stdin = []
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertIn("fruit:time machine max size = 500G", self.pi.read("/etc/samba/smb.conf"))
+        self.assertFalse([c for c in self.pi.cmds if c[0] == "smbpasswd"])
+        # another size; a new password only when asked for
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine-size", "800"), 0, self.err)
+        self.assertIn("max size = 800G", self.pi.read("/etc/samba/smb.conf"))
+        self.pi.stdin = ["a new password"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine-password"), 0, self.err)
+        self.assertIn(("smbpasswd", "-a", "-s", "timemachine"), [c[:4] for c in self.pi.cmds])
+        # beside the media shares
+        self.pi.makedirs("/home/pat/Music")
+        self.assertEqual(self.run_ag("install", "ftp", "--media", "Music=/home/pat/Music"), 0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertIn("[Music]", conf)
+        self.assertIn("[TimeMachine]", conf)
+        # off: the share gone, the backups kept
+        self.pi.write("/mnt/disk/tm/Mac.sparsebundle/Info.plist", "x")
+        self.assertEqual(self.run_ag("install", "ftp", "--no-timemachine"), 0, self.err)
+        conf = self.pi.read("/etc/samba/smb.conf")
+        self.assertNotIn("TimeMachine", conf)
+        self.assertNotIn("fruit", conf)
+        self.assertIn("[Music]", conf)
+        self.assertTrue(self.pi.exists("/mnt/disk/tm/Mac.sparsebundle/Info.plist"))
+
+    def test_ftp_timemachine_needs_xattrs(self):
+        """a disk without extended attributes (FAT, exFAT, APFS) refused
+        before anything changes, saying ext4"""
+        self.pi.stdin = ["tea at four"]
+        with unittest.mock.patch.object(ag.os, "setxattr", side_effect=OSError(95, "Operation not supported")):
+            self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/media/usb/tm"), 1)
+        self.assertIn("ext4", self.err)
+        self.assertIsNone(self.pi.read("/etc/samba/smb.conf"))
+        self.assertEqual(os.listdir(self.pi.path("/media/usb/tm")), [])
+
     def test_ftp_fresh_and_firewall(self):
         self.pi.ufw = True
         self.assertEqual(self.run_ag("install", "ftp", "--allow", "192.168.1.60"), 0, self.err)

@@ -292,6 +292,18 @@ The same rules apply: no password, the home network only. What you copy
 in is the folder owner's, so the media server sees it as the rest.
 `--no-media` takes them off.
 
+**Time Machine for the Macs at home** (decided 10 Dec 2026):
+
+```
+sudo aera-gateway install ftp --timemachine /mnt/disk/timemachine --timemachine-size 500
+```
+
+- It makes the Gateway a backup disk for every Mac at home, behind a password (asked; the user is `timemachine`).
+- The folder must be on an ext4 disk, because Time Machine keeps extended attributes. FAT, exFAT and APFS are refused.
+- `--timemachine-size GB` is the most it may use: Time Machine removes the oldest backups to stay under it. Without it, the backups may fill the disk.
+- On each Mac, once: Finder > Go > Connect to Server, `smb://GATEWAY_IP/TimeMachine`, user `timemachine` and the password. Then System Settings > General > Time Machine > Add Backup Disk, and choose TimeMachine.
+- `--timemachine-password` sets a new password. `--no-timemachine` takes the share off and keeps the backups.
+
 ## web: EWeb's gateway
 
 ```

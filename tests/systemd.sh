@@ -604,6 +604,33 @@ smbclient //127.0.0.1/Library -N -m SMB3 -c "ls" > /dev/null 2>&1 && fail "the L
 [ "$(stat -c '%U' "/home/aeramedia/My Music")" = aeramedia ] || fail "the media folder's owner changed"
 userdel -r aeramedia 2>/dev/null || true
 ok "a media folder shared, written as its owner, readable by its media server"
+# Time Machine's share (decided 10 Dec 2026): behind a password, Samba's Apple extension on,
+# the folder theirs alone; a guest refused; an update asks nothing and keeps it
+mkdir -p /srv/aera-tm
+echo "tea at four" | "$GW/aera-gateway" install ftp --timemachine /srv/aera-tm --timemachine-size 10 \
+  > "$W/tm.out" 2>&1 || { cat "$W/tm.out"; fail "install ftp --timemachine"; }
+grepq "smb://.*/TimeMachine" "$W/tm.out" || { cat "$W/tm.out"; fail "no address for Time Machine's share"; }
+! grepq "tea at four" "$W/tm.out" || fail "the password is in the install's output"
+systemctl is-active --quiet smbd || fail "smbd isn't running for Time Machine"
+testparm -s 2>/dev/null | grepq -i "fruit:time machine = yes" || { testparm -s 2>/dev/null | tail -20; fail "Time Machine isn't on in Samba"; }
+testparm -s 2>/dev/null | grepq "fruit:time machine max size = 10G" || fail "no size limit in Samba"
+echo "a backup" > "$W/backup.bin"
+smbclient //127.0.0.1/TimeMachine -U "timemachine%tea at four" -m SMB3 -c "put $W/backup.bin backup.bin" \
+  > /dev/null 2>&1 || fail "couldn't write to Time Machine's share with its password"
+[ "$(stat -c '%U' /srv/aera-tm/backup.bin)" = timemachine ] || fail "the backup isn't timemachine's"
+[ "$(stat -c '%U %a' /srv/aera-tm)" = "timemachine 700" ] || fail "the Time Machine folder isn't theirs alone"
+smbclient //127.0.0.1/TimeMachine -N -m SMB3 -c "ls" > /dev/null 2>&1 && fail "a guest opened Time Machine's share"
+smbclient //127.0.0.1/TimeMachine -U "timemachine%wrong one" -m SMB3 -c "ls" > /dev/null 2>&1 && \
+  fail "a wrong password opened Time Machine's share"
+"$GW/aera-gateway" update < /dev/null > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with Time Machine"; }
+grepq "^\[TimeMachine\]" /etc/samba/smb.conf || fail "an update took Time Machine's share off"
+smbclient //127.0.0.1/TimeMachine -U "timemachine%tea at four" -m SMB3 -c "ls" > /dev/null 2>&1 \
+  || fail "the password lost after an update"
+"$GW/aera-gateway" install ftp --no-timemachine > /dev/null
+! grepq "TimeMachine" /etc/samba/smb.conf 2>/dev/null || fail "--no-timemachine left the share"
+[ -e /srv/aera-tm/backup.bin ] || fail "--no-timemachine took the backups"
+rm -rf /srv/aera-tm
+ok "Time Machine's share: its password, Samba's Apple extension, a guest refused, kept by an update"
 "$GW/aera-gateway" install ftp --no-library > /dev/null
 [ ! -e /etc/aera-gateway/library-password ] || fail "--no-library left the password"
 [ -e /srv/library/.aera ] || fail "--no-library took the documents"

@@ -407,6 +407,13 @@ sudo aera-gateway install ftp --no-library
   ```
   sudo aera-gateway install ftp --media Music=/home/USER/Music --media Video=/home/USER/Video
   ```
+- **Time Machine** (`--timemachine DIR [--timemachine-size GB]`, decided 10 Dec 2026): a share named `TimeMachine` in the same Samba, for the Macs at home.
+  - Unlike the other shares, it is behind a password: the Samba user `timemachine`, whose password is asked when it is turned on, or with `--timemachine-password`. Guests are refused.
+  - The folder is the `timemachine` user's alone (0700). It must take extended attributes (ext4); a disk that doesn't is refused before anything changes.
+  - While it is on, Samba's Apple extension is on for every share, because a Mac asks for it on the first share it opens: `vfs objects = catia fruit streams_xattr` and `fruit:metadata = stream` in `[global]`, and `fruit:time machine = yes` on the share.
+  - `--timemachine-size` gives `fruit:time machine max size`.
+  - An update keeps it and asks nothing. `--no-timemachine` takes the share off and keeps the backups.
+  - Samba's Apple extension comes with `samba-vfs-modules`, which is installed with Samba where it is missing.
 - **The folder** is a folder of the Gateway's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
   the install makes it eftpgate's. Files and folders copied in by other
