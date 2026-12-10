@@ -2683,7 +2683,7 @@ class SessionFiles(unittest.TestCase):
         out = self.run_events([{"id": "u2", "type": "user", "message": {"content": text}}])
         self.assertEqual(self.files(out[0][1]), ["Attached LOOP.LST", "Attached GAME.PRG"])
         a, b = self.ids(out[0][1])
-        self.assertEqual(self.be.chat_file(a), ("LOOP.LST", "FOR i=1 TO 9\nNEXT i"))
+        self.assertEqual(self.be.chat_file(a), ("LOOP.LST", "FOR i=1 TO 9\nNEXT i\n"))
         self.assertEqual(self.be.chat_file(b), ("GAME.PRG", prog))
         self.assertIn("FOR i=1 TO 9", out[0][1])                # (the text shown as before)
 
@@ -2699,8 +2699,8 @@ class SessionFiles(unittest.TestCase):
         out = self.run_events([{"id": "u5", "type": "user", "message": {"content": text}}])
         self.assertEqual(self.files(out[0][1]), ["Attached My notes.md", "Attached LOOP.LST"])
         a, b = self.ids(out[0][1])
-        self.assertEqual(self.be.chat_file(a)[1], md.replace("\r\n", "\n").rstrip("\n"))
-        self.assertEqual(self.be.chat_file(b)[1], "NEXT i")
+        self.assertEqual(self.be.chat_file(a)[1], md.replace("\r\n", "\n"))
+        self.assertEqual(self.be.chat_file(b)[1], "NEXT i\n")
 
     def test_text_counted_in_the_64_mb(self):
         self.be.DATA_MAX = 1000

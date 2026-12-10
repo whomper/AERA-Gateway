@@ -525,7 +525,10 @@ def _session_files(file_line, key, content, text):
         if not ends:
             continue
         out.append(file_line("Attached " + m.group("name"), "%s:t%d" % (key, m.start()),
-                             name=m.group("name"), text=text[m.end():max(m.end(), ends[-1].start())]))
+                             name=m.group("name"),
+                             # (as_text dropped the last line end: given back, as some
+                             # Atari tools, GFA BASIC's loader among them, want one)
+                             text=text[m.end():max(m.end(), ends[-1].start())] + "\n"))
     for m in _AS_B64.finditer(text or ""):
         try:
             data = base64.b64decode(m.group("b64"), validate=False)
