@@ -109,7 +109,11 @@ class Pi:
         except OSError:
             r = subprocess.CompletedProcess(cmd, 127, "" if out == "keep" else None, None)
         if check and r.returncode:
-            raise Failed("%s failed" % " ".join(cmd))
+            # what went wrong, in a word: a program that isn't there (a venv
+            # left without its pip) read as a bare "failed" (a Pi whose Python
+            # was damaged, 6 Dec 2026)
+            raise Failed("%s failed (%s)" % (" ".join(cmd), "not found" if r.returncode == 127
+                                             else "exit status %d" % r.returncode))
         return r
 
     def ok(self, *cmd):
@@ -2986,7 +2990,10 @@ CLAUDE_SESSION_KEY=
 
         heading("Setting up Python packages (this can take a few minutes on a Pi)")
         venv = pi.path(self.PREFIX + "/venv")
-        if not os.access(venv + "/bin/python", os.X_OK):
+        if not (os.access(venv + "/bin/python", os.X_OK) and os.access(venv + "/bin/pip", os.X_OK)):
+            # none yet, or one left half-built (its pip never came: ensurepip
+            # failed on a damaged Python, 6 Dec 2026): made afresh
+            pi.rmtree(self.PREFIX + "/venv")
             pi.run("python3", "-m", "venv", venv)
         pi.run(venv + "/bin/pip", "install", "-q", "--upgrade", "pip")
         pi.run(venv + "/bin/pip", "install", "-q", "requests", "anthropic")

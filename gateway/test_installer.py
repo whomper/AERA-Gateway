@@ -161,7 +161,7 @@ class FakePi(ag.Pi):
                     f.write("-----BEGIN %s-----\n" % what)
         elif c[:3] == ["python3", "-m", "venv"]:
             os.makedirs(os.path.join(c[3], "bin"), exist_ok=True)
-            for py in ("python", "python3"):
+            for py in ("python", "python3", "pip"):
                 with open(os.path.join(c[3], "bin", py), "w"):
                     pass
                 os.chmod(os.path.join(c[3], "bin", py), 0o755)
@@ -1720,6 +1720,28 @@ class ClaudeTest(Base):
                       self.pi.read(self.conf))
         self.assertIn("CLAUDE_SESSION_KEY=sk-old\n", self.pi.read(self.conf))
         self.assertEqual(self.pi.read("/opt/claude-st/bridge/claude_bridge.py"), "# claude_bridge.py\n")
+
+    def test_a_venv_without_its_pip_is_made_afresh(self):
+        """a venv left half-built (ensurepip failed on a damaged Python, so
+        no pip) is made again by the next install; a whole one is kept"""
+        argv = ("install", "claude", "--from", self.src, "--network", "--atari", "192.168.1.60")
+        venvs = lambda: len([c for c in self.pi.cmds if c[:3] == ("python3", "-m", "venv")])
+        self.assertEqual(self.run_ag(*argv), 0, self.err)
+        self.assertEqual(venvs(), 1)
+        self.assertEqual(self.run_ag(*argv), 0, self.err)
+        self.assertEqual(venvs(), 1)            # whole: kept
+        self.pi.remove("/opt/claude-st/venv/bin/pip")
+        self.assertEqual(self.run_ag(*argv), 0, self.err)
+        self.assertEqual(venvs(), 2)            # no pip: made afresh
+        self.assertTrue(self.pi.exists("/opt/claude-st/venv/bin/pip"))
+
+    def test_a_missing_program_says_so(self):
+        with self.assertRaises(ag.Failed) as e:
+            ag.Pi().run("/no/such/venv/bin/pip", "install", "-q", "pip", out="hide")
+        self.assertIn("/no/such/venv/bin/pip install -q pip failed (not found)", str(e.exception))
+        with self.assertRaises(ag.Failed) as e:
+            ag.Pi().run("false", out="hide")
+        self.assertIn("false failed (exit status 1)", str(e.exception))
 
     def test_serial_refused(self):
         for argv in (["--serial", "/dev/ttyUSB0"], ["--port", "auto"], ["--baud", "9600"]):
