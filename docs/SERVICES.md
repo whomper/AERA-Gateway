@@ -414,6 +414,7 @@ sudo aera-gateway install ftp --no-library
   - `--timemachine-size` gives `fruit:time machine max size`.
   - An update keeps it and asks nothing. `--no-timemachine` takes the share off and keeps the backups.
   - Samba's Apple extension comes with `samba-vfs-modules`, which is installed with Samba where it is missing.
+  - Bonjour (decided 10 Dec 2026): avahi-daemon is installed with it and announces Time Machine's share alone, from `/etc/avahi/services/aera-timemachine.service` (`_smb._tcp` and `_adisk._tcp`, `dk0=adVN=TimeMachine`). Samba's own announcements are off (`multicast dns register = no`). `--no-timemachine` removes the file, and stops avahi-daemon if it came for this.
 - **The folder** is a folder of the Gateway's own, outside `/home` and the
   system's. eftpgate may write there and nowhere else (`ReadWritePaths`);
   the install makes it eftpgate's. Files and folders copied in by other

@@ -855,7 +855,18 @@ class DavFtpTest(Base):
         self.assertIn(("chmod", "700", self.pi.path("/mnt/disk/tm")), self.pi.cmds)
         self.assertIn(("192.168.0.0/16", "445"), self.pi.rules)
         self.assertIn("smb://192.168.1.50/TimeMachine", self.out)
+        self.assertIn("Add Backup Disk, and choose TimeMachine", self.out)
         self.assertIn("up to 500 GB", self.out)
+        self.assertNotIn("free space less 10%", self.out)
+        # Bonjour (decided 10 Dec 2026): avahi-daemon, Time Machine's share alone, Samba's own off
+        self.assertIn(("apt-get", "install", "-y", "-qq", "avahi-daemon"), self.pi.cmds)
+        svc = self.pi.read("/etc/avahi/services/aera-timemachine.service")
+        for want in ("<type>_smb._tcp</type>", "<port>445</port>", "<type>_adisk._tcp</type>",
+                     "dk0=adVN=TimeMachine,adVF=0x82", "sys=waMa=0,adVF=0x100"):
+            self.assertIn(want, svc)
+        self.assertNotIn("Library", svc)
+        self.assertIn("multicast dns register = no", self.pi.read("/etc/samba/smb.conf"))
+        self.assertIn(("systemctl", "restart", "avahi-daemon.service"), self.pi.cmds)
         self.assertNotIn("tea at four", self.out + self.err)
         self.assertEqual(os.listdir(self.pi.path("/mnt/disk/tm")), [])        # (the probe gone)
         # an update keeps it, asks for nothing, the size kept
@@ -884,6 +895,14 @@ class DavFtpTest(Base):
         self.assertNotIn("fruit", conf)
         self.assertIn("[Music]", conf)
         self.assertTrue(self.pi.exists("/mnt/disk/tm/Mac.sparsebundle/Info.plist"))
+        self.assertFalse(self.pi.exists("/etc/avahi/services/aera-timemachine.service"))
+        self.assertIn(("systemctl", "disable", "--now", "avahi-daemon.service", "avahi-daemon.socket"), self.pi.cmds)
+        # without a size: none, and the install suggests one (the disk's free space less 10%)
+        self.pi.stdin = ["tea at four"]
+        self.assertEqual(self.run_ag("install", "ftp", "--timemachine", "/mnt/disk/tm"), 0, self.err)
+        self.assertNotIn("max size", self.pi.read("/etc/samba/smb.conf"))
+        self.assertIn("with no limit: it may fill the disk", self.out)
+        self.assertRegex(self.out, r"free space less 10%:\n   sudo \S+ install ftp --timemachine-size \d+")
 
     def test_ftp_timemachine_needs_xattrs(self):
         """a disk without extended attributes (FAT, exFAT, APFS) refused

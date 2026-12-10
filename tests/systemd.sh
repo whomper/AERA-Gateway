@@ -612,6 +612,8 @@ echo "tea at four" | "$GW/aera-gateway" install ftp --timemachine /srv/aera-tm -
 grepq "smb://.*/TimeMachine" "$W/tm.out" || { cat "$W/tm.out"; fail "no address for Time Machine's share"; }
 ! grepq "tea at four" "$W/tm.out" || fail "the password is in the install's output"
 systemctl is-active --quiet smbd || fail "smbd isn't running for Time Machine"
+systemctl is-active --quiet avahi-daemon || fail "avahi-daemon isn't running for Time Machine's Bonjour"
+grepq "_adisk._tcp" /etc/avahi/services/aera-timemachine.service || fail "Time Machine isn't announced by Bonjour"
 testparm -s 2>/dev/null | grepq -i "fruit:time machine = yes" || { testparm -s 2>/dev/null | tail -20; fail "Time Machine isn't on in Samba"; }
 testparm -s 2>/dev/null | grepq "fruit:time machine max size = 10G" || fail "no size limit in Samba"
 echo "a backup" > "$W/backup.bin"
@@ -629,6 +631,7 @@ smbclient //127.0.0.1/TimeMachine -U "timemachine%tea at four" -m SMB3 -c "ls" >
 "$GW/aera-gateway" install ftp --no-timemachine > /dev/null
 ! grepq "TimeMachine" /etc/samba/smb.conf 2>/dev/null || fail "--no-timemachine left the share"
 [ -e /srv/aera-tm/backup.bin ] || fail "--no-timemachine took the backups"
+[ ! -e /etc/avahi/services/aera-timemachine.service ] || fail "--no-timemachine left Bonjour's announcement"
 rm -rf /srv/aera-tm
 ok "Time Machine's share: its password, Samba's Apple extension, a guest refused, kept by an update"
 "$GW/aera-gateway" install ftp --no-library > /dev/null

@@ -783,6 +783,10 @@ class Ftp(Gateway):
     TM_MARK = "   comment = AERA Time Machine"
     TM_SHARE = "TimeMachine"
     TM_USER = "timemachine"             # its Samba user, and the folder's owner
+    # Bonjour, so that the Macs find it by themselves (decided 10 Dec 2026:
+    # avahi-daemon, announcing Time Machine's share alone, Samba's own off)
+    AVAHI_SERVICE = "/etc/avahi/services/aera-timemachine.service"
+    AVAHI_OURS = "/etc/avahi/.installed-by-aera-gateway"
     NOT_SHARED = re.compile(r"/(etc|usr|bin|sbin|lib|lib64|boot|proc|sys|dev|run|opt|var|root|tmp|snap)(/|$)")
     SMB_PORT = "445"
 
@@ -914,6 +918,10 @@ class Ftp(Gateway):
                 os.remove(probe)
             except OSError:
                 pass
+        try:
+            self.tm_suggest = int(shutil.disk_usage(pi.path(d)).free * 0.9) >> 30
+        except OSError:
+            self.tm_suggest = 0
         if not ok:
             raise Failed("%s can't keep extended attributes, which Time Machine's backups need: the folder must "
                          "be on a Linux file system (ext4), not FAT, exFAT or APFS. Format the disk as ext4, or "
@@ -957,6 +965,11 @@ class Ftp(Gateway):
             pi.run("apt-get", "install", "-y", "-qq", "samba")
             pi.write(self.SMB_OURS, "Samba was installed for the Gateway's shares: --no-share and --no-media "
                                     "stop it.\n")
+        if self.tm and not pi.which("avahi-daemon"):
+            heading("Installing avahi-daemon, so that the Macs find Time Machine's share by themselves")
+            pi.run("apt-get", "install", "-y", "-qq", "avahi-daemon")
+            pi.write(self.AVAHI_OURS, "avahi-daemon was installed for Time Machine's share: --no-timemachine "
+                                      "stops it.\n")
         if self.tm and not glob.glob(pi.path("/usr/lib/*/samba/vfs/fruit.so")) and \
                 not pi.exists("/usr/lib/samba/vfs/fruit.so"):
             # (Samba's Apple extension, which Time Machine needs: part of Samba, its own package on Debian)
@@ -1030,6 +1043,8 @@ class Ftp(Gateway):
             pi.run("find", pi.path(folder), "-type", "d", "-exec", "chmod", "g+s", "{}", "+")
         if getattr(self, "tm", None):
             self.tm_on(pi)
+        else:
+            self.tm_off(pi)
         old = pi.read(self.SMB_CONF)
         if old is not None and not old.startswith(self.SMB_MARK) and not pi.exists(self.SMB_BEFORE):
             pi.write(self.SMB_BEFORE, old)
@@ -1052,13 +1067,51 @@ class Ftp(Gateway):
         pi.makedirs(d)
         pi.run("chown", "%s:%s" % (u, u), pi.path(d))
         pi.run("chmod", "700", pi.path(d))
+        pi.makedirs(os.path.dirname(self.AVAHI_SERVICE))
+        pi.write(self.AVAHI_SERVICE, self.avahi_service())
+        pi.run("systemctl", "enable", "avahi-daemon.service", check=False, out="hide", errors=False)
+        pi.run("systemctl", "restart", "avahi-daemon.service", check=False, out="hide", errors=False)
         if self.tm_pw:
             pi.run("smbpasswd", "-a", "-s", u, input="%s\n%s\n" % (self.tm_pw, self.tm_pw), out="hide")
             pi.run("smbpasswd", "-e", u, out="hide")
 
+    def avahi_service(self):
+        """Time Machine's share alone, for Bonjour: the Gateway's SMB and its
+        backup disk (Samba's own announcements off)"""
+        return "\n".join([
+            '<?xml version="1.0" standalone="no"?>',
+            '<!DOCTYPE service-group SYSTEM "avahi-service.dtd">',
+            "<!-- Written by aera-gateway install ftp --timemachine (decided 10 Dec 2026). -->",
+            "<service-group>",
+            '  <name replace-wildcards="yes">%h</name>',
+            "  <service>",
+            "    <type>_smb._tcp</type>",
+            "    <port>%s</port>" % self.SMB_PORT,
+            "  </service>",
+            "  <service>",
+            "    <type>_adisk._tcp</type>",
+            "    <port>9</port>",
+            "    <txt-record>sys=waMa=0,adVF=0x100</txt-record>",
+            "    <txt-record>dk0=adVN=%s,adVF=0x82</txt-record>" % self.TM_SHARE,
+            "  </service>",
+            "</service-group>",
+            ""])
+
+    def tm_off(self, pi):
+        """Bonjour's announcement gone; avahi-daemon off if it came for it"""
+        if pi.exists(self.AVAHI_SERVICE):
+            pi.remove(self.AVAHI_SERVICE)
+            if pi.exists(self.AVAHI_OURS):
+                pi.run("systemctl", "disable", "--now", "avahi-daemon.service", "avahi-daemon.socket",
+                       check=False, out="hide", errors=False)
+            else:
+                pi.run("systemctl", "reload-or-restart", "avahi-daemon.service", check=False, out="hide",
+                       errors=False)
+
     def share_off(self, pi):
         """the share taken off (Samba's own settings back, if it had any);
         the folder and the share's user stay"""
+        self.tm_off(pi)
         if not self.shared(pi):
             return
         if pi.exists(self.SMB_BEFORE):
@@ -1106,6 +1159,8 @@ class Ftp(Gateway):
             "   server min protocol = SMB2",
             "   smb ports = %s" % self.SMB_PORT,
             "   disable netbios = yes",
+            "   # (Bonjour: Time Machine's share alone, through avahi's own file, not Samba's)",
+            "   multicast dns register = no",
             "   map to guest = Bad User",
             "   guest account = %s" % self.SHARE_USER,
             "   # no other share: no home folders, no printers",
@@ -1250,11 +1305,14 @@ class Ftp(Gateway):
              ["   %s (%s): \\\\%s\\%s or smb://%s/%s" % (n, d, ip, n, ip, n.replace(" ", "%20"))
               for n, d in sorted(getattr(self, "media", {}).items())] if getattr(self, "media", None) else []) +
             (["", "Time Machine's share is on, in %s%s." % (self.tm[0], ", up to %d GB" % self.tm[1] if self.tm[1]
-                                                              else " (no limit: it may fill the disk; "
-                                                                   "--timemachine-size GB sets one)"),
-              "On each Mac: Finder > Go > Connect to Server, smb://%s/%s, user %s and the password;"
-              % (ip, self.TM_SHARE, self.TM_USER),
-              "then System Settings > General > Time Machine > Add Backup Disk, and choose %s." % self.TM_SHARE]
+                                                              else ", with no limit: it may fill the disk"),
+              "On each Mac: System Settings > General > Time Machine > Add Backup Disk, and choose %s"
+              % self.TM_SHARE,
+              "(user %s and the password). If it isn't in the list: Finder > Go > Connect to Server," % self.TM_USER,
+              "smb://%s/%s, then Add Backup Disk again." % (ip, self.TM_SHARE)] +
+             (["", "To set a limit, such as the disk's free space less 10%:",
+               "   sudo %s install ftp --timemachine-size %d" % (PROG, self.tm_suggest)]
+              if not self.tm[1] and getattr(self, "tm_suggest", 0) else [])
              if getattr(self, "tm", None) else []))
 
 
