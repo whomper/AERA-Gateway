@@ -17,6 +17,7 @@ import os
 import shutil
 import socket
 import stat
+import re
 import struct
 import subprocess
 import sys
@@ -224,6 +225,114 @@ def packets(data):
     return out, i == len(data)
 
 
+class UdpAtari:
+    """a stand-in Atari for udp= (docs/UDP.md): its UDP endpoint, the TCP request kept open,
+    the datagrams put at their offsets, the reports, the asks for what is missing"""
+
+    def __init__(self, port, query, drop=0, quiet=False, tcp_after=None, refresh_at=None, pause_at=None):
+        self.u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.u.bind(("127.0.0.1", 0))
+        self.u.settimeout(0.05)
+        self.t = socket.create_connection(("127.0.0.1", port), 10)
+        self.t.sendall(("GET /play?%s&udp=%d HTTP/1.0\r\n\r\n" % (query, self.u.getsockname()[1])).encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            c = self.t.recv(1)
+            if not c:
+                break
+            head += c
+        self.head = head.decode("latin-1")
+        m = re.search(r"X-Video-UDP: ([0-9a-f]{8})", self.head)
+        self.token = int(m.group(1), 16) if m else None
+        self.drop, self.quiet, self.tcp_after, self.refresh_at = drop, quiet, tcp_after, refresh_at
+        self.pause_at, self.paused_n = pause_at, None
+        self.data = {}                  # offset -> bytes
+        self.n = self.dropped = self.wrong = self.asked = 0
+        self.froms = set()
+        self.tcp = b""
+
+    def have(self):
+        """the stream's bytes from 0 up to the first gap"""
+        out, off = bytearray(), 0
+        while off in self.data:
+            out += self.data[off]
+            off += len(self.data[off])
+        return bytes(out)
+
+    def run(self, limit=60):
+        t0 = time.time()
+        last_r = got = lost = 0
+        asked = {}
+        self.t.settimeout(0.01)
+        while time.time() - t0 < limit:
+            try:
+                d, frm = self.u.recvfrom(2048)
+                self.froms.add(frm)
+                tok, off, start, n = struct.unpack(">LLHH", d[:12])
+                self.n += 1
+                if tok != self.token or len(d) != 12 + n:
+                    self.wrong += 1
+                elif self.drop and self.n % self.drop == 0 and off not in self.data:
+                    self.dropped += 1
+                    lost += 1
+                elif self.tcp_after is None:
+                    self.data[off] = d[12:]
+                    got += 1
+            except socket.timeout:
+                pass
+            try:
+                c = self.t.recv(65536)
+                if c:
+                    self.tcp += c
+                elif self.tcp_after is not None or self.quiet:
+                    return "closed"
+            except socket.timeout:
+                pass
+            except OSError:
+                return "closed"
+            now = time.time()
+            h = self.have()
+            ps, whole = packets(h)
+            if ps and ps[-1][0] == "E" and (whole or self.tcp_after is not None):
+                if not self.quiet:
+                    self.t.sendall(b"R %d %d %d 200000\n" % (len(h), got, lost))
+                return "ended"
+            if self.tcp_after is not None and now - t0 > self.tcp_after and not getattr(self, "fell", 0):
+                self.fell = 1
+                self.t.sendall(b"T %d\n" % len(h))
+            if self.tcp_after is not None and self.tcp:
+                ps2, whole2 = packets(h + self.tcp)
+                if ps2 and ps2[-1][0] == "E" and whole2:
+                    return "ended"
+            if self.quiet or self.tcp_after is not None:
+                continue
+            if self.pause_at is not None and now - t0 > self.pause_at:
+                self.pause_at = None
+                self.t.sendall(b"P\n")
+                self.paused_at, self.paused_n = now, self.n
+            if self.paused_n is not None and now - self.paused_at > 1.5 and not hasattr(self, "went"):
+                self.went = self.n - self.paused_n
+                self.t.sendall(b"G\n")
+            if self.refresh_at is not None and now - t0 > self.refresh_at:
+                self.refresh_at = None
+                self.t.sendall(b"F\n")
+            if now - last_r > 0.3:
+                last_r = now
+                self.t.sendall(b"R %d %d %d 200000\n" % (len(h), got, lost))
+                got = lost = 0
+                # the gaps: from the end of what is whole to the next piece come
+                offs = sorted(o for o in self.data if o > len(h))
+                if offs and now - asked.get(len(h), 0) > 0.2:
+                    asked[len(h)] = now
+                    self.asked += 1
+                    self.t.sendall(b"N %d %d\n" % (len(h), offs[0] - len(h)))
+        return "timed out"
+
+    def close(self):
+        self.u.close()
+        self.t.close()
+
+
 def q(**kw):
     from urllib.parse import urlencode
     return urlencode(kw)
@@ -265,7 +374,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.4, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.5, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -358,6 +467,59 @@ def main():
         cl = [struct.unpack(">L", p[2][:4])[0] for p in fr if p[1] & 2]
         check(s == 200 and len(cl) == 2 and cl[0] == 0 and 1900 <= cl[1] <= 2100,
               "vq=1 from 3 s: the book cleared at the first frame and at 5 s of the video (%s ms from at)" % cl)
+        # udp= (1.5, docs/UDP.md): the same stream as datagrams, the token, healed loss, the refresh, the
+        # fallback to TCP, the end when the Atari stops reporting
+        s, _, tcp_b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))
+        qs = q(url=url, fmt="st4", w=160, h=96, fps=1250)
+        a = UdpAtari(g.port, qs)
+        try:
+            r = a.run()
+            check(r == "ended" and a.token is not None and a.have() == tcp_b and not a.wrong and a.tcp == b"" and
+                  a.froms == {("127.0.0.1", g.port)},
+                  "udp: the stream as datagrams, byte for byte the TCP one, from the service's port, the token %s "
+                  "(%s, %d datagrams, %d bytes)" % ("%08x" % a.token if a.token else None, r, a.n, len(a.have())))
+        finally:
+            a.close()
+        a = UdpAtari(g.port, qs, drop=5)
+        try:
+            r = a.run()
+            check(r == "ended" and a.dropped > 0 and a.have() == tcp_b,
+                  "udp: every 5th datagram lost (%d), asked again (%d asks): the stream whole (%s)" % (a.dropped, a.asked, r))
+        finally:
+            a.close()
+        a = UdpAtari(g.port, q(url=url, fmt="st4", w=160, h=96, fps=1250, ahead=1), refresh_at=1.0)
+        try:
+            r = a.run()
+            ps, _ = packets(a.have())
+            wholes = [i for i, p in enumerate(ps) if p[0] == "V" and p[1] & 1]
+            check(r == "ended" and len(wholes) >= 2, "udp: F asks a whole picture: whole frames at packets %s (%s)" %
+                  (wholes[:4], r))
+        finally:
+            a.close()
+        a = UdpAtari(g.port, q(url=url, fmt="st4", w=160, h=96, fps=1250, ahead=1), pause_at=1.0)
+        try:
+            r = a.run()
+            check(r == "ended" and getattr(a, "went", 99) <= 3 and a.have() == tcp_b,
+                  "udp: P pauses the datagrams (%s in 1.5 s), G goes on, the stream whole (%s)" % (getattr(a, "went", None), r))
+        finally:
+            a.close()
+        a = UdpAtari(g.port, qs, tcp_after=0.5)
+        try:
+            r = a.run()
+            check(r == "ended" and a.have() + a.tcp == tcp_b,
+                  "udp: T 0 (nothing came): the rest over TCP, the stream whole (%s, %d bytes by TCP)" % (r, len(a.tcp)))
+        finally:
+            a.close()
+        a = UdpAtari(g.port, q(url=url7, fmt="st4", w=160, h=96, fps=1250), quiet=True)
+        try:
+            t0 = time.time()
+            r = a.run(limit=20)
+            check(r == "closed" and time.time() - t0 < 12, "udp: no reports: the session ends (%s after %.1f s)" %
+                  (r, time.time() - t0))
+        finally:
+            a.close()
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, udp=0))
+        check(s == 400, "udp=0: refused (%d)" % s)
         s, _, b = g.get("/play?" + q(url=url, fmt="mono", w=160, h=96, fps=1250, vq=1))
         fr = [p for p in packets(b)[0] if p[0] in "VQ"]
         check(s == 200 and fr and all(p[0] == "V" for p in fr), "vq=1 mono: V frames, as ever (no codebook for it)")
