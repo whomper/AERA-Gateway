@@ -187,8 +187,17 @@
   // the outermost elements a press changed that EWeb has, each still in
   // its place: what goes back
   function changed(records) {
-    const found = new Set();
+    const found = new Set(), added = new Set();
+    for (const r of records)
+      if (r.type === "childList")
+        r.addedNodes.forEach(n => added.add(n));
     for (const r of records) {
+      // a node the press added and took away again (a page measuring
+      // something in a <div> of its own: phpBB's menus) changed nothing
+      if (r.type === "childList" &&
+          Array.from(r.addedNodes).every(n => n.parentNode !== r.target) &&
+          Array.from(r.removedNodes).every(n => added.has(n) && !n.isConnected))
+        continue;
       let e = r.type === "characterData" ? r.target.parentElement : r.target;
       if (e && e.nodeType !== 1)
         e = e.parentElement;
