@@ -92,7 +92,12 @@ function mark(page, id) {
     // presses: what the page's scripts take a press of is marked; a press
     // brings back what it changed, or the page it went to
     const got = {};
+    // (the forum's spinner flips a class every 100 ms: neither the
+    // snapshot nor a press waits that out; EWeb, 12 Dec 2026)
+    let t1 = Date.now();
     [status, page] = await snapshot(home + "forum", null, null, null, got);
+    if (Date.now() - t1 > 5000)
+      fail("the forum's snapshot waited out its spinner: " + (Date.now() - t1) + " ms");
     const token = got.headers["x-gateway-press-page"];
     if (status !== 200 || !/^[0-9a-f-]{1,23}$/.test(token || ""))
       fail("the snapshot names no page for presses: " + status + " " + JSON.stringify(got.headers));
@@ -101,21 +106,28 @@ function mark(page, id) {
       fail("the presses aren't marked as they should be: " + page);
     console.log("ok: Quick links, a scripted link and a line the document listens for marked; plain links not");
     let kind;
+    t1 = Date.now();
     [status, page, kind] = await press(token, ql, "eweb=while-pressed");
+    const pressTook = Date.now() - t1;
+    if (pressTook > 2500)
+      fail("Quick links' press waited out the spinner: " + pressTook + " ms");
     const lines = page.split("\n");
     if (status !== 200 || kind !== "application/x-gateway-changes" || lines[0] !== "EWEB-CHANGES 1" ||
         !/^R 1\.0\.0\.0 li \d+$/.test(lines[1]) || !page.includes("dropdown-visible") ||
         !page.includes('style="display: block;"') || !page.includes("/faq") || page.includes("<script"))
       fail("Quick links' press didn't bring the menu back: " + status + " " + kind + " " + page);
     const n = Number(lines[1].split(" ")[3]);
-    if (Buffer.byteLength(page.slice(page.indexOf("\n", page.indexOf("\n") + 1) + 1)) !== n + 1)
+    // (the first part's bytes are its length, then a line end: other parts,
+    // the spinner's class flipped meanwhile, may follow)
+    const buf = Buffer.from(page), start = buf.indexOf("\n", buf.indexOf("\n") + 1) + 1;
+    if (buf[start + n] !== 0x0a || !/^(R [0-9.]+ [a-z0-9]+ \d+\n[^]*\n)?$/.test(buf.slice(start + n + 1).toString().replace(/^R [0-9.]+ [a-z0-9]+ (\d+)\n/, "R 1 x $1\n")))
       fail("the part's length isn't its bytes: " + page);
     const left = (await ctx.cookies(home)).map(c => c.name).sort();
     if (JSON.stringify(left) !== JSON.stringify(["member", "sid"]))
       fail("EWeb's cookie stayed after the press: " + JSON.stringify(left));
-    console.log("ok: Quick links pressed in the browser, the menu back as the part that changed");
+    console.log("ok: Quick links pressed in the browser, the menu back as the part that changed (" + pressTook + " ms)");
     [status, page] = await press(token, deleg);
-    if (status !== 200 || !/\nR 1\.0\.3 p \d+\n<p id="out">answered<\/p>\n$/.test(page))
+    if (status !== 200 || !/^EWEB-CHANGES 1\nR 1\.0\.3 p \d+\n<p id="out">answered<\/p>\n(R 1\.0\.4 i \d+\n<i [^\n]*\n)?$/.test(page))
       fail("the document's listener didn't answer: " + status + " " + page);
     console.log("ok: a press the document's own listener takes");
     [status, page] = await press("0000", ql);
@@ -125,13 +137,19 @@ function mark(page, id) {
     if (status !== 404)
       fail("a press of no element wasn't 404: " + status);
     console.log("ok: another page's press 409, no such element 404");
+    // (it goes to a page whose text keeps changing: sent at AFTER_PRESS_MOST,
+    // 4 s, not MOST, 8 s, as the press made EWeb wait already)
+    t1 = Date.now();
     [status, page] = await press(token, go);
-    if (status !== 200 || page !== "EWEB-CHANGES 1\nGO " + home + "b\n")
+    const goTook = Date.now() - t1;
+    if (status !== 200 || page !== "EWEB-CHANGES 1\nGO " + home + "busy\n")
       fail("the press that went elsewhere didn't say where: " + status + " " + page);
-    [status, page] = await snapshot(home + "b", null, null, null, got);
+    if (goTook > 6500)
+      fail("the page a press went to waited the whole MOST: " + goTook + " ms");
+    [status, page] = await snapshot(home + "busy", null, null, null, got);
     if (status !== 200 || !page.includes("jar[") || !got.headers["x-gateway-press-page"])
       fail("the page it went to didn't come: " + status + " " + page);
-    console.log("ok: a press that went to another page, that page kept for the Atari's next request");
+    console.log("ok: a press that went to another page, that page kept for the Atari's next request (" + goTook + " ms)");
     // a picture Cloudflare's check keeps from webgate, on the host the tab
     // has passed it on: fetched by the tab's page, its pass staying in the
     // browser (a forum's avatars, 12 Dec 2026)

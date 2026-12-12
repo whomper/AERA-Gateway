@@ -31,14 +31,16 @@ FORUM = (b'<!DOCTYPE html><title>Forum</title><body><div id=page>'
          b'<div class="dropdown" style="display:none"><ul><li><a href="/faq">FAQ</a></li>'
          b'<li><a href="/members">Members</a></li></ul></div></li></ul>'
          b'<p><a href="#" id=go>Go on</a> <a href="/plain" id=plain>Plain</a></p>'
-         b'<span id=deleg style="cursor:pointer">Delegated</span><p id=out></p></div><script>'
+         b'<span id=deleg style="cursor:pointer">Delegated</span><p id=out></p>'
+         b'<i id=spin class=spinner></i></div><script>'
          b'document.querySelector(".dropdown-trigger").addEventListener("click", function (e) {'
          b' e.preventDefault(); var m = document.createElement("div"); document.body.appendChild(m);'
          b' m.offsetWidth; document.body.removeChild(m);'     # (measuring, as phpBB\'s jQuery does)
          b' var c = this.parentNode; c.classList.toggle("dropdown-visible");'
          b' c.querySelector(".dropdown").style.display = c.classList.contains("dropdown-visible") ? "block" : "none"; });'
          b'document.getElementById("go").addEventListener("click", function (e) {'
-         b' e.preventDefault(); location.href = "/b"; });'
+         b' e.preventDefault(); location.href = "/busy"; });'
+         b'setInterval(function () { document.getElementById("spin").classList.toggle("on"); }, 100);'
          b'document.addEventListener("click", function (e) {'
          b' if (e.target.id === "deleg") document.getElementById("out").textContent = "answered"; });'
          b'</script>')
@@ -50,7 +52,13 @@ SHELL = (b'<!DOCTYPE html><title>App</title><body><div id=root><div style="direc
          b'<div style="height: 100vh; width: 100%; background: rgb(245,245,245);"></div></div></div>')
 SHELL_LATE = SHELL + (b'<script>setTimeout(function () { document.getElementById("root").innerHTML ='
                       b' "<h1>The statements came</h1><p>Twelve of them, as the data said.</p>"; }, 3000)</script>')
-PAGES = {"/forum": FORUM, "/shell-late": SHELL_LATE, "/shell-empty": SHELL}
+# a page whose text never stops changing (a ticking clock): sent at MOST,
+# or sooner when a press went to it
+BUSY = (b'<!DOCTYPE html><title>Busy</title><p id=p>no script</p><p id=t>0</p><script>'
+        b'document.getElementById("p").textContent = "jar[" + document.cookie + "]";'
+        b'setInterval(function () { var t = document.getElementById("t"); t.textContent = +t.textContent + 1; }, 100)'
+        b'</script>')
+PAGES = {"/forum": FORUM, "/shell-late": SHELL_LATE, "/shell-empty": SHELL, "/busy": BUSY}
 
 # a forum behind Cloudflare (12 Dec 2026): its page sets the pass (an
 # HttpOnly cookie, as cf_clearance), and its avatar answers the check to
