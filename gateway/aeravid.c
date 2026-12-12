@@ -41,6 +41,13 @@ static const struct { const char *name; int planes, gbytes, pal, bits; } FMT[] =
 };
 
 static int fmt, W, H, upr, gb, npal, merge = 4;
+/* f8 with its own palette: the registers from RES_FIRST to RES_LAST the
+   picture's (239 colours), 0-15 and 255 left to GEM, its pens 0-15 (the
+   window's frame, the strip, the menus and the desktop as they were,
+   decided 10 Dec 2026: the whole palette but those) */
+#define RES_FIRST 16
+#define RES_N 239
+static int resv;
 static uint8_t pal[256][3];
 static uint8_t lut[32][32][32];
 static float bayer[4][4];
@@ -64,7 +71,7 @@ static void make_lut(void)
 			for (b = 0; b < 32; b++) {
 				int cr = r * 255 / 31, cg = g * 255 / 31, cb = b * 255 / 31, best = 0;
 				long bd = -1;
-				for (i = 0; i < npal; i++) {
+				for (i = resv ? RES_FIRST : 0; i < (resv ? RES_FIRST + RES_N : npal); i++) {
 					long dr = cr - pal[i][0], dg = cg - pal[i][1], db = cb - pal[i][2];
 					long d = dr * dr + dg * dg + db * db;
 					if (bd < 0 || d < bd)
@@ -340,6 +347,7 @@ int main(int argc, char **argv)
 	upr = W / 16;
 	gb = FMT[fmt].gbytes;
 	npal = FMT[fmt].pal;
+	resv = fmt == F_F8 && !palf;
 	fbytes = (long)W * H * 3;
 	in = malloc((size_t)fbytes);
 	px = malloc((size_t)W * H * sizeof(uint16_t));
@@ -377,10 +385,19 @@ int main(int argc, char **argv)
 				   the picture is drawn in, black and white (decided
 				   6 Dec 2026); the median cut has the other 14. st2
 				   can't spare two of its 4: the lightest first and
-				   the darkest last) */
+				   the darkest last. f8: its median cut in the
+				   registers from 16, resv) */
 				int bw = fmt == F_ST4;
 				npal -= last + 2 * bw;
-				median_cut(in, (long)W * H);
+				if (resv) {
+					npal = RES_N;
+					median_cut(in, (long)W * H);
+					memmove(pal[RES_FIRST], pal[0], (size_t)RES_N * 3);
+					memset(pal, 0, (size_t)RES_FIRST * 3);
+					memset(pal[255], 0, 3);
+					npal = 256;
+				} else
+					median_cut(in, (long)W * H);
 				npal += last + 2 * bw;
 				if (bw) {
 					memmove(pal[1], pal[0], (size_t)(npal - 2) * 3);
@@ -392,10 +409,10 @@ int main(int argc, char **argv)
 					qsort(pal, (size_t)npal, 3, lighter_first);
 			}
 			make_lut();
-			put16(b, fmt == F_F6 || fmt == F_C8 ? 192 : 0);
-			put16(b + 2, (unsigned)npal);
-			memcpy(b + 4, pal, (size_t)npal * 3);
-			packet('P', 0, b, 4 + npal * 3);
+			put16(b, fmt == F_F6 || fmt == F_C8 ? 192 : resv ? RES_FIRST : 0);
+			put16(b + 2, resv ? RES_N : (unsigned)npal);
+			memcpy(b + 4, resv ? pal[RES_FIRST] : pal[0], (size_t)(resv ? RES_N : npal) * 3);
+			packet('P', 0, b, 4 + (resv ? RES_N : npal) * 3);
 		}
 		reduce(in);
 		colours();

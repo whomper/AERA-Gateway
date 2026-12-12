@@ -139,7 +139,10 @@ for d in (HERE, os.path.join(HERE, "..", "gateway")):
         break
 import aeragate  # noqa: E402
 
-VERSION = "1.0"
+# (its version, the Server header's: the Atari's log names it. 1.1: f8's palette its own
+# 239 in registers 16-254, 10 Dec 2026; 1.2: the version raised with each change of the
+# stream or its picture, 12 Dec 2026)
+VERSION = "1.2"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
