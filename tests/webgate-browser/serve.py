@@ -50,11 +50,48 @@ SHELL_LATE = SHELL + (b'<script>setTimeout(function () { document.getElementById
                       b' "<h1>The statements came</h1><p>Twelve of them, as the data said.</p>"; }, 3000)</script>')
 PAGES = {"/forum": FORUM, "/shell-late": SHELL_LATE, "/shell-empty": SHELL}
 
+# a forum behind Cloudflare (12 Dec 2026): its page sets the pass (an
+# HttpOnly cookie, as cf_clearance), and its avatar answers the check to
+# any request without it, as webgate's own are
+PASSED = (b'<!DOCTYPE html><title>Forum</title><p>Welcome back, a member.</p>'
+          b'<img src="/avatar.png" alt="avatar">')
+CHECK = b'<!DOCTYPE html><title>Just a moment...</title><p>Enable JavaScript and cookies to continue'
+
+
+def avatar():
+    import io
+    from PIL import Image
+    out = io.BytesIO()
+    Image.new("RGB", (120, 120), (30, 90, 200)).save(out, "PNG")
+    return out.getvalue()
+
+
+AVATAR = avatar()
+
 
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         heard.write("%s %s\n" % (self.path, self.headers.get("Cookie")))
         heard.flush()
+        if self.path == "/passed":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Set-Cookie", "pass=cleared; Path=/; HttpOnly; Max-Age=3600")
+            self.send_header("Content-Length", str(len(PASSED)))
+            self.end_headers()
+            self.wfile.write(PASSED)
+            return
+        if self.path == "/avatar.png":
+            ok = "pass=cleared" in (self.headers.get("Cookie") or "")
+            body = AVATAR if ok else CHECK
+            self.send_response(200 if ok else 403)
+            self.send_header("Content-Type", "image/png" if ok else "text/html")
+            if not ok:
+                self.send_header("cf-mitigated", "challenge")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if self.path in PAGES:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")

@@ -19,6 +19,7 @@
 
 (function () {
   const QUIET = 800, MOST = 8000, CHECK = 25000, EMPTY_MOST = 20000;
+  const FETCH_MOST = 8 << 20;     // a picture fetched for webgate (TAB_FETCH_MAX)
   const PRESS_QUIET = 300, PRESS_MOST = 4000, PRESS_PARTS = 32;
   let last = Date.now(), sent = false;
   const started = Date.now();
@@ -297,6 +298,34 @@
     return !b.querySelector("img, picture, svg, canvas, video, iframe, object, embed, input, select, textarea, button");
   }
 
+  // a picture of this page's own site, fetched by the page (its cookies,
+  // Cloudflare's pass among them, stay here): only a picture, FETCH_MOST
+  // bytes at most, goes back to webgate
+  async function fetched(url) {
+    let u;
+    try {
+      u = new URL(url, location.href);
+    } catch (e) {
+      return {none: true};
+    }
+    if (u.origin !== location.origin)
+      return {none: true, url: location.href};
+    const r = await fetch(u.href, {credentials: "include", cache: "force-cache"});
+    const type = r.headers.get("Content-Type") || "";
+    if (r.status !== 200 || !/^image\//i.test(type))
+      return {status: r.status, type: type, url: u.href};
+    const blob = await r.blob();
+    if (blob.size > FETCH_MOST)
+      return {status: 413, type: type, url: u.href};
+    const b64 = await new Promise((ok, no) => {
+      const f = new FileReader();
+      f.onload = () => ok(String(f.result).replace(/^data:[^,]*,/, ""));
+      f.onerror = no;
+      f.readAsDataURL(blob);
+    });
+    return {status: 200, type: type, url: u.href, b64: b64};
+  }
+
   function settle() {
     if (sent)
       return;
@@ -351,6 +380,10 @@
     }
     if (msg.areas)
       reply(areas());
+    if (msg.fetch) {
+      fetched(msg.fetch).then(reply, () => reply({none: true}));
+      return true;          // (answered later)
+    }
     if (msg.press) {
       if (!token || msg.press.page !== token) {
         reply({gone: true, url: location.href});

@@ -132,6 +132,24 @@ function mark(page, id) {
     if (status !== 200 || !page.includes("jar[") || !got.headers["x-gateway-press-page"])
       fail("the page it went to didn't come: " + status + " " + page);
     console.log("ok: a press that went to another page, that page kept for the Atari's next request");
+    // a picture Cloudflare's check keeps from webgate, on the host the tab
+    // has passed it on: fetched by the tab's page, its pass staying in the
+    // browser (a forum's avatars, 12 Dec 2026)
+    [status, page] = await snapshot(home + "passed");
+    if (status !== 200 || !page.includes("Welcome back"))
+      fail("the forum's page didn't come: " + status + " " + page.slice(0, 200));
+    const pic = await new Promise((ok, no) => {
+      http.request({host: "127.0.0.1", port: port, path: home + "avatar.png", timeout: 60000,
+                    headers: {"X-Gateway-Picture": "fit=60", "Accept": "image/png"}}, r => {
+        const b = [];
+        r.on("data", d => b.push(d));
+        r.on("end", () => ok([r.statusCode, r.headers, Buffer.concat(b)]));
+      }).on("error", no).end();
+    });
+    if (pic[0] !== 200 || !/^image\//.test(pic[1]["content-type"] || "") || !pic[1]["x-gateway-picture"] ||
+        pic[1]["cf-mitigated"])
+      fail("the avatar didn't come through the tab: " + pic[0] + " " + JSON.stringify(pic[1]));
+    console.log("ok: a picture behind the check fetched by the tab, made for EWeb (" + pic[2].length + " bytes)");
     // an app's empty loading shell is waited for (up to 20 s), not sent at
     // once: filled after 3 s, it comes with its text; never filled, it comes
     // as it is at about 20 s (EWeb, 12 Dec 2026)

@@ -26,6 +26,7 @@ grep -q "snapshot" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: web
 grep -q "a form, through the browser" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no form" >&2; exit 1; }
 grep -q "a press: 1 changed" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no press" >&2; exit 1; }
 grep -q "(the page a press went to)" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: the page a press went to wasn't the kept one" >&2; exit 1; }
-! grep -q "tea\|member\|sid\|user=\|login\|dropdown\|answered\|forum\|eweb=" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: a cookie, a field or a path is in webgate's log" >&2; exit 1; }
+grep -q "through the browser's tab" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: webgate logged no picture through the tab" >&2; exit 1; }
+! grep -q "tea\|member\|sid\|user=\|login\|dropdown\|answered\|forum\|eweb=\|avatar\|pass=" "$work/serve.log" || { cat "$work/serve.log"; echo "FAIL: a cookie, a field or a path is in webgate's log" >&2; exit 1; }
 grep -q "^POST /login .*sid=from-eweb$" "$work/site-heard.txt" || { cat "$work/site-heard.txt"; echo "FAIL: the form didn't carry EWeb's cookie" >&2; exit 1; }
 echo "ok: webgate's log names no cookie, field or path"

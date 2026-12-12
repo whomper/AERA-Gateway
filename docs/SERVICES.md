@@ -742,6 +742,13 @@ a browser that didn't get through in time, as a 504 with
 User-Agent) leaves it, and no site stays on the browser for the pages
 asked without the header.
 
+A picture the check keeps from webgate (a forum's avatars, 12 Dec 2026),
+asked for as a picture (`X-Gateway-Picture`, or an `Accept` of `image/`)
+on the host the browser's tab is showing, is fetched by the tab's page
+itself, same-origin, so the pass stays in the browser: only a picture
+(8 MB at most) comes back, made as any picture. Anything else, or the
+tab on another host, and the check comes as it came.
+
 #### Live view (`--browser`)
 
 `http://webgate/live?w=W&h=H[&url=ADDRESS]` is a page with a picture of the
