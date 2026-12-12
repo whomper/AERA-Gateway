@@ -42,16 +42,25 @@ FORUM = (b'<!DOCTYPE html><title>Forum</title><body><div id=page>'
          b'</script>')
 
 
+# an app's loading shell (a React root with one grey box while its data
+# comes, 12 Dec 2026): one fills it after 3 s, the other never does
+SHELL = (b'<!DOCTYPE html><title>App</title><body><div id=root><div style="direction: rtl;">'
+         b'<div style="height: 100vh; width: 100%; background: rgb(245,245,245);"></div></div></div>')
+SHELL_LATE = SHELL + (b'<script>setTimeout(function () { document.getElementById("root").innerHTML ='
+                      b' "<h1>The statements came</h1><p>Twelve of them, as the data said.</p>"; }, 3000)</script>')
+PAGES = {"/forum": FORUM, "/shell-late": SHELL_LATE, "/shell-empty": SHELL}
+
+
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         heard.write("%s %s\n" % (self.path, self.headers.get("Cookie")))
         heard.flush()
-        if self.path == "/forum":
+        if self.path in PAGES:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
-            self.send_header("Content-Length", str(len(FORUM)))
+            self.send_header("Content-Length", str(len(PAGES[self.path])))
             self.end_headers()
-            self.wfile.write(FORUM)
+            self.wfile.write(PAGES[self.path])
             return
         b = (b'<!DOCTYPE html><title>C</title><p id=p>no script</p><script>'
              b'document.getElementById("p").textContent = "jar[" + document.cookie + "]"</script>')

@@ -132,6 +132,20 @@ function mark(page, id) {
     if (status !== 200 || !page.includes("jar[") || !got.headers["x-gateway-press-page"])
       fail("the page it went to didn't come: " + status + " " + page);
     console.log("ok: a press that went to another page, that page kept for the Atari's next request");
+    // an app's empty loading shell is waited for (up to 20 s), not sent at
+    // once: filled after 3 s, it comes with its text; never filled, it comes
+    // as it is at about 20 s (EWeb, 12 Dec 2026)
+    let t0 = Date.now();
+    [status, page] = await snapshot(home + "shell-late");
+    if (status !== 200 || !page.includes("The statements came"))
+      fail("the shell went out before its app filled it: " + status + " " + page.slice(0, 300));
+    console.log("ok: an app's loading shell waited for, sent once filled (" + (Date.now() - t0) + " ms)");
+    t0 = Date.now();
+    [status, page] = await snapshot(home + "shell-empty");
+    const took = Date.now() - t0;
+    if (status !== 200 || took < 15000 || took > 28000)
+      fail("the shell that stays empty didn't come at about 20 s: " + status + " " + took + " ms");
+    console.log("ok: a shell that stays empty sent as it is (" + took + " ms)");
   } finally {
     await ctx.close();
   }
