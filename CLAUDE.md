@@ -60,7 +60,9 @@ sessions stay as they are.)
   xdotool (decided 20 Oct 2026); `install web` adds gcc and
   make, if missing, to build aerapens from `pens/` (21 Oct 2026) and
   aerajsc from `jsc/` (26 Oct 2026); `install ftp --share` adds Samba
-  (2 Dec 2026), as does `install ftp --media NAME=DIR` (a media folder's share, 7 Dec 2026); `install pdf` adds LibreOffice's Writer without its
+  (2 Dec 2026), as does `install ftp --media NAME=DIR` (a media folder's share, 7 Dec 2026); `install ftp --timemachine DIR`
+  adds Samba's samba-vfs-modules (its Apple extension, fruit) and avahi-daemon
+  (Bonjour, so the Macs find the backup disk; decided 10 Dec 2026); `install pdf` adds LibreOffice's Writer without its
   desktop and the fonts carlito, caladea and liberation2, unless
   `--no-word` (3 Dec 2026); `install video` (EVideo's videogate, `tools/sync-video.sh`)
   adds ffmpeg, gcc to build aeravid, yt-dlp's standalone ARM build (checked against its

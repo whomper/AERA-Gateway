@@ -19,7 +19,11 @@
       "mcp__claude-code-remote",
       "mcp__claude-artifacts",
       "mcp__Claude_Docs",
-      "mcp__code-remote"
+      "mcp__code-remote",
+      "Bash(git push origin HEAD:main)",
+      "Bash(git push origin main)",
+      "Bash(git subtree split --prefix=gateway -b gateway)",
+      "Bash(git push origin gateway)"
     ]
   }
 }
