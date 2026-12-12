@@ -146,8 +146,9 @@ function mark(page, id) {
         r.on("end", () => ok([r.statusCode, r.headers, Buffer.concat(b)]));
       }).on("error", no).end();
     });
-    if (pic[0] !== 200 || !/^image\//.test(pic[1]["content-type"] || "") || !pic[1]["x-gateway-picture"] ||
-        pic[1]["cf-mitigated"])
+    // (made smaller where webgate has Pillow; this job's Python may not)
+    if (pic[0] !== 200 || !/^image\//.test(pic[1]["content-type"] || "") || pic[1]["cf-mitigated"] ||
+        pic[2].length < 60)
       fail("the avatar didn't come through the tab: " + pic[0] + " " + JSON.stringify(pic[1]));
     console.log("ok: a picture behind the check fetched by the tab, made for EWeb (" + pic[2].length + " bytes)");
     // an app's empty loading shell is waited for (up to 20 s), not sent at

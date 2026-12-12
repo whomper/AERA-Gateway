@@ -60,12 +60,16 @@ PASSED = (b'<!DOCTYPE html><title>Forum</title><p>Welcome back, a member.</p>'
 CHECK = b'<!DOCTYPE html><title>Just a moment...</title><p>Enable JavaScript and cookies to continue'
 
 
-def avatar():
-    import io
-    from PIL import Image
-    out = io.BytesIO()
-    Image.new("RGB", (120, 120), (30, 90, 200)).save(out, "PNG")
-    return out.getvalue()
+def avatar(w=120, h=120):
+    """a blue square as a PNG, made without Pillow (this job hasn't it)"""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    rows = b"".join(b"\0" + bytes((30, 90, 200)) * w for _ in range(h))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) +
+            chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 AVATAR = avatar()
