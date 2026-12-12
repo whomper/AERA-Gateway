@@ -18,7 +18,7 @@
 // EWeb has (each by its path in the snapshot as sent and changed since).
 
 (function () {
-  const QUIET = 800, MOST = 8000, CHECK = 25000;
+  const QUIET = 800, MOST = 8000, CHECK = 25000, EMPTY_MOST = 20000;
   const PRESS_QUIET = 300, PRESS_MOST = 4000, PRESS_PARTS = 32;
   let last = Date.now(), sent = false;
   const started = Date.now();
@@ -284,11 +284,26 @@
     return Array.from(document.scripts).some(s => !s.src && s.textContent.includes("_cf_chl_opt"));
   }
 
+  // a page that is still an empty shell: an app's loading screen (a React
+  // root with one grey box while its data comes, 12 Dec 2026), no text,
+  // picture or frame shown yet. Waited for up to EMPTY_MOST, then sent as
+  // it is
+  function empty() {
+    const b = document.body;
+    if (!b)
+      return true;
+    if ((b.innerText || "").trim().length >= 20)
+      return false;
+    return !b.querySelector("img, picture, svg, canvas, video, iframe, object, embed, input, select, textarea, button");
+  }
+
   function settle() {
     if (sent)
       return;
     const check = checking();
-    if (check ? Date.now() - started < CHECK : Date.now() - last < QUIET && Date.now() - started < MOST) {
+    const waiting = Date.now() - last < QUIET || (empty() && Date.now() - started < EMPTY_MOST);
+    if (check ? Date.now() - started < CHECK :
+        waiting && Date.now() - started < (empty() ? EMPTY_MOST : MOST)) {
       setTimeout(settle, check ? 500 : 200);
       return;
     }
