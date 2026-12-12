@@ -20,7 +20,7 @@ installer (`gateway/aera-gateway`), which also sets up ClaudeST's bridge
   review.
 - **A port never moves without the owning app's OK**: the Ataris have
   them in their settings (143/587/110, 8180, 2121 and 30000-30099, 8280,
-  8580, 8680, 2323, 8780 for EVideo's `video`, decided 5 Dec 2026; 8980 for EBackup's `backup`, decided 8 Dec 2026; 8281 is webgate's extension's, on 127.0.0.1 only). The
+  8580, 8680, 2323, 8780 for EVideo's `video`, decided 5 Dec 2026, and 8780/udp beside it for its stream, decided 12 Dec 2026; 8980 for EBackup's `backup`, decided 8 Dec 2026; 8281 is webgate's extension's, on 127.0.0.1 only). The
   dashboard's are the Gateway's own: 8888, and 8889 for its admin pages
   (decided 28 Nov 2026).
 - ClaudeST's bridge stays in ClaudeST; the `claude` recipe sets it up as
@@ -42,9 +42,13 @@ installer (`gateway/aera-gateway`), which also sets up ClaudeST's bridge
 
 ## Talking with the owner
 
-Write to them only when they have to decide something, with a short context:
-no progress or in-between messages. Analysis is the information, your
-assessment and what they should do. (Messages to the AERA Orchestrator and the app
+Write to them only when a milestone is reached, an analysis is concluded,
+or they have something to decide, with a short context: no progress or
+in-between messages (decided 12 Dec 2026). Analysis is the information,
+your assessment and what they should do. A turn woken by a background
+task, a monitor, a rig or another session that reaches none of those
+ends with no text: no "still running" or "waiting for", and never the
+same status line twice. (Messages to the AERA Orchestrator and the app
 sessions stay as they are.)
 
 ## Rules
