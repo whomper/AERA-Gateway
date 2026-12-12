@@ -28,7 +28,8 @@
  * "Q" packet for every frame instead, the codebook's. Both ends keep a
  * book of VQ_K groups, the oldest replaced first. A group changed (its
  * four 4-pixel cells' average colour moved more than the threshold) and
- * near one in the book (by that measure) goes as the book's number, u16
+ * near one in the book (by that measure, within 0.7 of the threshold, one
+ * put on a row of the same dither phase, the row & 3) goes as the book's number, u16
  * under 0x8000; one near none goes whole, as 0x8000 | its place in the
  * book, then its bytes, and is put there. A frame head's second byte's
  * bit 0 clears the book first (videogate's, each 5 s of the video: the
@@ -173,13 +174,17 @@ static int vq;
 static uint8_t *vq_bytes;		/* VQ_K x gb */
 static int16_t *vq_rgb;		/* VQ_K x 16 x 3: its colours as the Atari shows them */
 static int16_t vq_feat[VQ_K][12];	/* its cells' sums (4 pixels a cell: 0-1020 a gun) */
-static int vq_head[VQ_CUBE * VQ_CUBE * VQ_CUBE], vq_nxt[VQ_K], vq_prv[VQ_K], vq_where[VQ_K];
+static int vq_head[4 * VQ_CUBE * VQ_CUBE * VQ_CUBE], vq_nxt[VQ_K], vq_prv[VQ_K], vq_where[VQ_K];
 static int vq_slot, vq_used;
+/* the group's row & 3, the dither's row: a group is found only among those
+   put on rows of its phase (another row's dither, put here, lines up with
+   the rows round it as vertical lines; 0.12's fault, 12 Dec 2026) */
+static int vq_phase;
 
 static void vq_clear(void)
 {
 	int i;
-	for (i = 0; i < VQ_CUBE * VQ_CUBE * VQ_CUBE; i++)
+	for (i = 0; i < 4 * VQ_CUBE * VQ_CUBE * VQ_CUBE; i++)
 		vq_head[i] = -1;
 	for (i = 0; i < VQ_K; i++)
 		vq_where[i] = -1;
@@ -218,7 +223,7 @@ static int vq_bucket(const int16_t *f, int *c)
 		int v = (f[g] + f[3 + g] + f[6 + g] + f[9 + g]) / 16 / (256 / VQ_CUBE);
 		c[g] = v < 0 ? 0 : v >= VQ_CUBE ? VQ_CUBE - 1 : v;
 	}
-	return (c[0] * VQ_CUBE + c[1]) * VQ_CUBE + c[2];
+	return ((vq_phase * VQ_CUBE + c[0]) * VQ_CUBE + c[1]) * VQ_CUBE + c[2];
 }
 
 /* the book's entry nearest f within lim (the sum over the 12 cells' guns), or -1:
@@ -232,7 +237,7 @@ static int vq_find(const int16_t *f, int lim)
 			for (z = c[2] - 1; z <= c[2] + 1; z++) {
 				if (x < 0 || y < 0 || z < 0 || x >= VQ_CUBE || y >= VQ_CUBE || z >= VQ_CUBE)
 					continue;
-				for (e = vq_head[(x * VQ_CUBE + y) * VQ_CUBE + z]; e >= 0; e = vq_nxt[e]) {
+				for (e = vq_head[((vq_phase * VQ_CUBE + x) * VQ_CUBE + y) * VQ_CUBE + z]; e >= 0; e = vq_nxt[e]) {
 					int d = vq_dist(f, vq_feat[e], bd);
 					if (d <= bd)
 						bd = d, best = e;
@@ -460,7 +465,8 @@ static long encode_vq(uint32_t ms, double thresh, int first)
 				int16_t f[12];
 				int e;
 				vq_cells(rgb + o, f);
-				e = vq_find(f, lim);
+				vq_phase = y & 3;
+				e = vq_find(f, (lim * 7 + 5) / 10);
 				if (e >= 0) {
 					put16(out + n, (unsigned)e);
 					n += 2;
