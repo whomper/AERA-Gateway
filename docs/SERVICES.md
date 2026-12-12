@@ -41,7 +41,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `translate` | EMail, EWeb, EPDF         | 8480; a local socket             | nothing: a local engine translates              |
 | `radio`     | EPlay                     | 8580                             | HTTP and HTTPS to radio stations; radio-browser.info for logos |
 | `update`    | EUpdate                   | 8680                             | HTTPS to GitHub alone                           |
-| `video`     | EVideo                    | 8780 (and 8780/udp out)          | HTTP and HTTPS to video sites, through yt-dlp   |
+| `video`     | EVideo                    | 8780                             | HTTP and HTTPS to video sites, through yt-dlp   |
 | `backup`    | EBackup                   | 8980                             | nothing: keeps the backups on the Gateway            |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
@@ -1266,12 +1266,7 @@ form, ready to copy.
   (CI runs it with real ffmpeg and aeravid built from the source). EVideo
   owns the protocol: its `docs/DESIGN.md`, section 3, and videogate's
   docstring.
-- **Port:** 8780 (decided 5 Dec 2026). From videogate 1.5, a request with
-  `udp=PORT` gets its stream as datagrams sent from UDP port 8780 to the
-  Atari that asked, at the port it gave (8780/udp, decided 12 Dec 2026). Nothing
-  listens on UDP and nothing is read from it: the Atari answers over its TCP
-  connection, so a firewall needs no new rule. In Docker without host
-  networking, publish 8780/udp too (`compose.desktop.yml` does).
+- **Port:** 8780 (decided 5 Dec 2026).
 
 ### Install
 
