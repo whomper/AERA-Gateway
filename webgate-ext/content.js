@@ -20,10 +20,22 @@
 (function () {
   const QUIET = 800, MOST = 8000, CHECK = 25000, EMPTY_MOST = 20000;
   const FETCH_MOST = 8 << 20;     // a picture fetched for webgate (TAB_FETCH_MAX)
-  const PRESS_QUIET = 300, PRESS_MOST = 4000, PRESS_PARTS = 32;
+  const PRESS_QUIET = 300, PRESS_MOST = 4000, PRESS_PARTS = 32, AFTER_PRESS_MOST = 4000;
   let last = Date.now(), sent = false;
   const started = Date.now();
-  new MutationObserver(() => { last = Date.now(); }).observe(document, {subtree: true, childList: true, attributes: true, characterData: true});
+  // what the page holds coming and changing, not its styling: a class or
+  // a style flipped several times a second (a carousel, a spinner, an ad)
+  // kept a page from ever being quiet (EWeb, 12 Dec 2026)
+  new MutationObserver(() => { last = Date.now(); }).observe(document, {subtree: true, childList: true, characterData: true});
+  // the page a press went to (same origin): the press has made EWeb wait
+  // already, so it is sent sooner
+  let most = MOST;
+  try {
+    const at = Number(sessionStorage.getItem("aera-gw-press") || 0);
+    sessionStorage.removeItem("aera-gw-press");
+    if (at && Date.now() - at < 15000)
+      most = AFTER_PRESS_MOST;
+  } catch (x) {}
 
   // the snapshot as sent and changed by presses since (the copy EWeb has),
   // each live element's node in it, the presses' elements by number
@@ -229,6 +241,7 @@
     const r = e.getBoundingClientRect();
     const at = {bubbles: true, cancelable: true, composed: true, view: window, button: 0,
                 clientX: r.left + r.width / 2, clientY: r.top + r.height / 2};
+    try { sessionStorage.setItem("aera-gw-press", String(Date.now())); } catch (x) {}
     try { e.focus({preventScroll: true}); } catch (x) {}
     e.dispatchEvent(new PointerEvent("pointerdown", Object.assign({pointerId: 1, isPrimary: true, buttons: 1}, at)));
     e.dispatchEvent(new MouseEvent("mousedown", Object.assign({buttons: 1}, at)));
@@ -237,18 +250,22 @@
     e.click();
     const t0 = Date.now();
     let quiet = Date.now(), seen = 0;
+    // (quiet once nothing is added, removed or written: a class or style
+    // flipping all the time doesn't hold it; every change goes to changed())
+    const held = () => records.reduce((n, r) => n + (r.type !== "attributes"), 0);
     while (Date.now() - t0 < PRESS_MOST) {
       await new Promise(ok => setTimeout(ok, 50));
       if (navigating)
         return {went: true};        // the page after it sends its own snapshot
-      if (records.length !== seen) {
-        seen = records.length;
+      if (held() !== seen) {
+        seen = held();
         quiet = Date.now();
       } else if (Date.now() - quiet >= PRESS_QUIET)
         break;
     }
     records.push(...mo.takeRecords());
     mo.disconnect();
+    try { sessionStorage.removeItem("aera-gw-press"); } catch (x) {}    // (it stayed: no page to tell)
     if (navigating)
       return {went: true};
     let parts = changed(records);
@@ -341,7 +358,7 @@
     const check = checking();
     const waiting = Date.now() - last < QUIET || (empty() && Date.now() - started < EMPTY_MOST);
     if (check ? Date.now() - started < CHECK :
-        waiting && Date.now() - started < (empty() ? EMPTY_MOST : MOST)) {
+        waiting && Date.now() - started < (empty() ? EMPTY_MOST : most)) {
       setTimeout(settle, check ? 500 : 200);
       return;
     }
