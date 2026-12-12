@@ -257,10 +257,49 @@ class Gate(unittest.TestCase):
                          "EBACKUP 1 partial 1\n4\t3\t4\t0\t%08x\tC:\\DONE.TXT\n" % zlib.crc32(b"done"))
         st, out, _ = self.req("POST", "/v1/put?" + q(off=16384, **args), data[16384:24576])
         self.assertEqual((st, out), (409, b"at 8192\n"))
-        st, out, _ = self.req("POST", "/v1/put?" + q(off=8192, **args), data[8192:])
-        self.assertEqual(st, 400)       # no crc on the last piece
         self.assertEqual(self.put_file(a, s, "C:\\HALF.BIN", data, 1, 1, 0), (200, b"safe\n"))
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+
+    def test_a_last_piece_without_its_crc_takes_the_gateways(self):
+        """1.3: the Atari may leave the CRC to the Gateway (EBackup 0.9's whole files)"""
+        a, s = "Falcon", "NoCrc"
+        data = os.urandom(20000)
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        args = dict(a=a, s=s, p="C:\\X.BIN", size=len(data), date=1, time=2, attr=0)
+        self.assertEqual(self.req("POST", "/v1/put?" + q(off=0, **args), data[:8192])[:2], (200, b"at 8192\n"))
+        self.assertEqual(self.req("POST", "/v1/put?" + q(off=8192, **args), data[8192:])[:2], (200, b"safe\n"))
+        st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertIn(("%08x\tC:\\X.BIN" % zlib.crc32(data)).encode(), out)
+        self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+
+    def test_a_whole_file_in_one_put_goes_to_the_disk_as_it_comes(self):
+        """1.3: a file sent whole, bigger than a piece kept in memory, its CRC the Gateway's"""
+        a, s = "Falcon", "Whole"
+        data = os.urandom(backupgate.PIECE_MAX + 123457)
+        files = {"C:\\BIG.TIF": (data, 7, 8)}
+        st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        args = dict(a=a, s=s, p="C:\\BIG.TIF", off=0, size=len(data), date=7, time=8, attr=0x20)
+        LOG.clear()
+        self.assertEqual(self.req("POST", "/v1/put?" + q(**args), data)[:2], (200, b"safe\n"))
+        self.assertEqual(self.backup(a, s, files, send=())[0], 200)
+        head, m = self.manifest(a, s)
+        self.assertEqual(m["C:\\BIG.TIF"][4], zlib.crc32(data) & 0xFFFFFFFF)
+        st, out, _ = self.req("GET", "/v1/file?" + q(a=a, s=s, v=head.split()[2], p="C:\\BIG.TIF"))
+        self.assertEqual((st, out == data), (200, True))
+        self.assertTrue(any("1 piece" in l for l in LOG), LOG)
+
+    def test_a_whole_file_refused_is_read_all_the_same(self):
+        """refused before its body is read, the Atari still sending it hears why, and the line goes on"""
+        data = bytes(backupgate.PIECE_MAX + 1000)
+        args = dict(a="Falcon", s="NotBegun", p="C:\\X", off=0, size=len(data), date=0, time=0, attr=0)
+        st, out, _ = self.req("POST", "/v1/put?" + q(**args), data)
+        self.assertEqual((st, out), (409, b"backupgate: no backup begun\n"))
+        self.req("POST", "/v1/begin?" + q(a="Falcon", s="Bad"), b"")
+        args.update(s="Bad", crc="12345678")
+        st, out, _ = self.req("POST", "/v1/put?" + q(**args), data)
+        self.assertEqual(st, 422)
+        self.assertEqual(self.req("GET", "/v1/")[0], 200)       # the same connection, still good
+        self.req("POST", "/v1/abort?" + q(a="Falcon", s="Bad"), b"")
 
     def test_answers_go_out_at_once(self):
         """each answer whole and at once (TCP_NODELAY, one write): a client that delays its ACKs, as STinG may, and
