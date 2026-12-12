@@ -95,9 +95,13 @@ typedef struct {
 	   in bytes), read into d; else the word (the DSP asks for data) */
 	unsigned long (*get16)(unsigned short *d, int cols, int rows, long pitch);
 	unsigned long (*get24)(unsigned char *d, int cols, int rows, long pitch);
+	/* n words of 3 bytes each to the DSP, from b (a PNG's R G B row);
+	   NULL in a port without it (the 68030 unfilters PNGs) */
+	void (*put24)(const unsigned char *b, long n);
 } PIC_DSP;
 #define PIC_DSP_JPEG   0
 #define PIC_DSP_DITHER 1
+#define PIC_DSP_PNG    2		/* dsp/png.a56 */
 /* set by the program where it may use the DSP (atari/dspjpeg.c's
    dspjpeg_port), NULL: the 68030 does it all. The first JPEG decoded
    with it checks it on a known picture; if the DSP gets it wrong, or
@@ -119,6 +123,14 @@ extern int pic_dsp_shrink;
    more, pictures big enough to be worth it); 0: the 68030 (the tests
    compare the two) */
 extern int pic_dsp_dither;
+/* 1 (as it starts): an 8-bit R G B PNG (not interlaced, no
+   transparency) is unfiltered and scaled on the DSP (dsp/png.a56), where
+   the port has put24; 0: the 68030 (the tests compare the two) */
+extern int pic_dsp_png;
+extern int pic_gif_own;		/* 0: every GIF through libnsgif (for the tests) */
+/* where those PNGs are unfiltered: "DSP", "68030" (not to be had, or it
+   failed its check or stopped answering), "-" (not tried yet) */
+const char *pic_png_state(void);
 /* where pictures are dithered (16 colours and more): "DSP", "68030"
    (not to be had, or it failed its check or stopped answering), "-" (not
    tried yet) */
@@ -145,7 +157,7 @@ typedef struct {
    and may be made again; pic_pal_free gives its table back */
 void pic_pal_init(PIC_PAL *pal, int n, const unsigned char rgb[][3]);
 void pic_pal_free(PIC_PAL *pal);
-/* Soft (Erez, 21 Nov 2026, EContact's photos): the share of each pixel's
+/* Soft (decided 21 Nov 2026, EContact's photos): the share of each pixel's
    error the dithers pass on, in sixteenths, 1 to 16 (0 or 16: all of it,
    Floyd-Steinberg as it always was, byte for byte, at no cost). Less is
    less grain where the palette has no near colour (a pastel among 256's
@@ -181,7 +193,7 @@ typedef struct pic_dither_rows PIC_DITHER;
 PIC_DITHER *pic_dither_open(long w, PIC_PAL *pal);
 void pic_dither_row(PIC_DITHER *dt, const unsigned short *px, const unsigned char *alpha, unsigned char *out);
 void pic_dither_close(PIC_DITHER *dt);
-/* Sharp (Erez, 5 Nov 2026, EPDF's first): from here each pixel its
+/* Sharp (decided 5 Nov 2026, EPDF's first): from here each pixel its
    nearest pen, no dither, as without room for the errors. For a picture
    of few colours (a screenshot, a diagram) on 16 colours or fewer, whose
    letters a dither makes dots; photos keep the dither (the caller
