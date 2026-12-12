@@ -466,9 +466,13 @@ sudo aera-gateway install ftp --no-library
   (pieces of 480 characters at most, joined), for the next PREPARE alone,
   dropped at RESET and at the session's end; without it or with a wrong one,
   `450 the PDF needs a password`. aerapdf has it as pdfgate gives it, and
-  eftpgate logs the command word alone. That variant has no password, so
-  it isn't kept in the cache: it is sent once and removed (or removed when
-  the session ends).
+  eftpgate logs the command word alone. With EPDF 2.61's aerapdf
+  (`--keep-password`), the variant is written under that password
+  (AES-256) and cached as any, so it opens again at once, without the
+  password and without being made again, and MLSD gives it
+  `AERA.state=ready`; EPDF asks for the password to open it. An older
+  aerapdf writes it without the password, and then it isn't kept: it is
+  sent once and removed (or removed when the session ends).
 - **A JPEG** (`.jpg` or `.jpeg` with a JPEG's bytes; decided 3 Dec 2026)
   is a document of its own, whatever `--library-other` says: MLSD gives it
   `AERA.kind=picture;AERA.pages=1`, it is indexed by its name alone, and a
