@@ -17,8 +17,10 @@
  * --pal FILE: the palette, N x (R, G, B) bytes; without it the palette is
  * chosen (a median cut) from the first frame and sent with it.
  *
- * In, on stdin, for each frame: an 8-byte head ("F", 0, u16 threshold x
- * 16, u32 time in ms, big-endian), then W x H x 3 bytes of RGB.
+ * In, on stdin, for each frame: an 8-byte head ("F", flags, u16 threshold
+ * x 16, u32 time in ms, big-endian), then W x H x 3 bytes of RGB. The
+ * flags: bit 0 the book cleared (--vq), bit 1 a whole picture, every
+ * group sent as the first frame's (videogate's refresh over UDP).
  * "Q" as a head's first byte ends it.
  * Out, on stdout: the stream's packets (DESIGN.md 3.2): a "P" packet
  * before the first frame where there is a palette, then a "V" packet for
@@ -373,6 +375,7 @@ static void packet(int type, int flags, const uint8_t *body, long n)
 
 /* the runs of groups that changed (videnc.py's encode), as a "V" body:
    u32 time, u16 runs, then u16 skip, u16 count and the groups for each */
+static int refresh;		/* the head's bit 1 after the first: every group sent */
 static long encode(uint32_t ms, double thresh, int first)
 {
 	long n = 6, pos = 0, nruns = 0;
@@ -382,7 +385,9 @@ static long encode(uint32_t ms, double thresh, int first)
 		for (x = 0; x < upr; x++) {
 			long g = (long)y * upr + x;
 			int c = 0;
-			if (first || thresh <= 0)
+			if (refresh)
+				c = 1;		/* (every group: the Atari's screen may be wrong) */
+			else if (first || thresh <= 0)
 				c = memcmp(gr + g * gb, shown + g * gb, (size_t)gb) != 0;
 			else {
 				long s = 0;
@@ -501,7 +506,7 @@ static int lighter_first(const void *a, const void *b)
 
 int main(int argc, char **argv)
 {
-	int i, x, y, first = 1;
+	int i, x, y, first = 1, whole;
 	const char *palf = 0;
 	uint8_t *in;
 	long fbytes;
@@ -611,17 +616,21 @@ int main(int argc, char **argv)
 		reduce(in);
 		colours();
 		groups();
+		/* (the head's bit 1: a whole picture, every group, as the first:
+		   videogate's refresh, a UDP stream's frame lost too late, docs/UDP.md 3) */
+		whole = first || (h[1] & 2);
+		refresh = !first && (h[1] & 2);
 		if (vq) {
-			int clear = first || (h[1] & 1);
+			int clear = whole || (h[1] & 1);
 			if (clear)
 				vq_clear();
 			n = encode_vq((uint32_t)h[4] << 24 | (uint32_t)h[5] << 16 | (uint32_t)h[6] << 8 | h[7],
-				      (double)((unsigned)h[2] << 8 | h[3]) / 16.0, first);
-			packet('Q', first | clear << 1, out, n);
+				      (double)((unsigned)h[2] << 8 | h[3]) / 16.0, whole);
+			packet('Q', whole | clear << 1, out, n);
 		} else {
 			n = encode((uint32_t)h[4] << 24 | (uint32_t)h[5] << 16 | (uint32_t)h[6] << 8 | h[7],
-				   (double)((unsigned)h[2] << 8 | h[3]) / 16.0, first);
-			packet('V', first, out, n);
+				   (double)((unsigned)h[2] << 8 | h[3]) / 16.0, whole);
+			packet('V', whole, out, n);
 		}
 		fflush(stdout);
 		first = 0;
