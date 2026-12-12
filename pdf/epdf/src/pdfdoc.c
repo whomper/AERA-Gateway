@@ -241,8 +241,34 @@ int pdf_prepared_unicode(PDOC *d, const PPREP *pp, SBUF *text)
 	return prepared_stream(d, pp->utext, text);
 }
 
+int pdf_prepared_marks(PDOC *d, long n, long *v, int max)
+{
+	POBJ *res, *box, *pg, *a, *m;
+	long rot, i;
+	int k = 0;
+
+	if (!d->prepared || !(pg = pdf_page(d, n, &res, &box, &rot)))
+		return 0;
+	a = pd_get(d, pg, "AERA");
+	m = a && a->t == PO_DICT ? pd_get(d, a, "Marks") : NULL;
+	if (!m || m->t != PO_ARR)
+		return 0;
+	for (i = 0; i + 2 < m->a && k < max; i += 3) {
+		POBJ *o = pa_at(m, i), *l = pa_at(m, i + 1), *c = pa_at(m, i + 2);
+
+		if (!o || !l || !c || o->t != PO_INT || l->t != PO_INT || c->t != PO_INT || o->a < 0 || l->a <= 0)
+			continue;
+		v[3 * k] = o->a;
+		v[3 * k + 1] = l->a;
+		v[3 * k + 2] = c->a & 0xFFF;
+		k++;
+	}
+	return k;
+}
+
 void pdf_close(PDOC *d)
 {
+	pdf_inflate_hold(d, 0);
 	pdf_text_cleanup(d);
 	pdf_free(d, d->pageidx, d->npages * 4);
 	pdf_free(d, d->os_buf, d->os_len);

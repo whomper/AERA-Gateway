@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * epovl.c - EPDF.PRG's side of epdfnet.ovl and epdfedit.ovl (epovl.h).
+ * epovl.c - EPDF.PRG's side of its overlays (epovl.h): epdfnet.ovl, epdfedit.ovl,
+ * epdflib.ovl, epdfpic.ovl and epdfui.ovl.
  *
  * epovl_need loads an overlay the first time a command needs it (the
  * command asks first, and stops when it can't be had: the alert says
@@ -15,6 +16,18 @@
  * epdfnet.ovl stays loaded once it is (a translation or a Gateway copy
  * belongs to the document); epdfedit.ovl is given back when no edit,
  * save or printing is under way (epovl_idle).
+ *
+ * epdfpic.ovl (the JPX and JBIG2 decoders) is asked for by pdfimg.c on the
+ * picture stack, where nothing may call the AES: it loads quietly, and when
+ * it can't be had the picture is left out as one refused memory is ("ovl-
+ * failed" in the log; missing, damaged or another build's isn't tried
+ * again). It stays while documents are open and is given back when the
+ * last one closes or a page or picture is refused memory (epovl_pic_free,
+ * from doc.c), never while a decoder is open (pic_open).
+ *
+ * epdfui.ovl (Options > Settings..., Help > Keys...) is loaded by the first
+ * of them and kept, given back with epdfpic.ovl (epovl_spare), never while
+ * its dialog is up (ui_open).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,15 +40,17 @@
 #include "gemui.h"
 #include "epdf.h"
 #include "epovl.h"
+#include "pdf.h"
 
 #ifndef EP_OVL_ABI
 #error "EP_OVL_ABI: the Makefile gives it"
 #endif
 
 /* mkovl.py's lists (build/gen/epnet_imports.c, epedit_imports.c) */
-extern const void *const epnet_imports[], *const epedit_imports[], *const eplib_imports[];
+extern const void *const epnet_imports[], *const epedit_imports[], *const eplib_imports[], *const eppic_imports[],
+	*const epui_imports[];
 extern const unsigned long epnet_imports_n, epnet_imports_crc, epedit_imports_n, epedit_imports_crc, eplib_imports_n,
-	eplib_imports_crc;
+	eplib_imports_crc, eppic_imports_n, eppic_imports_crc, epui_imports_n, epui_imports_crc;
 
 /* the rigs' (epdf.inf's PRINTTO= and PRINTRANGE=), read by prjob.c */
 const char *prjob_device;
@@ -56,10 +71,14 @@ static OV ov[EPOVL_N] = {
 	{ "epdfnet.ovl", "EPDFNET.OVL", "EPNI", epnet_imports, &epnet_imports_n, &epnet_imports_crc, EPOVL_NET_MAGIC, NULL, NULL, 0, 0 },
 	{ "epdfedit.ovl", "EPDFEDIT.OVL", "EPEI", epedit_imports, &epedit_imports_n, &epedit_imports_crc, EPOVL_EDIT_MAGIC, NULL, NULL, 0, 0 },
 	{ "epdflib.ovl", "EPDFLIB.OVL", "EPLI", eplib_imports, &eplib_imports_n, &eplib_imports_crc, EPOVL_LIB_MAGIC, NULL, NULL, 0, 0 },
+	{ "epdfpic.ovl", "EPDFPIC.OVL", "EPPI", eppic_imports, &eppic_imports_n, &eppic_imports_crc, EPOVL_PIC_MAGIC, NULL, NULL, 0, 0 },
+	{ "epdfui.ovl", "EPDFUI.OVL", "EPUI", epui_imports, &epui_imports_n, &epui_imports_crc, EPOVL_UI_MAGIC, NULL, NULL, 0, 0 },
 };
 #define NET ((const EPOVL_NET *)ov[EPOVL_NET_ID].image)
 #define EDIT ((const EPOVL_EDIT *)ov[EPOVL_EDIT_ID].image)
 #define LIB ((const EPOVL_LIB *)ov[EPOVL_LIB_ID].image)
+#define PIC ((const EPOVL_PIC *)ov[EPOVL_PIC_ID].image)
+#define UI ((const EPOVL_UI *)ov[EPOVL_UI_ID].image)
 
 /* what epdfnet.ovl is given when it loads */
 static char paths[EPOVL_N][256];	/* (in BSS) */
@@ -116,7 +135,8 @@ static void net_loaded(void)
 	NET->tr_set(0, NET->translate_code_ok(tr_lang) ? tr_lang : "");
 }
 
-int epovl_need(int id)
+/* the overlay loaded: 1, or 0 with *kind (its log's word) */
+static int load(int id, const char **kind)
 {
 	OV *o = &ov[id];
 	OVL_IMPORTS im;
@@ -138,20 +158,8 @@ int epovl_need(int id)
 		im.result = OVL_IMP_OTHER;
 	}
 	if (!img) {
-		/* the words of render.ovl's (rdraw.c); logged first, as the
-		   alert waits for the user */
-		const char *kind = pf_size(o->path) < 0 ? "missing" : later ? "memory" :
-				   im.result == OVL_IMP_OTHER ? "other" : "damaged";
-
-		log_event("ovl-failed", o->file, kind);
-		if (kind[0] == 'm' && kind[1] == 'i')
-			alert(1, "[1][%s is missing: copy it from EPDF's release, beside EPDF.PRG.][ OK ]", o->name);
-		else if (later)
-			alert(1, "[1][Not enough memory for %s.][ OK ]", o->name);
-		else if (im.result == OVL_IMP_OTHER)
-			alert(1, "[1][%s doesn't suit this EPDF: take the one from its release.][ OK ]", o->name);
-		else
-			alert(1, "[1][%s is damaged: copy it again from EPDF's release.][ OK ]", o->name);
+		*kind = pf_size(o->path) < 0 ? "missing" : later ? "memory" : im.result == OVL_IMP_OTHER ? "other" : "damaged";
+		log_event("ovl-failed", o->file, *kind);
 		return 0;
 	}
 	ovl_flush();			/* (its code was written as data) */
@@ -167,25 +175,91 @@ int epovl_need(int id)
 	return 1;
 }
 
+int epovl_need(int id)
+{
+	const OV *o = &ov[id];
+	const char *kind;
+
+	if (o->image)
+		return 1;
+	if (load(id, &kind))
+		return 1;
+	/* the words of render.ovl's (rdraw.c) */
+	if (kind[0] == 'm' && kind[1] == 'i')
+		alert(1, "[1][%s is missing: copy it from EPDF's release, beside EPDF.PRG.][ OK ]", o->name);
+	else if (kind[0] == 'm')
+		alert(1, "[1][Not enough memory for %s.][ OK ]", o->name);
+	else if (kind[0] == 'o')
+		alert(1, "[1][%s doesn't suit this EPDF: take the one from its release.][ OK ]", o->name);
+	else
+		alert(1, "[1][%s is damaged: copy it again from EPDF's release.][ OK ]", o->name);
+	return 0;
+}
+
 int epovl_loaded(int id)
 {
 	return ov[id].image ? ov[id].loads : -ov[id].loads;
 }
 
+static int pic_open;			/* decoders open: jpx_decode under way, jb2_open's not closed */
+
+static void give_back(OV *o)
+{
+	char room[24];
+
+	free(o->image);
+	o->image = NULL;
+	snprintf(room, sizeof room, "room %ld", heap_room());
+	log_event("ovl-free", o->file, room);
+}
+
 void epovl_idle(void)
 {
-	OV *o = &ov[EPOVL_EDIT_ID];
+	if (EDIT && !EDIT->edjob_on() && !EDIT->prjob_on())
+		give_back(&ov[EPOVL_EDIT_ID]);
+}
 
-	if (o->image && !EDIT->edjob_on() && !EDIT->prjob_on()) {
-		free(o->image);
-		o->image = NULL;
-		{
-			char room[24];
+/* epdfpic.ovl kept while documents are open (a book of JBIG2 scans would
+   load it again for every page) and epdfui.ovl once Settings has been
+   opened (opened again without the disk): both given back when the last
+   document closes or a page or a picture is refused memory (doc.c), unless
+   a decoder is open or the dialog is up */
+static int ui_open;
 
-			snprintf(room, sizeof room, "room %ld", heap_room());
-			log_event("ovl-free", o->file, room);
-		}
-	}
+void epovl_spare(void)
+{
+	if (PIC && !pic_open)
+		give_back(&ov[EPOVL_PIC_ID]);
+	if (UI && !ui_open)
+		give_back(&ov[EPOVL_UI_ID]);
+}
+
+/* ---------------------------------------------------------------- epdfui.ovl */
+
+short settings_fsel;			/* (gatedlg.c's tick, read by epdf.c after OK) */
+
+const char *gate_dialog_host(void) { return UI ? UI->gate_dialog_host() : ""; }
+
+int gate_dialog_tr(char *host, int hostcap, unsigned short *port, char *to, int tocap, const char *to_name,
+		   int (*pick)(char *, int, char *, int, short, short), void (*languages)(void), GWCONV *gw)
+{
+	int r;
+
+	if (!epovl_need(EPOVL_UI_ID))
+		return 0;
+	ui_open++;
+	r = UI->gate_dialog_tr(host, hostcap, port, to, tocap, to_name, pick, languages, gw);
+	ui_open--;
+	return r;
+}
+
+void keys_dialog(void)
+{
+	if (!epovl_need(EPOVL_UI_ID))
+		return;
+	ui_open++;
+	UI->keys_dialog();
+	ui_open--;
 }
 
 /* ---------------------------------------------------------------- epdfnet.ovl */
@@ -382,6 +456,19 @@ void lib_title(const char *path, char *out, int n)
 	else
 		snprintf(out, (size_t)n, "%s", path);
 }
+int libview_click(short mx, short my, short clicks, short kstate, short right)
+{
+	return LIB ? LIB->libview_click(mx, my, clicks, kstate, right) : 0;
+}
+void libview_close(void) { if (LIB) LIB->libview_close(); }
+short libview_handle(void) { return LIB ? LIB->libview_handle() : -1; }
+int libview_key(short kstate, short key) { return LIB ? LIB->libview_key(kstate, key) : 0; }
+void libview_message(const short *msg) { if (LIB) LIB->libview_message(msg); }
+int libview_open(void) { return LIB ? LIB->libview_open() : 0; }
+void libview_opened(int ok) { if (LIB) LIB->libview_opened(ok); }
+int libview_store(const char *local) { return LIB ? LIB->libview_store(local) : 0; }
+void libview_stored(int ok) { if (LIB) LIB->libview_stored(ok); }
+int libview_turn(void) { return LIB ? LIB->libview_turn() : 0; }
 const char *lib_words(char *w, int n, long *done, long *total)
 {
 	if (LIB)
@@ -389,4 +476,94 @@ const char *lib_words(char *w, int n, long *done, long *total)
 	w[0] = '\0';
 	*done = *total = 0;
 	return w;
+}
+
+/* ---------------------------------------------------------------- epdfpic.ovl */
+
+/* pdfimg.c's hooks (it sets them at the start), copied into the overlay's */
+void (*jpx_progress)(long done, long of);
+void (*jb2_progress)(long done, long of);
+static int pic_bad;			/* missing, damaged or another build's: not tried again */
+
+/* the decoders, loaded on the picture stack (no alert there): NULL when they
+   can't be had, *memory 1 when for want of memory (tried again next time) */
+static const EPOVL_PIC *pic(int *memory)
+{
+	const char *kind;
+
+	*memory = 0;
+	if (!PIC) {
+		int ok;
+
+		if (pic_bad)
+			return NULL;
+		/* (from the main heap: a picture's slices run in its zone, given
+		   back when the picture ends; doc.c's doc_heap_main) */
+		if (pdf_main_heap)
+			pdf_main_heap(1);
+		ok = load(EPOVL_PIC_ID, &kind);
+		if (pdf_main_heap)
+			pdf_main_heap(0);
+		if (!ok) {
+			if (kind[0] == 'm' && kind[1] == 'e')
+				*memory = 1;
+			else
+				pic_bad = 1;
+			return NULL;
+		}
+	}
+	*PIC->jpx_progress = jpx_progress;
+	*PIC->jb2_progress = jb2_progress;
+	return PIC;
+}
+
+int jpx_info(const uint8_t *d, long n, int reduce, int *w, int *h, int *comps, int *levels)
+{
+	int memory;
+	const EPOVL_PIC *p = pic(&memory);
+
+	if (!p)
+		return memory ? JPX_MEMORY : JPX_UNSUPPORTED;
+	return p->jpx_info(d, n, reduce, w, h, comps, levels);
+}
+
+int jpx_decode(const uint8_t *d, long n, int reduce, JPX_ROW row, void *u, int (*poll)(void), int *w, int *h, int *comps)
+{
+	int memory, r;
+	const EPOVL_PIC *p = pic(&memory);
+
+	if (!p)
+		return memory ? JPX_MEMORY : JPX_UNSUPPORTED;
+	pic_open++;
+	r = p->jpx_decode(d, n, reduce, row, u, poll, w, h, comps);
+	pic_open--;
+	return r;
+}
+
+JB2 *jb2_open(const uint8_t *globals, long gn, const uint8_t *data, long n, int (*poll)(void), int *err)
+{
+	int memory;
+	const EPOVL_PIC *p = pic(&memory);
+	JB2 *j;
+
+	if (!p) {
+		*err = memory ? JB2_MEMORY : JB2_UNSUPPORTED;
+		return NULL;
+	}
+	if ((j = p->jb2_open(globals, gn, data, n, poll, err)) != NULL)
+		pic_open++;
+	return j;
+}
+
+/* (the rest only on a decoder jb2_open gave: the overlay is there till it
+   is closed) */
+void jb2_size(const JB2 *j, int *w, int *h) { PIC->jb2_size(j, w, h); }
+int jb2_row(JB2 *j, uint8_t *row) { return PIC->jb2_row(j, row); }
+int jb2_error(const JB2 *j) { return PIC->jb2_error(j); }
+void jb2_close(JB2 *j)
+{
+	if (j && PIC) {
+		PIC->jb2_close(j);
+		pic_open--;
+	}
 }

@@ -4,7 +4,7 @@
  * plat.h - the file layer common/src (util.c, futil.c) and EPDF's own
  * files (the INF, the text cache) take: GEMDOS on the Atari
  * (pdfio_tos.c), POSIX on the host (pdfio_host.c) for the tests. And
- * what common's conn.c and net_tos.c take for the Pi converter: the
+ * what common's conn.c and net_tos.c take for the Gateway converter: the
  * clock, the date and the turn they give while they wait (pftime_tos.c;
  * the host's tests bring their own).
  */

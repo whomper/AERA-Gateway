@@ -7,11 +7,12 @@
  *
  * the paragraphs joined (a soft break is a space); with "marks" every
  * soft break shows as " ~ " instead, to see where the paragraphs were taken
+ * (PDFTEXT_MARKS=1: the highlights' text as [[RGB:...]])
  * to go on.
  *
  *     pdftext --index FILE.pdf
  *
- * the whole document's text for the Library's index on the Pi (docs/
+ * the whole document's text for the Library's index on the Gateway (docs/
  * LIBRARY.md), in one run: a first line "pages N kind K title T" (K master,
  * master-pages or optimised; T the /Info /Title, maybe empty, to the end of
  * the line), then each page's text after a form feed, in UTF-8, pictures
@@ -174,6 +175,7 @@ int main(int argc, char **argv)
 	ptext_init(&t);
 	t.soft = 1;
 	t.pics = 1;
+	t.marks = getenv("PDFTEXT_MARKS") != NULL;	/* (highlights as [[RGB:...]]: tests/marks.py) */
 	if (pdf_page_text(&d, n, &t) != 0)
 		fprintf(stderr, "pdftext: page %ld not read\n", n + 1);
 	for (i = 0; i < t.text.len; i++) {
@@ -181,10 +183,22 @@ int main(int argc, char **argv)
 			fputs(argc > 3 ? " ~ " : " ", stdout);
 		else if (t.text.s[i] == 0x7F)
 			fputs("[picture ", stdout);
+		else if (t.text.s[i] == PT_MARK_ON && i + 3 < t.text.len) {
+			printf("[[%.3s:", t.text.s + i + 1);
+			i += 3;
+		} else if (t.text.s[i] == PT_MARK_OFF)
+			fputs("]]", stdout);
 		else
 			putchar(t.text.s[i]);
 	}
+	if (getenv("PDFTEXT_OOM"))	/* (allocations refused: tests/contentmem.py) */
+		fprintf(stderr, "oom %ld\n", d.st.oom);
+	i = t.failed;	/* (a page not read is told apart from an empty one: tests/contentmem.py) */
 	ptext_free(&t);
 	pdf_close(&d);
+	if (i) {
+		fprintf(stderr, "pdftext: page %ld failed\n", n + 1);
+		return 3;
+	}
 	return 0;
 }

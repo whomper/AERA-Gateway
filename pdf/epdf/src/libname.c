@@ -1,9 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * libname.c - the Library's names and words between the Pi's UTF-8 and the
+ * libname.c - the Library's names and words between the Gateway's UTF-8 and the
  * Atari's character set (3 Dec 2026: Hebrew names were shown in the order
- * stored, and Hebrew words typed in Find went to the Pi in the Atari's set).
+ * stored, and Hebrew words typed in Find went to the Gateway in the Atari's set).
  */
 #include <stdlib.h>
 #include <string.h>

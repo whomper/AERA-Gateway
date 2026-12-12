@@ -1,26 +1,26 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * pigate.h - a PDF converted by the Pi (pdfgate, AERA-Gateway's pdf
- * service) instead of by the Atari: EConvert's Pi mode and EPDF's. The
+ * pigate.h - a PDF converted by the AERA Gateway (pdfgate, AERA-Gateway's pdf
+ * service) instead of by the Atari: EConvert's Gateway mode and EPDF's. The
  * exchange is docs/PI-GATEWAY.md: POST /convert, 102 Processing with
- * X-Progress while the Pi works, the converted PDF back.
+ * X-Progress while the Gateway works, the converted PDF back.
  *
  * The PDF is read from disk and the result written to disk a piece at a
  * time (nothing held whole: an ST with 1 MB can do it). The waits are
  * conn.c's, which give pf_idle its turns; conn_stop (Esc, Stop) ends
- * them. Nothing here runs unless the caller asks for the Pi.
+ * them. Nothing here runs unless the caller asks for the Gateway.
  */
 #ifndef PIGATE_H
 #define PIGATE_H
 
-/* what the Pi is asked for: EConvert's settings (CVOPT's), as the query */
+/* what the Gateway is asked for: EConvert's settings (CVOPT's), as the query */
 typedef struct {
-	const char *pages;		/* "none", "mono", "colour"; NULL: the Pi's default */
+	const char *pages;		/* "none", "mono", "colour"; NULL: the Gateway's default */
 	const char *photos;		/* "indexed", "jpeg"; NULL */
 	const char *pictures;		/* "page", "screen"; NULL */
-	int page_w, pic_w;		/* 0: the Pi's default */
-	int page_double;		/* 1, 0; -1: the Pi's default */
+	int page_w, pic_w;		/* 0: the Gateway's default */
+	int page_double;		/* 1, 0; -1: the Gateway's default */
 	const char *translate;		/* a language (ISO 639-1): each page's text translated too
 					   (docs/PI-GATEWAY.md, "translate"); NULL: not asked */
 	int thumbs;			/* 1: each page's /Thumb (thumbs=1; AERA-Gateway with it only:

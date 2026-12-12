@@ -401,6 +401,17 @@ static void use_front(void)
 	}
 }
 
+/* the Library window in front (its keys, ^U, ^W) */
+static int lib_front(void)
+{
+	short h = libview_handle(), t = -1, d;
+
+	if (h < 0)
+		return 0;
+	wind_get(0, WF_TOP, &t, &d, &d, &d);
+	return t == h;
+}
+
 /* textwin.c's: a window made again (a zoom) has a new handle */
 static void handle_moved(short was, short now)
 {
@@ -840,7 +851,7 @@ static struct edpaths {
 	long lib_ver;				/* ... and the version opened (a store's base) */
 	long lib_id;				/* ... and its id there (an edit under another name: "L id") */
 	int lib_told;				/* "kept as it is" said once */
-	/* a Library document's pages since it was opened (its edits, sent to the Pi as a page
+	/* a Library document's pages since it was opened (its edits, sent to the Gateway as a page
 	   list: LIBRARY.md's SITE EDIT): each page's origin << 24 | its page there (0-based),
 	   origin 0 the master, 1 to 4 the PDFs inserted (lib_ins); NULL while as opened */
 	long *lib_map, lib_npages, *lib_next, lib_nnext;
@@ -855,7 +866,7 @@ static int ed_changed EPDOC;
 /* ---------------------------------------------------------------- the Library
    (decided 1 Dec 2026; docs/LIBRARY.md): the family dialog's place beside
    the drives where the Gateway's address is set (epdflib.ovl, loaded for
-   the dialog); a document opened from it is made for this Atari by the Pi
+   the dialog); a document opened from it is made for this Atari by the Gateway
    and fetched (lib_open), shown under its Library name; Save as... into it
    stores the document (its original, where an optimised copy has one) */
 #define PW_TYPED 128			/* the most typed (askpass: 127) */
@@ -896,6 +907,68 @@ static void lib_open_doc(const char *path, const char *pw)
 	menus_due = 1;
 }
 
+static void page_step(long d);
+static int lib_goto;			/* the page to show once it is open (a find's line in the Library window) */
+static int lib_win_open, lib_win_store;	/* the opening, the store asked by the Library window */
+
+/* (libview.h: the Library window's calls into EPDF.PRG) */
+void epdf_lib_open(const char *path, int page)
+{
+	lib_tries = 0;
+	lib_goto = page;
+	lib_win_open = 1;
+	lib_open_doc(path, NULL);
+	if (!lib_busy())
+		lib_win_open = 0;
+}
+
+int epdf_lib_store(const char *local, const char *path)
+{
+	if (lib_busy())
+		return 0;
+	snprintf(lib_job, sizeof lib_job, "%s", path);
+	snprintf(lib_src, sizeof lib_src, "%s", local);
+	lib_owner = NULL;
+	lib_mode = 0;
+	lib_win_store = 1;
+	if (!lib_store(lib_src, lib_job, 0)) {
+		lib_src[0] = 0;
+		lib_win_store = 0;
+		alert(1, "[1][The Library isn't answering.|Check that the Gateway is on.][ OK ]");
+		return 0;
+	}
+	menus_due = 1;
+	return 1;
+}
+
+void epdf_lib_title_of(const char *local, char *out, int n)
+{
+	if (doc_is_open() && !strcasecmp(doc_path(), local)) {
+		char t[FP_LONG];
+
+		doc_title(t, sizeof t);
+		if (t[0])
+			snprintf(out, (size_t)n, "%s", t);
+	}
+}
+
+int epdf_file_open(const char *path)
+{
+	return doc_open_anywhere(path);
+}
+
+/* the Library window told how an opening or a store it asked for ended */
+static void lib_win_told(int storing, int ok)
+{
+	if (storing && lib_win_store) {
+		lib_win_store = 0;
+		libview_stored(ok);
+	} else if (!storing && lib_win_open) {
+		lib_win_open = 0;
+		libview_opened(ok);
+	}
+}
+
 /* the job's end: the copy opened under its Library name, or the password
    asked, or what went wrong said */
 static void lib_ended(void)
@@ -909,6 +982,7 @@ static void lib_ended(void)
 	if (r == REPO_STOPPED) {
 		log_event(storing ? "library-store" : "library-open", "stopped", NULL);
 		lib_src[0] = 0;
+		lib_win_told(storing, 0);
 		return;
 	}
 	if (r == REPO_OLD) {
@@ -924,8 +998,10 @@ static void lib_ended(void)
 		log_event("password-asked", lib_tries ? "again" : "first", "library");
 		a = askpass("EPDF", title, typed, sizeof typed, lib_tries > 0);
 		lib_tries++;
-		if (a != 1)
+		if (a != 1) {
+			lib_win_told(0, 0);
 			return;
+		}
 		u = atari_to_utf8(typed, (long)strlen(typed), &n);
 		askpass_wipe(typed, sizeof typed);
 		if (u) {
@@ -964,6 +1040,22 @@ static void lib_ended(void)
 			lib_src[0] = 0;
 		return;
 	}
+	if (r == REPO_THERE && storing && lib_win_store) {
+		/* (Store document...: the name is taken, asked here) */
+		lib_title(lib_job, title, sizeof title);
+		{
+			char a2[160];
+
+			snprintf(a2, sizeof a2, "[2][%.30s is in the Library|already. Replace it? The one|there goes to its Trash.][Cancel|Replace]", title);
+			if (alert(1, a2) != 2) {
+				lib_src[0] = 0;
+				lib_win_told(1, 0);
+				return;
+			}
+		}
+		lib_store(lib_src, lib_job, -1);
+		return;
+	}
 	if (r == REPO_THERE && storing) {	/* (the dialog asked already: replaced) */
 		if (lib_mode == 2)
 			lib_copy(edp->lib_from, lib_job, -1);
@@ -979,6 +1071,7 @@ static void lib_ended(void)
 		else
 			alert(1, "[1][%.100s][ OK ]", why);
 		lib_src[0] = 0;
+		lib_win_told(storing, 0);
 		return;
 	}
 	lib_tries = 0;
@@ -1004,6 +1097,7 @@ static void lib_ended(void)
 			epdoc_use(was);
 		}
 		win_status(NULL);
+		lib_win_told(1, 1);
 		return;
 	}
 	/* opened: the copy in a window of its own, under its Library name */
@@ -1015,6 +1109,12 @@ static void lib_ended(void)
 	edp->lib_ver = ver;
 	edp->lib_id = id;
 	win_title();
+	if (lib_goto > 0 && doc_view()) {	/* (a find's line: its page) */
+		page_step(lib_goto - 1 - dv_page_at_top(doc_view()));
+		log_event("library-goto", NULL, NULL);
+	}
+	lib_goto = 0;
+	lib_win_told(0, 1);
 }
 
 /* Save as... into the Library: what is stored is the document's original
@@ -1032,11 +1132,11 @@ static void lib_save(const char *path)
 
 		if (same && !ed_changed)
 			return;		/* (as the Library has it) */
-		if (same && edp->lib_map) {	/* its edits as a page list: the Pi builds the master (LIBRARY.md) */
+		if (same && edp->lib_map) {	/* its edits as a page list: the Gateway builds the master (LIBRARY.md) */
 			if (lib_send_edit(edp->lib_ver, 0))
 				return;
 		} else if (!same && edp->lib_map && edp->lib_id > 0) {
-			/* edited, under another name: a new document built on the Pi from the original's master
+			/* edited, under another name: a new document built on the Gateway from the original's master
 			   ("L id" lines), never from this copy (decided 2 Dec 2026) */
 			if (lib_send_edit(0, edp->lib_id))
 				return;
@@ -1122,6 +1222,38 @@ static void open_dialog(void)
 		}
 		open_doc(picked[i]);
 	}
+	free(picked);
+	picked = NULL;
+}
+
+/* Library > Store document... (^T): a PDF or a Word file on this Atari
+   chosen in the family dialog (the drives only), then the Library
+   window's Store dialog (its name, folder and ticks) */
+static const DL_TYPE store_types[] = { { "PDF/Word files", "PDF DOC DOCX" }, { "PDF files", "PDF" }, { "All files", "" } };
+static const FP_SPEC store_spec = { "Store in the Library", "Choose", "No folder opened from yet", "EPDF", store_types, 3 };
+
+static void store_dialog(void)
+{
+	char dir[FP_PATH], (*recent)[FP_PATH];
+
+	if (!(recent = calloc(FP_RECENT, FP_PATH)) || !(picked = calloc(OPEN_MOST, sizeof picked[0]))) {
+		free(recent);
+		alert(1, "[1][Not enough memory for the dialog.][ OK ]");
+		return;
+	}
+	snprintf(dir, sizeof dir, "%s%s", open_dir, open_dir[0] && open_dir[strlen(open_dir) - 1] != '\\' ? "\\" : "");
+	if (open_dir[0])
+		snprintf(recent[0], FP_PATH, "%s", dir);
+	filepick_system = settings_fsel;
+	filepick_place = NULL;
+	npicked = 0;
+	font_for_dialog();
+	filepick_run(&store_spec, dir, recent, took, NULL);
+	font_back();
+	free(recent);
+	log_event("store-dialog", npicked ? "ok" : "cancel", NULL);
+	if (npicked && !lib_is(picked[0]))
+		libview_store(picked[0]);
 	free(picked);
 	picked = NULL;
 }
@@ -1378,7 +1510,7 @@ static const char *ed_own_path(void)
 
 /* a Library document's page map after this edit (taken when the edit has
    been made: ed_ended); an origin no slot is left for: -1, and Save then
-   can't say it to the Pi */
+   can't say it to the Gateway */
 static void lib_map_next(const char *const *srcs, const PSPAGE *pg, long np)
 {
 	long i, *m;
@@ -1866,17 +1998,18 @@ static long find_left EPDOC;			/* pages it may still look at */
    every step of a selection dragged) */
 /* what the menu tree shows (menu_states: set only when it changes); -1 not
    known (a tree just built: menu_rebuild) */
-static signed char ms_was[15] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+static signed char ms_was[18] = { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 };
 static signed char ms_tick = -1, ms_ztick = -1, ms_plural = -1;
 
 static void menu_states(void)
 {
-	static const short cmd[15] = { CMD_COPY, CMD_SELALL, CMD_FIND, CMD_FINDNEXT, CMD_FINDPREV, CMD_PAGES,
+	static const short cmd[18] = { CMD_COPY, CMD_SELALL, CMD_FIND, CMD_FINDNEXT, CMD_FINDPREV, CMD_PAGES,
 				       CMD_SAVEOPT, CMD_ZOOMTOGGLE, CMD_OPEN, CMD_PRINT,
-				       CMD_INSERT, CMD_SAVE, CMD_SAVEAS, CMD_DELPAGE, CMD_GOTO };
+				       CMD_INSERT, CMD_SAVE, CMD_SAVEAS, CMD_DELPAGE, CMD_GOTO,
+				       CMD_LIBOPEN, CMD_LIBSTORE, CMD_LIBFIND };
 	signed char *was = ms_was;
 	DOCVIEW *v = doc_view();
-	signed char now[15], z;
+	signed char now[18], z;
 	/* a job the user started (a copy, a search, the Gateway's conversion):
 	   the commands that would start another are greyed till it ends (D19,
 	   decided 9 Nov 2026) */
@@ -1904,6 +2037,8 @@ static void menu_states(void)
 	now[11] = v && !job && ed_changed;	/* Save: with changes */
 	now[12] = v && !job && !doc_encrypted();	/* Save as... */
 	now[14] = v && doc_pages() > 1;		/* Go to page...: a document of more than one page */
+	now[15] = now[17] = gate_host[0] != 0;	/* the Library: where the Gateway's address is given */
+	now[16] = gate_host[0] && !job && !lib_busy();	/* Store document...: not while a store or an opening runs */
 	{
 		/* Delete page: not the only page, nor every page selected */
 		long np = doc_pages(), sel = strip_selected(NULL, np);
@@ -1923,7 +2058,7 @@ static void menu_states(void)
 			}
 		}
 	}
-	for (i = 0; i < 15; i++)
+	for (i = 0; i < 18; i++)
 		if (now[i] != was[i]) {
 			/* an item's state is its own tree's bit, seen when its menu
 			   drops: set here, no AES call (a copy greys and ungreys ten
@@ -2245,6 +2380,30 @@ static void select_word(short mx, short my);
 static void held_msg(short *m)
 {
 	message(m);
+}
+
+/* a press in the Library window: told at once (the row chosen on the press,
+   the right button's menu), then the release waited for, as the text's,
+   which arms the next press as a double click (without it the loop saw the
+   held button as a new press each turn) */
+static void lib_click(short mx, short my, short mb, short kstate)
+{
+	static const GRECT anywhere = { 0, 0, 32767, 32767 };
+	int right = (mb & 2) != 0;
+
+	libview_click(mx, my, press_double(1, mx, my) ? 2 : 1, kstate, right);
+	if (!right) {
+		press_track(&anywhere, mx, my, 0, held_msg, 0, 0);
+	} else {
+		short x, y, b, k;
+
+		for (;;) {
+			graf_mkstate(&x, &y, &b, &k);
+			if (!(b & 3))
+				break;
+			evnt_timer_(10);
+		}
+	}
 }
 
 /* a left press in the text (the guidelines, 5.8): the selection's first
@@ -2659,13 +2818,36 @@ static void command(int c)
 		font_touch();
 		break;
 	case CMD_CLOSE:		/* ^U: the window in front (the last: EPDF ends, 3.2) */
+		if (lib_front()) {
+			libview_close();
+			use_front();
+			break;
+		}
 		close_window(epdoc_current());
+		break;
+	case CMD_LIBOPEN:		/* the Library window (option B, decided 3 Dec 2026) */
+	case CMD_LIBFIND:
+		if (lib_offer())
+			libview_open();
+		break;
+	case CMD_LIBSTORE:		/* ^T: a PDF or a Word file on this Atari stored in the Library */
+		if (lib_offer())
+			store_dialog();
 		break;
 	case CMD_QUIT:
 		if (all_may_close())	/* (changes: asked first, each document's) */
 			quit_now = 1;
 		break;
 	case CMD_NEXTWIN:		/* ^W: the next window (one window: nothing, 3.2) */
+		if (lib_front()) {		/* (the Library's: the documents' front one next) */
+			wind_set(wins.w[0].h, WF_TOP, 0, 0, 0, 0);
+			use_front();
+			break;
+		}
+		if (libview_handle() >= 0 && winset_count(&wins) == 1) {
+			wind_set(libview_handle(), WF_TOP, 0, 0, 0, 0);
+			break;
+		}
 		if (winset_next(&wins)) {
 			use_front();
 			wins_menu();
@@ -2904,6 +3086,7 @@ static int pick_language(char *to, int tocap, char *name, int namecap, short bx,
    install the Gateway then runs is followed in the status bar */
 static langs_job ljob;
 static int ljob_on;
+static int lib_win_wants;		/* the Library window has work for its turns */
 
 static void languages_dialog(void)
 {
@@ -2998,7 +3181,14 @@ static void key(short kstate, short k)
 {
 	short scan = KEY_SCAN(k), rows = (short)win_rows();
 
-	if (win_iconified())
+	if (lib_front()) {
+		/* the Library window's keys; the menus' (Control) and ^Q, ^U, ^W as ever */
+		if (libview_key(kstate, k))
+			return;
+		if (!(kstate & 4) || (scan != 0x18 && scan != 0x33 && scan != 0x16 && scan != 0x11 && scan != 0x10 &&
+				      scan != 0x14))
+			return;		/* (a document's keys: not while the Library's window is in front) */
+	} else if (win_iconified())
 		return;			/* an iconified window takes no keys (5.1) */
 	if (win_zoom_key(scan))
 		return;			/* a picture shown whole takes them */
@@ -3027,7 +3217,7 @@ static void key(short kstate, short k)
 		return;
 	}
 	if (lib_busy() && (scan == 0x01 || scan == 0x61) && !cp.on && !find_dir) {
-		lib_stop();		/* Esc or Undo: the Library's opening or storing given up (the Pi keeps nothing half made) */
+		lib_stop();		/* Esc or Undo: the Library's opening or storing given up (the Gateway keeps nothing half made) */
 		log_event("library-stopped", NULL, NULL);
 		return;
 	}
@@ -3083,6 +3273,7 @@ static void key(short kstate, short k)
 		case 0x16: command(CMD_CLOSE); return;		/* ^U: the window in front (3.2) */
 		case 0x11: command(CMD_NEXTWIN); return;	/* ^W: the next window (3.2) */
 		case 0x10: command(CMD_QUIT); return;		/* ^Q */
+		case 0x14: command(CMD_LIBSTORE); return;	/* ^T: Store document... (the Library) */
 		case 0x1f: command(shift(kstate) ? CMD_SAVEAS : CMD_SAVE); return;	/* ^S, Shift+^S */
 		case 0x2e: command(CMD_COPY); return;		/* ^C */
 		case 0x1e:					/* ^A: the strip's pages while it has the keys */
@@ -3175,6 +3366,11 @@ static void message(const short *msg)
 	}
 	/* a window's message: done with that window's document current
 	   (several documents, epdoc.h); then the one in front current again */
+	if (msg[0] >= WM_REDRAW && msg[0] <= WM_ALLICONIFY && msg[3] == libview_handle() && msg[3] >= 0) {
+		libview_message(msg);	/* (the Library window's) */
+		menus_due = 1;
+		return;
+	}
 	if (msg[0] >= WM_REDRAW && msg[0] <= WM_ALLICONIFY) {
 		EPDOC_T *d = winset_find(&wins, msg[3]);
 
@@ -3319,7 +3515,7 @@ static int gw_turn;			/* the Gateway's exchange and the reading take turns */
 static int lib_turn;			/* and the Library's */
 static int lib_warming;			/* the Library's session opening from the start */
 static int tr_turn;			/* and the translation */
-static int net_turn;			/* the pictures and a transfer with the Pi take turns */
+static int net_turn;			/* the pictures and a transfer with the Gateway take turns */
 #define NET_SLICE_BUSY 10		/* ms of a transfer's turn while the user works */
 #define NET_PACE 10			/* ms between a transfer's turns (BG_PACE's 50 else) */
 
@@ -3689,13 +3885,16 @@ int main(void)
 		pics_focus = doc_view() ? dv_page_at_top(doc_view()) : -1;
 		int strip_now;
 		int pending = doc_pending() || find_dir || doc_pic_busy() || pics_waiting() || cp.on || gw_busy() ||
-			      tr_busy() || ljob_on || prjob_on() || edjob_on() || lib_busy() || lib_warming;
+			      tr_busy() || ljob_on || prjob_on() || edjob_on() || lib_busy() || lib_warming || lib_win_wants;
 		/* a document behind with reading left (several documents) */
 		EPDOC_T *behind = winset_count(&wins) > 1 ? epdoc_next_with_work(last_behind, epdoc_current()) : NULL;
-		int net_job = gw_busy() || lib_busy();	/* a transfer with the Pi under way */
+		int net_job = gw_busy() || lib_busy();	/* a transfer with the Gateway under way */
 
 		if (!pending)
 			epovl_idle();	/* (epdfedit.ovl given back once its job is over) */
+		/* the Library window's lists, a slice a turn (never waiting on the Pi) */
+		lib_win_wants = libview_handle() >= 0 && libview_turn();
+		pending |= lib_win_wants;	/* (a click's list asked this turn: begun now, its slices in timed turns) */
 		/* a print or an edit is the document's that began it (several
 		   documents): its turns with that one current */
 		if (!prjob_on() && !edjob_on())
@@ -3726,7 +3925,7 @@ int main(void)
 			   4 Dec 2026, and the file dialog came before it) */
 			if (lib_warming && t > BG_PACE)
 				t = BG_PACE;
-			/* a transfer to or from the Pi: the next turn soon, not after
+			/* a transfer to or from the Gateway: the next turn soon, not after
 			   the 50 ms pace (a 40 ms slice and a 50 ms rest had the line
 			   still more than half the time: the network driver's buffers
 			   full while EPDF rested, 8 Dec 2026) */
@@ -3746,7 +3945,11 @@ int main(void)
 		bg_tick_at(ev.mx, ev.my, ev.mbutton, ev.kstate);	/* the event's mouse: no graf_mkstate (4.9 ms on TOS 1.04) */
 		if (which & MU_KEYBD)
 			key(ev.kstate, ev.kreturn);
-		if ((which & MU_BUTTON) && !win_iconified() && wind_find(ev.mx, ev.my) == win_handle()) {
+		if ((which & MU_BUTTON) && libview_handle() >= 0 && wind_find(ev.mx, ev.my) == libview_handle()) {
+			if (!lib_front())
+				wind_set(libview_handle(), WF_TOP, 0, 0, 0, 0);
+			lib_click(ev.mx, ev.my, ev.mbutton, ev.kstate);
+		} else if ((which & MU_BUTTON) && !win_iconified() && wind_find(ev.mx, ev.my) == win_handle()) {
 			if (ev.mbutton & 2)
 				context_menu(ev.mx, ev.my);	/* (on press, as ever) */
 			else
@@ -4004,6 +4207,7 @@ int main(void)
 	lib_stop();
 	while (lib_busy())
 		lib_slice(50);
+	libview_close();		/* (the Library window, its request let go) */
 	lib_close();			/* (the Library's session, and its copies deleted) */
 	pw_forget_all();		/* (the passwords kept: wiped) */
 	pics_exit();

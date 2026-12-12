@@ -59,7 +59,7 @@ void gw_set_keep(int on)
 
 /* a protected PDF's password for the next conversion (UTF-8; NULL none),
    given by EPDF from the one it opened it with; this copy wiped when the
-   conversion ends (docs/PI-GATEWAY.md) */
+   conversion ends (docs/GATEWAY.md) */
 static char gw_pw[384];
 static int gw_pw_on;
 

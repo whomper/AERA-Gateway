@@ -63,6 +63,7 @@
 extern const char app_version[];
 short vdi_h, cw, ch, desk_x, desk_y, desk_w, desk_h, planes, gl_wchar, gl_hchar;	/* (scr_w, scr_h: src/gem/gemui.c) */
 static short ap_id, win = -1, quit_now, has_menu;
+short settings_fsel;			/* (gatedlg.c's tick: "Use the system file selector") */
 static char start_dir[160], inf_path[180], font_dir[180];
 static INF inf;
 static MBAR menu;

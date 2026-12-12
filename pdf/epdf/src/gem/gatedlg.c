@@ -82,7 +82,6 @@ static void langs_act(SETTINGS *s, void *user)
    by default): File > Save Optimised... through the AES's selector, not the
    family's save dialog; EPDF's General and EConvert's (decided 3 Dec 2026:
    EConvert's files through the family dialog too) */
-short settings_fsel;
 
 static void page_general(SETTINGS *s, short x, short y, void *user)
 {

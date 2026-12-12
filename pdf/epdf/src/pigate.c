@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * pigate.c - a PDF converted by the Pi (docs/PI-GATEWAY.md): sent from
- * disk a piece at a time, the Pi's 102 answers taken as progress, the
+ * pigate.c - a PDF converted by the Gateway (docs/GATEWAY.md): sent from
+ * disk a piece at a time, the Gateway's 102 answers taken as progress, the
  * converted PDF written to disk a piece at a time. conn.c does the
  * waiting (pf_idle's turns, conn_stop, its timeouts); the files are
  * pdf_os_* (read) and cv_* (written), EConvert's and the host's.
@@ -19,7 +19,7 @@
 #include "pgshare.c"	/* (in this object: the programs' layout) */
 
 #define PIECE 8192
-/* the Pi converts for up to 600 s (pdfgate's --time) and says how far it
+/* the Gateway converts for up to 600 s (pdfgate's --time) and says how far it
    is when it moves on: this long with no word from it is too long */
 #define WORK_MS 660000L
 
@@ -385,11 +385,11 @@ static int convert(const char *host, unsigned short port, const PGOPT *o, const 
 		if (got)
 			say(err, errlen, line);
 		else
-			snprintf(err, errlen, "the Pi answered %d", status);
+			snprintf(err, errlen, "the Gateway answered %d", status);
 		goto done;
 	}
 	if (length <= 0) {
-		say(err, errlen, "the Pi sent nothing");
+		say(err, errlen, "the Gateway sent nothing");
 		goto done;
 	}
 	if (conn_phase)
@@ -442,7 +442,7 @@ lost:
 	else if (c && c->err[0])
 		say(err, errlen, c->err);
 	else if (!err[0])
-		say(err, errlen, "the connection to the Pi was lost");
+		say(err, errlen, "the connection to the Gateway was lost");
 done:
 	if (conn_phase)
 		conn_phase(GATE_DONE, 0);

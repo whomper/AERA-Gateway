@@ -394,6 +394,75 @@ static int key_r56(PDOC *d, int r, const unsigned char *p, int n, int owner, con
 	return 0;
 }
 
+/* ---- writing a protected copy (revision 6, AES-256; the Library's
+   protected copy keeps its password, decided 3 Dec 2026, LIBRARY.md "The
+   protected copy") ---- */
+
+int pc_make_r6(PDOC *d, const char *pw, const unsigned char *rnd, long P, PCR6 *out)
+{
+	const unsigned char *p = (const unsigned char *)pw;
+	unsigned char h[32], iv[16], pm[16];
+	long n = (long)strlen(pw);
+	br_aes_big_cbcenc_keys c;
+	int i;
+
+	if (n > 127)
+		n = 127;	/* (ISO 32000-2 7.6.4.3.2: the first 127 bytes) */
+	memcpy(out->key, rnd, 32);
+	/* /U: the hash with its validation salt, then the two salts */
+	memcpy(out->U + 32, rnd + 32, 16);
+	if (hash_r56(d, 6, p, n, out->U + 32, NULL, 0, out->U) != 0)
+		return -1;
+	if (hash_r56(d, 6, p, n, out->U + 40, NULL, 0, h) != 0)
+		return -1;
+	memcpy(out->UE, out->key, 32);
+	memset(iv, 0, 16);
+	br_aes_big_cbcenc_init(&c, h, 32);
+	br_aes_big_cbcenc_run(&c, iv, out->UE, 32);
+	/* /O: the same password, over /U */
+	memcpy(out->O + 32, rnd + 48, 16);
+	if (hash_r56(d, 6, p, n, out->O + 32, out->U, 48, out->O) != 0)
+		return -1;
+	if (hash_r56(d, 6, p, n, out->O + 40, out->U, 48, h) != 0)
+		return -1;
+	memcpy(out->OE, out->key, 32);
+	memset(iv, 0, 16);
+	br_aes_big_cbcenc_init(&c, h, 32);
+	br_aes_big_cbcenc_run(&c, iv, out->OE, 32);
+	/* /Perms: P, 0xFFFFFFFF, 'T' (the metadata encrypted: there's none), "adb", 4 random */
+	for (i = 0; i < 4; i++)
+		pm[i] = (unsigned char)(P >> (8 * i));
+	memset(pm + 4, 0xFF, 4);
+	pm[8] = 'T';
+	pm[9] = 'a';
+	pm[10] = 'd';
+	pm[11] = 'b';
+	memcpy(pm + 12, rnd + 64, 4);
+	memset(iv, 0, 16);
+	br_aes_big_cbcenc_init(&c, out->key, 32);
+	br_aes_big_cbcenc_run(&c, iv, pm, 16);	/* one block, a zero IV: ECB */
+	memcpy(out->Perms, pm, 16);
+	memset(h, 0, sizeof h);
+	return 0;
+}
+
+long pc_aes256_out(const unsigned char *key, const unsigned char *iv, const unsigned char *in, long n,
+		   unsigned char *out)
+{
+	long k = (n / 16 + 1) * 16;
+	unsigned char v[16];
+	br_aes_big_cbcenc_keys c;
+
+	memcpy(out, iv, 16);
+	if (n)
+		memmove(out + 16, in, (size_t)n);
+	memset(out + 16 + n, (int)(k - n), (size_t)(k - n));	/* (PKCS#7: 1 to 16 bytes) */
+	memcpy(v, iv, 16);
+	br_aes_big_cbcenc_init(&c, key, 32);
+	br_aes_big_cbcenc_run(&c, v, out + 16, (size_t)k);
+	return 16 + k;
+}
+
 /* 0 opened; 2 a password is needed (another than the one given); 1 a
    handler or a method this doesn't read, or no memory */
 int pc_open(PDOC *d, POBJ *enc, POBJ *id)

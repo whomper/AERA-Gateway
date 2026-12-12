@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
- * libname.h - the Library's names and words between the Pi's UTF-8 and the
+ * libname.h - the Library's names and words between the Gateway's UTF-8 and the
  * Atari's character set (docs/LIBRARY.md: names are UTF-8, Hebrew included).
  */
 #ifndef LIBNAME_H

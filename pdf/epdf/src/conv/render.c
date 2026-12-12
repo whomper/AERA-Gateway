@@ -134,6 +134,8 @@ typedef struct {
 	int clip_next;			/* W or W* seen: the path clips when it is painted */
 	RPALETTE pal[NPAL];
 	int npal;
+	int annot;			/* the page's annotations being drawn (pdftext.c's "%annot"):
+					   no drawing's part */
 } RS;
 
 static uint16_t rgb_of(int nc, const fx *v)
@@ -495,7 +497,7 @@ static void paint(RS *s, int fill, int evenodd, int stroke, int close)
 			rc_stroke(&r->c, &s->path, g->lw, dash, g->ndash, g->phase, g->stroke.col, &g->clip);
 		}
 		/* a background (most of the page) isn't a drawing's part */
-		if (k.x1 > k.x0 && k.y1 > k.y0 && area < page * 7 / 10) {
+		if (k.x1 > k.x0 && k.y1 > k.y0 && area < page * 7 / 10 && !s->annot) {
 			int rule = !s->path.curves && (k.x1 - k.x0 < 4 || k.y1 - k.y0 < 4 || s->path.n <= 5);
 			int colour = (fill && is_colour(g->fill.col)) || (stroke && is_colour(g->stroke.col));
 
@@ -530,6 +532,10 @@ static void op_hook(void *u, const char *op, const fx *v, int n, const char *nam
 
 	mat_mul6(ctm, r->base, m);
 	switch (op[0]) {
+	case '%':
+		if (!strcmp(op, "%annot") && n == 1)
+			s->annot = v[0] != 0;
+		return;
 	case 'q':
 		if (!op[1] && s->sp < 31) {
 			s->gs[s->sp + 1] = *g;

@@ -2,7 +2,7 @@
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
  * The menu bar in the guidelines' order (3.1): the Desk menu under the
- * program's name, File, Edit, View, Page, Options, Help; built by
+ * program's name, File, Edit, View, Page, Library, Window, Options, Help; built by
  * common/ui/mbar.c, and a Window menu after Page (several documents,
  * decided 1 Dec 2026, as EWeb's). Options as the family's (EMail's, EWeb's): Settings...
  * first, Font..., a line, then the ticks; Help: the program's help and
@@ -69,6 +69,16 @@ static const MBAR_ITEM page_items[] = {
 	{ NULL, NULL, CMD_NONE }
 };
 
+/* the Library (option B, decided 3 Dec 2026): its own menu between Page
+   and Window, as the family puts Window last of its own titles; greyed
+   where no Gateway is given */
+static const MBAR_ITEM library_items[] = {
+	{ "Open the Library", NULL, CMD_LIBOPEN },
+	{ "Store document...", "^T", CMD_LIBSTORE },
+	{ "Find in the Library", NULL, CMD_LIBFIND },
+	{ NULL, NULL, CMD_NONE }
+};
+
 static const MBAR_ITEM options_items[] = {
 	{ "Settings...", "^,", CMD_SETTINGS },
 	{ "Font...", NULL, CMD_FONT },		/* no key (decided 9 Nov 2026, D6) */
@@ -102,6 +112,7 @@ static const MBAR_TITLE titles[] = {
 	{ " Edit ", edit_items },
 	{ " View ", view_items },
 	{ " Page ", page_items },
+	{ " Library ", library_items },
 	{ " Window ", menu_win_items },
 	{ " Options ", options_items },
 	{ " Help ", help_items },

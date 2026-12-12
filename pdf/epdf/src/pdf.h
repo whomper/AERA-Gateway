@@ -39,6 +39,7 @@ typedef struct {
 	long img_dct, img_jpx, img_ccitt, img_jbig2, img_flate, img_other;
 	long img_missed;		/* pictures given their line though their Do was lost to memory (missed_pics) */
 	long forms;			/* form XObjects run */
+	long annots;			/* annotations drawn (their appearances) */
 	long chunks;			/* pieces of text */
 	long mem, mem_peak;		/* bytes malloc'd now, the most */
 	long oom;			/* allocations refused (out of memory) */
@@ -179,6 +180,9 @@ typedef struct pdoc {
 	   /Original; decided 29 Nov 2026), and set by whoever draws it as its
 	   original: a page's content and resources its /AERA /Original form's */
 	int has_original, use_original;
+	/* a content stream's inflate buffer held between pages (pdf_inflate_hold) */
+	void *zhold;
+	int zhold_on;
 	char err[96];
 } PDOC;
 
@@ -276,6 +280,9 @@ int pdf_prepared_page(PDOC *d, long n, SBUF *text, PPREP *pp);
 int pdf_prepared_translation(PDOC *d, const PPREP *pp, SBUF *text);
 /* the page's /Unicode into text: 0, or -1 */
 int pdf_prepared_unicode(PDOC *d, const PPREP *pp, SBUF *text);
+/* page n's highlights (/AERA /Marks: offset and length in /Text, 4:4:4
+   colour, three numbers a run): at most max runs into v, their count */
+int pdf_prepared_marks(PDOC *d, long n, long *v, int max);
 
 
 /* ------------------------------------------------------------------ text */
@@ -322,7 +329,8 @@ typedef struct {
 	   Td TD Tm) and Do: its name (NUL-terminated), its number operands in
 	   order (arrays' numbers included, 16.16), its last name operand or
 	   NULL, the CTM and the resources in force; q and Q come too (and
-	   around a form XObject) */
+	   around a form XObject), and "%annot" with 1 before the page's
+	   annotations and 0 after them */
 	void (*op)(void *u, const char *op, const fx *num, int n, const char *name, const fx *ctm, POBJ *res);
 	/* a glyph shown: its font (the program's object and kind as PGLYPH's,
 	   the font's name), its code and its character (0 none), the matrix
@@ -367,7 +375,14 @@ typedef struct {
 	   (PIMG_T, its size as shown, "t" in its line: EConvert, a photo's
 	   page; decided 29 Nov 2026). EPDF's text view shows it as before */
 	int turns;
+	/* set by the caller: the text a highlight annotation covers comes
+	   between PT_MARK_ON, three hex digits of its colour (4:4:4, "FF0"
+	   yellow) and PT_MARK_OFF, within a line (the text view's highlights,
+	   decided 5 Dec 2026; src/view/marks.c takes them out) */
+	int marks;
 } PTEXT;
+#define PT_MARK_ON '\x01'
+#define PT_MARK_OFF '\x02'
 void ptext_init(PTEXT *t);
 void ptext_free(PTEXT *t);
 /* run page n's content and set its text in reading order */
@@ -415,6 +430,22 @@ static inline fx fxmul(fx a, fx b)
    come from the main heap all the same. pdf_main_heap(1) before each of
    them, (0) after; NULL elsewhere) */
 extern void (*pdf_main_heap)(int on);
+
+/* A 68000's heap, cut into pieces by the pages read, had no 64 KB block for
+   a content stream's inflate after a dozen pages (a novel on a 1 MB ST read
+   empty from there; 12 Dec 2026): on (1), the reader holds a block of that
+   size between pages, given back just before a page's first content stream
+   opens, taken again by pdf_inflate_again once the page is read (never
+   mid-page: taken after each stream, a page's other streams and operators
+   lost its 64 KB, and a magazine's pages failed that read whole before).
+   0 gives it back for good; pdf_inflate_drop gives it back until then
+   (memory wanted elsewhere). From the main heap: the page reader's only,
+   never a picture's */
+void pdf_inflate_hold(PDOC *d, int on);
+long pdf_inflate_drop(PDOC *d);
+void pdf_inflate_again(PDOC *d);
+/* the fonts kept from page to page given back (bytes): only between pages */
+long pdf_fonts_drop(PDOC *d);
 void *pdf_malloc(PDOC *d, long n);
 void *pdf_realloc(PDOC *d, void *p, long oldn, long n);
 void pdf_free(PDOC *d, void *p, long n);

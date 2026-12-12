@@ -777,6 +777,95 @@ static void rows_xor(const GRECT *c, short y0, short y1)
  */
 static int edges_clean;
 
+/*
+ * A page's highlights (decided 6 Dec 2026): on a colour screen the words on
+ * the nearest light pen to the highlight's colour (of the first 16, pens 2
+ * on: the UI's), drawn again over it; on ST high, or where no pen is light
+ * enough for black letters, a line under them (a dot pattern made the words
+ * hard to read). Drawn after the row's text and before its selection.
+ */
+#define MK_CACHE 8
+static unsigned short mk_rgb[MK_CACHE];
+static short mk_pen[MK_CACHE];
+static int mk_n;
+
+static short mark_pen(unsigned short rgb)
+{
+	long r = ((rgb >> 8) & 15) * 1000L / 15, g = ((rgb >> 4) & 15) * 1000L / 15, b = (rgb & 15) * 1000L / 15;
+	long best = -1;
+	short p, n = planes >= 4 ? 16 : (short)(1 << planes), pen = 0;
+	int i;
+
+	for (i = 0; i < mk_n; i++)
+		if (mk_rgb[i] == rgb)
+			return mk_pen[i];
+	for (p = 2; p < n; p++) {
+		short c[3];
+		long d;
+
+		vq_color(vdi_h, p, c);
+		if (c[0] * 299L + c[1] * 587L + c[2] * 114L < 560000L)
+			continue;	/* (too dark for black letters) */
+		d = (c[0] - r) * (c[0] - r) + (c[1] - g) * (c[1] - g) + (c[2] - b) * (c[2] - b);
+		if (best < 0 || d < best) {
+			best = d;
+			pen = p;
+		}
+	}
+	if (mk_n == MK_CACHE)
+		mk_n = 0;
+	mk_rgb[mk_n] = rgb;
+	mk_pen[mk_n++] = pen;
+	return pen;
+}
+
+/* cells [a, b) of a row at x (a row of Hebrew letter by letter: bi), vis its
+   visual text, marked in the highlight's way */
+static void mark_cells(const GRECT *c, short x, short y, const char *vis, int bi, long a, long b, unsigned short rgb)
+{
+	short pen = planes > 1 ? mark_pen(rgb) : 0;
+	long i;
+
+	for (i = a; i < b; i++) {
+		long j = i, e = b;
+		short p[4], cx;
+
+		if (bi) {
+			j = vpos[i];		/* (one cell at a time: it runs back) */
+			e = j + 1;
+		} else
+			i = b - 1;
+		cx = (short)(x + j * cw);
+		p[0] = cx < c->x ? c->x : cx;
+		p[2] = (short)(x + e * cw - 1);
+		if (p[2] > c->x + c->w - 1)
+			p[2] = (short)(c->x + c->w - 1);
+		p[1] = pen ? y : (short)(y + ch - 1);
+		p[3] = (short)(y + ch - 1);
+		if (p[1] < c->y)
+			p[1] = c->y;
+		if (p[3] > c->y + c->h - 1)
+			p[3] = (short)(c->y + c->h - 1);
+		if (p[2] < p[0] || p[3] < p[1])
+			continue;
+		fill_set = 0;
+		vswr_mode(vdi_h, MD_REPLACE);
+		vsf_interior(vdi_h, 1);
+		vsf_color(vdi_h, pen ? pen : 1);
+		vr_recfl(vdi_h, p);
+		if (pen) {
+			vswr_mode(vdi_h, MD_TRANS);
+			vst_color(vdi_h, 1);
+			if (font_gdos())
+				text_cells_n(vdi_h, cx, y, vis + j, e - j);
+			else
+				text_n(vdi_h, cx, y, vis + j, e - j);
+		}
+	}
+	vswr_mode(vdi_h, MD_REPLACE);	/* back for the rows of text */
+	vst_color(vdi_h, 1);
+}
+
 /* a row's text with its tail as spaces, drawn with it (a tail of up to
    PAD_MAX cells costs less than clearing it, a pixel row at a time) */
 #define PAD_MAX 16
@@ -866,6 +955,15 @@ static void draw_rows(const GRECT *c, long r0, long r1)
 					}
 					blank(c, end, right, y, ch);
 				}
+			}
+			{
+				int nm;
+				const DMARK *m = doc_page_marks(page, &nm);
+
+				for (; m && nm > 0 && m->off < off + n; m++, nm--)
+					if (m->off + m->len > off)
+						mark_cells(c, x, y, vis, bi, m->off > off ? m->off - off : 0,
+							   m->off + m->len < off + n ? m->off + m->len - off : n, m->rgb);
 			}
 			k = sel_shape(v->sel_p0, v->sel_o0, v->sel_p1, v->sel_o1, page, off, n, &a, &b);
 			if (k == 2) {

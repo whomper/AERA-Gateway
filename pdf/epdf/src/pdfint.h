@@ -79,6 +79,17 @@ int pc_stream_is_aes(const PCSTREAM *x);
 long pc_stream_run(PCSTREAM *x, unsigned char *buf, long n);
 void pc_stream_close(PCSTREAM *x);
 void pc_close(PDOC *d);
+/* a protected copy's /Encrypt (revision 6, AES-256): the file key and the
+   entries for password pw (UTF-8), from 68 random bytes rnd (the key, the
+   four salts, Perms' last four); -1 out of memory or stopped */
+typedef struct {
+	unsigned char key[32], U[48], UE[32], O[48], OE[32], Perms[16];
+} PCR6;
+int pc_make_r6(PDOC *d, const char *pw, const unsigned char *rnd, long P, PCR6 *out);
+/* a stream's bytes for it: iv, then in (n bytes) padded and encrypted with
+   key; out holds n + 32; its length (16 + n rounded up past a block) */
+long pc_aes256_out(const unsigned char *key, const unsigned char *iv, const unsigned char *in, long n,
+		   unsigned char *out);
 
 void pdf_text_cleanup(PDOC *d);
 

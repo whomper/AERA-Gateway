@@ -653,11 +653,13 @@ static int pdf_stream_in(PDOC *d, POBJ *o, long onum, SBUF *out, const char **te
  * gives NULL, and the caller decodes it whole (pdf_stream) as before.
  */
 #define PCSRC_INFLATE 73000L		/* inflate_open_piece's state, about: counted in st.mem while open */
+#define PCSRC_RING 41000L		/* inflate_open's, where that one is refused */
 
 struct PCSRC {
 	PDOC *d;
 	long off, left;			/* the stored bytes still to read, in the file */
 	INFLATE *z;			/* NULL: stored as it is */
+	int ring;			/* z is inflate_open's (a 32 KB ring), read by inflate_read */
 	const unsigned char *pp;	/* inflate_piece's piece, and what is left of it */
 	long pn;
 	int pend;			/* inflate_piece said the end (0) or damage (-1) */
@@ -882,12 +884,18 @@ static PCSRC *src_open(PDOC *d, POBJ *o, int image, long onum)
 		s->z = inflate_open_piece(pcsrc_get, s);
 		s->pn = 0;
 		s->pend = 1;
+		/* refused: inflate_open's ring, 40 KB in one block where the
+		   piece's buffer is 64 KB in one (a 1 MB ST's heap had no such
+		   block after a few pages, and read the rest of a book empty;
+		   12 Dec 2026). Its C loop is slower, so only then */
+		if (!s->z && (s->z = inflate_open(pcsrc_get, s)) != NULL)
+			s->ring = 1;
 		if (!s->z) {
 			d->st.oom++;
 			src_free(s);
 			return NULL;
 		}
-		d->st.mem += PCSRC_INFLATE;
+		d->st.mem += s->ring ? PCSRC_RING : PCSRC_INFLATE;
 		if (d->st.mem > d->st.mem_peak)
 			d->st.mem_peak = d->st.mem;
 	}
@@ -959,6 +967,11 @@ static long piece_read(PCSRC *s, unsigned char *out, long n)
 
 static long raw_read(PCSRC *s, unsigned char *out, long n)
 {
+	if (s->ring) {
+		long k = inflate_read(s->z, out, n);
+
+		return k < 0 ? -1 : k;
+	}
 	return s->z ? piece_read(s, out, n) : pcsrc_get(s, out, n);
 }
 
@@ -1021,7 +1034,7 @@ void pdf_stream_close(PCSRC *s)
 		return;
 	if (s->z) {
 		inflate_close(s->z);
-		s->d->st.mem -= PCSRC_INFLATE;
+		s->d->st.mem -= s->ring ? PCSRC_RING : PCSRC_INFLATE;
 	}
 	src_free(s);
 }

@@ -47,6 +47,10 @@ extern unsigned long (*tls_file_info)(const char *path, long *size);
 extern void (*tls_note)(const char *msg);
 /* the handshake's steps and their times, for the log (conn.c), or NULL */
 extern void (*tls_log)(const char *msg);
+/* tls.c's own (TLS.OVL's): where to say that a turn it takes is between
+   pieces of work, not a wait (the program's conn_flowing, from TLS_HOST;
+   0: nowhere) */
+extern int *tls_flowing;
 
 /* load the root certificates from a PEM file (once; later calls are
    cheap). Returns how many, or 0 with err filled in */
@@ -108,5 +112,10 @@ extern unsigned long tls_dsp_jobs;
 extern int tls_dsp_bad;
 extern int (*tls_dsp_recheck)(void);
 void tls_dsp_distrust(const char *why);
+
+/* the bytes come on t and not yet read: TLS's read-ahead and the text
+   decrypted (not the socket's: net_avail); -1 none, or a TLS.OVL from
+   before 1.24 */
+long tls_waiting(TLS *t);
 
 #endif

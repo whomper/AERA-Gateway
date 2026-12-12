@@ -18,6 +18,7 @@
 #include "conv.h"
 #include "cvio.h"
 #include "picpdf.h"
+#include "pdfint.h"
 #include "pdfcopy.h"
 #include "deflate.h"
 #include "../rovl/pens.h"
@@ -28,6 +29,7 @@
 #include "charset.h"
 #include "pdf.h"
 #include "trpara.h"
+#include "marks.h"
 #include "pic.h"
 
 #define PAGE_W 640			/* the whole page's pictures' width when the caller gives none */
@@ -109,6 +111,10 @@ typedef struct {
 	unsigned char buf[8192];
 	int bl;
 	SBUF *hold;			/* a page's bytes kept here till it is done (w_commit), or NULL */
+	/* a protected copy (CVOPT's keep_password): the file key, each stream's IV from random */
+	int enc;
+	unsigned char key[32];
+	int (*random)(unsigned char *b, int n);
 } PW;
 
 static void w_flush(PW *w)
@@ -196,6 +202,101 @@ static void w_undo(PW *w, const WMARK *m)
 	w->bad = m->bad;
 }
 
+static void hexs(char *out, const unsigned char *b, int n)
+{
+	static const char hx[] = "0123456789ABCDEF";
+	int i;
+
+	for (i = 0; i < n; i++) {
+		out[2 * i] = hx[b[i] >> 4];
+		out[2 * i + 1] = hx[b[i] & 15];
+	}
+	out[2 * n] = 0;
+}
+
+/* a stream's stored bytes as the file holds them: encrypted for a
+   protected copy (*cipher malloc'd, the caller frees it); their length,
+   -1 out of memory */
+static long w_sealed(PW *w, const unsigned char *d, long n, unsigned char **cipher)
+{
+	unsigned char iv[16];
+
+	*cipher = NULL;
+	if (!w->enc)
+		return n;
+	if (!(*cipher = malloc((size_t)n + 32)) || w->random(iv, 16)) {
+		free(*cipher);
+		*cipher = NULL;
+		w->bad = 1;
+		return -1;
+	}
+	return pc_aes256_out(w->key, iv, d, n, *cipher);
+}
+
+/* a string for a protected copy: its bytes sealed as a stream's are
+   (AESV3 seals strings too: poppler decrypts them whatever StrF says), in hex */
+static void w_seal_hex(PW *w, const unsigned char *b, long n)
+{
+	unsigned char *e;
+	long k = w_sealed(w, b, n, &e), i;
+	char hx[2];
+
+	if (k < 0)
+		return;
+	w_bytes(w, "<", 1);
+	for (i = 0; i < k; i++) {
+		hx[0] = "0123456789ABCDEF"[e[i] >> 4];
+		hx[1] = "0123456789ABCDEF"[e[i] & 15];
+		w_bytes(w, hx, 2);
+	}
+	w_bytes(w, ">", 1);
+	free(e);
+}
+
+static int hexval(int c)
+{
+	return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* a stream's dictionary written: its hex strings (the palettes of
+   /Indexed) sealed for a protected copy */
+static void w_dict(PW *w, const char *dict)
+{
+	const char *p = dict, *q;
+
+	if (!w->enc) {
+		w_bytes(w, dict, (long)strlen(dict));
+		return;
+	}
+	while ((q = strchr(p, '<')) != NULL) {
+		if (q[1] == '<') {
+			w_bytes(w, p, (long)(q + 2 - p));
+			p = q + 2;
+			continue;
+		}
+		{
+			const char *e = strchr(q, '>');
+			unsigned char *b;
+			long n = 0;
+
+			if (!e)
+				break;
+			w_bytes(w, p, (long)(q - p));
+			if (!(b = malloc((size_t)(e - q) / 2 + 1))) {
+				w->bad = 1;
+				return;
+			}
+			for (q++; q + 1 < e; q += 2)
+				if (hexval(q[0]) >= 0 && hexval(q[1]) >= 0)
+					b[n++] = (unsigned char)(hexval(q[0]) * 16 + hexval(q[1]));
+			w_seal_hex(w, b, n);
+			free(b);
+			p = e + 1;
+		}
+	}
+	w_bytes(w, p, (long)strlen(p));
+}
+
 static long w_new(PW *w)
 {
 	return w->next++;
@@ -224,15 +325,20 @@ static void w_obj(PW *w, long num)
 static void w_packed(PW *w, long num, const char *dict, SBUF *z)
 {
 	const char *was = cv_phase;
+	unsigned char *e;
+	long n = w_sealed(w, (const unsigned char *)z->s, z->len, &e);
 
+	if (n < 0)
+		return;
 	w_obj(w, num);
 	w_bytes(w, "<< ", 3);
-	w_bytes(w, dict, (long)strlen(dict));
-	w_printf(w, " /Filter /FlateDecode /Length %ld >>\nstream\n", z->len);
+	w_dict(w, dict);
+	w_printf(w, " /Filter /FlateDecode /Length %ld >>\nstream\n", n);
 	cv_phase = "file";
-	w_bytes(w, z->s, z->len);
+	w_bytes(w, e ? (const char *)e : z->s, n);
 	w_printf(w, "\nendstream\nendobj\n");
 	cv_phase = was;
+	free(e);
 }
 
 /* a stream object: its dictionary's own entries in dict, its bytes packed */
@@ -249,13 +355,7 @@ static void w_stream(PW *w, long num, const char *dict, const unsigned char *d, 
 		sb_free(&z);
 		return;
 	}
-	w_obj(w, num);
-	w_bytes(w, "<< ", 3);
-	w_bytes(w, dict, (long)strlen(dict));	/* (a palette's string is longer than w_printf's) */
-	w_printf(w, " /Filter /FlateDecode /Length %ld >>\nstream\n", z.len);
-	cv_phase = "file";
-	w_bytes(w, z.s, z.len);
-	w_printf(w, "\nendstream\nendobj\n");
+	w_packed(w, num, dict, &z);	/* (a palette's string is longer than w_printf's) */
 	sb_free(&z);
 	cv_phase = was;
 }
@@ -263,6 +363,10 @@ static void w_stream(PW *w, long num, const char *dict, const unsigned char *d, 
 /* a string for the file: ( ) \ escaped, the rest as it is (Latin-1) */
 static void w_str(PW *w, const char *s)
 {
+	if (w->enc) {
+		w_seal_hex(w, (const unsigned char *)s, (long)strlen(s));
+		return;
+	}
 	w_bytes(w, "(", 1);
 	for (; *s; s++) {
 		if (*s == '(' || *s == ')' || *s == '\\')
@@ -282,12 +386,17 @@ static void w_str(PW *w, const char *s)
 /* a stream's object with its bytes as they are (a JPEG: DCTDecode) */
 static void w_raw(PW *w, long num, const char *dict, const unsigned char *d, long n)
 {
+	unsigned char *e;
+
+	if ((n = w_sealed(w, d, n, &e)) < 0)
+		return;
 	w_obj(w, num);
 	w_bytes(w, "<< ", 3);
-	w_bytes(w, dict, (long)strlen(dict));
+	w_dict(w, dict);
 	w_printf(w, " /Length %ld >>\nstream\n", n);
-	w_bytes(w, d, n);
+	w_bytes(w, e ? e : d, n);
 	w_printf(w, "\nendstream\nendobj\n");
+	free(e);
 }
 
 /* a palette's n colours as hex at s (cap bytes with the NUL), while they
@@ -1201,6 +1310,19 @@ static long thumb_write(PW *w, const unsigned char *dp, int pw, int ph)
 	return obj;
 }
 
+#define CV_MARKS 64			/* a page's highlighted runs kept (pdftext.c's HL_MAX boxes) */
+
+/* the ends of the marks in at's [i, e) (a line copied as it is to txt
+   from to) moved with it */
+static void marks_moved(const long *a, long *t, int n, long i, long e, long to)
+{
+	int k;
+
+	for (k = 0; k < n; k++)
+		if (a[k] >= i && a[k] < e)
+			t[k] = a[k] - i + to;
+}
+
 static int convert_page(CV *c, long n)
 {
 	PW *w = &c->w;
@@ -1214,6 +1336,10 @@ static int convert_page(CV *c, long n)
 	PTEXT t;
 	char *at = NULL;
 	long alen = 0, i;
+	/* its highlights (marks.h): each run's ends in at, then in txt */
+	MKSPAN mk[CV_MARKS];
+	long mk_a[2 * CV_MARKS], mk_t[2 * CV_MARKS];
+	int nmk = 0;
 	SBUF txt, cont, xo;
 	XPIC xp[80];
 	int nxp = 0;
@@ -1247,6 +1373,7 @@ static int convert_page(CV *c, long n)
 	t.soft = 1;
 	t.pics = 1;
 	t.turns = 1;
+	t.marks = 1;
 	t.cut = cut;
 	t.cut_obj = cut_obj;
 	t.ncut = nd;
@@ -1255,8 +1382,16 @@ static int convert_page(CV *c, long n)
 	for (i = 0; i < t.text.len; i++)
 		if (t.text.s[i] == '\v')
 			t.text.s[i] = '\r';	/* the soft break as EPDF's store keeps it */
-	if (t.text.s && t.text.len > 0)
-		at = cs_to_atari(t.text.s, t.text.len, CS_UTF8, &alen);
+	if (t.text.s && t.text.len > 0) {
+		at = mk_to_atari(t.text.s, t.text.len, &alen, mk, CV_MARKS, &nmk);
+		if (nmk)
+			t.text.len = mk_strip(t.text.s, t.text.len);	/* (/Unicode, the translation) */
+		for (k = 0; k < nmk; k++) {
+			mk_a[2 * k] = mk[k].off;
+			mk_a[2 * k + 1] = mk[k].off + mk[k].len;
+			mk_t[2 * k] = mk_t[2 * k + 1] = -1;
+		}
+	}
 	sb_init(&txt);
 	sb_init(&cont);
 	sb_init(&xo);
@@ -1369,8 +1504,11 @@ static int convert_page(CV *c, long n)
 				sb_printf(&xo, " /I%ld %ld 0 R", obj, obj);
 			} else
 				skip = 1;	/* (a picture that couldn't be made: its line left out) */
-		} else
+		} else {
+			if (nmk)
+				marks_moved(mk_a, mk_t, 2 * nmk, i, e + 1, (long)txt.len);
 			sb_add(&txt, at + i, e - i);
+		}
 		if (e < alen) {
 			if (!skip)
 				sb_addc(&txt, at[e]);
@@ -1387,6 +1525,9 @@ static int convert_page(CV *c, long n)
 		}
 	}
 	free(at);
+	for (k = 0; k < nmk; k++)
+		if (mk_a[2 * k + 1] >= alen)	/* (a run to the text's end) */
+			mk_t[2 * k + 1] = (long)txt.len;
 	textobj = w_new(w);
 	cv_phase = "write";
 	w_stream(w, textobj, "", (const unsigned char *)(txt.s ? txt.s : ""), txt.len);
@@ -1700,6 +1841,19 @@ whole_done:
 		w_printf(w, " /Double %ld 0 R", dbl);
 	if (uobj >= 0)
 		w_printf(w, " /Unicode %ld 0 R", uobj);
+	if (nmk) {
+		int any = 0;
+
+		/* its highlights: offset and length in /Text, and the colour */
+		for (k = 0; k < nmk; k++)
+			if (mk_t[2 * k] >= 0 && mk_t[2 * k + 1] > mk_t[2 * k]) {
+				w_printf(w, any ? " %ld %ld %u" : " /Marks [%ld %ld %u", mk_t[2 * k],
+					 mk_t[2 * k + 1] - mk_t[2 * k], (unsigned)mk[k].rgb);
+				any = 1;
+			}
+		if (any)
+			w_printf(w, "]");
+	}
 	if (trobj >= 0)
 		w_printf(w, " /Translation %ld 0 R", trobj);
 	if (c->orig_obj > 0)
@@ -1733,7 +1887,12 @@ static void w_info(CV *c)
 
 		if (!v || v->t != PO_STR || v->a <= 0 || v->a > 2000)
 			continue;
-		w_printf(&c->w, "\n/%s <", keys[k]);
+		w_printf(&c->w, "\n/%s ", keys[k]);
+		if (c->w.enc) {
+			w_seal_hex(&c->w, (const unsigned char *)v->u.p, v->a);
+			continue;
+		}
+		w_printf(&c->w, "<");
 		for (i = 0; i < v->a; i++)
 			w_printf(&c->w, "%02X", (unsigned char)v->u.p[i]);
 		w_printf(&c->w, ">");
@@ -1781,8 +1940,9 @@ static int po_deflate(void *u, const unsigned char *b, long n, SBUF *z)
 static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *st, char *err, int errlen, int picture)
 {
 	CV *c;
-	long t0 = pdf_ms(), n, xref;
+	long t0 = pdf_ms(), n, xref, encobj = 0;
 	int rc = 0;
+	char idhex[33] = "";
 
 	if (errlen > 0)
 		err[0] = '\0';		/* (a page that failed said nothing: the alert showed what was there) */
@@ -1877,7 +2037,18 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 	c->font = 4;
 	for (n = 0; n < c->npages; n++)
 		c->pages[n] = w_new(&c->w);
-	w_printf(&c->w, "%%PDF-1.4\n%%\xE2\xE3\xCF\xD3\n");
+	if (o->keep_password && !picture) {
+		/* the protected copy (LIBRARY.md): every stream sealed with this file key */
+		if (!o->random || o->random(c->w.key, 32)) {
+			snprintf(err, (size_t)errlen, "the protected copy couldn't be made");
+			rc = -1;
+			goto done;
+		}
+		c->w.enc = 1;
+		c->w.random = o->random;
+	}
+	/* (AES-256 needs PDF 2.0's reader, or 1.7's extension level 3) */
+	w_printf(&c->w, c->w.enc ? "%%PDF-1.7\n%%\xE2\xE3\xCF\xD3\n" : "%%PDF-1.4\n%%\xE2\xE3\xCF\xD3\n");
 	for (n = 0; n < c->npages && !rc; n++) {
 		if (stop_asked(c, n, 0)) {
 			rc = -2;
@@ -1982,12 +2153,14 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 		w_printf(&c->w, "%s%ld 0 R", n ? " " : "", c->pages[n]);
 	w_printf(&c->w, "] >>\nendobj\n");
 	w_obj(&c->w, 3);
-	w_printf(&c->w, "<< /Producer (EConvert 1.1 \\(AERA\\): prepared for the Atari)");
+	w_printf(&c->w, "<< /Producer ");
+	w_str(&c->w, "EConvert 1.1 (AERA): prepared for the Atari");
 	w_info(c);
 	w_printf(&c->w, " >>\nendobj\n");
 	w_obj(&c->w, 1);
-	w_printf(&c->w, "<< /Type /Catalog /Pages 2 0 R\n/AERA << /Type /AERAPrepared /Version 1 /Creator (EConvert 1.1)\n"
-		 "/Prepared [/Text /Pictures /Drawings%s%s%s%s] /Photos /%s\n",
+	w_printf(&c->w, "<< /Type /Catalog /Pages 2 0 R\n/AERA << /Type /AERAPrepared /Version 1 /Creator ");
+	w_str(&c->w, "EConvert 1.1");
+	w_printf(&c->w, "\n/Prepared [/Text /Pictures /Drawings%s%s%s%s] /Photos /%s\n",
 		 o->pages == CV_PAGES_MONO || o->pages == CV_PAGES_COLOUR ? " /PageMono" : "",
 		 o->pages == CV_PAGES_COLOUR || o->pages == CV_PAGES_COLOUR_ONLY ? " /PageColour" : "",
 		 o->translate_to && o->translate ? " /Translation" : "", c->cp ? " /Original" : "",
@@ -2012,12 +2185,45 @@ static int convert_pdf(const char *in, const char *out, const CVOPT *o, CVSTAT *
 		w_printf(&c->w, " /Bytes %ld /Pages %ld >> >> >>\nendobj\n", theirs ? c->d.src_bytes : c->d.size,
 			 c->npages);
 	}
+	if (c->w.enc) {
+		/* the protected copy's /Encrypt (revision 6); its own strings in the clear, as every /Encrypt's */
+		PCR6 r6;
+		unsigned char rnd[68 + 16];
+		char u[97], ue[65], ow[97], oe[65], pm[33];
+		/* the original's restrictions carried (opened by its owner's password: none); the reserved bits set */
+		long P = c->d.encrypted && !c->d.crypt_owner ? (long)(((unsigned long)c->d.crypt_p | 0xFFFFF0C0UL) & ~3UL) : -4L;
+
+		memcpy(rnd, c->w.key, 32);
+		if (o->random(rnd + 32, (int)sizeof rnd - 32) || pc_make_r6(&c->d, o->keep_password, rnd, P, &r6)) {
+			snprintf(err, (size_t)errlen, "the protected copy couldn't be made");
+			c->w.bad = 1;
+		} else {
+			hexs(u, r6.U, 48);
+			hexs(ue, r6.UE, 32);
+			hexs(ow, r6.O, 48);
+			hexs(oe, r6.OE, 32);
+			hexs(pm, r6.Perms, 16);
+			hexs(idhex, rnd + 68, 16);
+			encobj = w_new(&c->w);
+			w_obj(&c->w, encobj);
+			w_printf(&c->w, "<< /Filter /Standard /V 5 /R 6 /Length 256 /P %ld /EncryptMetadata true\n", P);
+			w_printf(&c->w,
+				 "/CF << /StdCF << /AuthEvent /DocOpen /CFM /AESV3 /Length 32 >> >> /StmF /StdCF /StrF /StdCF\n");
+			w_printf(&c->w, "/U <%s>\n/UE <%s>\n", u, ue);
+			w_printf(&c->w, "/O <%s>\n/OE <%s>\n/Perms <%s> >>\nendobj\n", ow, oe, pm);
+			memset(&r6, 0, sizeof r6);
+		}
+		memset(rnd, 0, sizeof rnd);
+	}
 	xref = c->w.pos;
 	w_printf(&c->w, "xref\n0 %ld\n0000000000 65535 f \n", c->w.next);
 	for (n = 1; n < c->w.next; n++)
 		w_printf(&c->w, "%010ld 00000 %c \n", n < c->w.capoff ? c->w.off[n] : 0,
 			 n < c->w.capoff && c->w.off[n] ? 'n' : 'f');
-	w_printf(&c->w, "trailer\n<< /Size %ld /Root 1 0 R /Info 3 0 R >>\nstartxref\n%ld\n%%%%EOF\n", c->w.next, xref);
+	w_printf(&c->w, "trailer\n<< /Size %ld /Root 1 0 R /Info 3 0 R", c->w.next);
+	if (c->w.enc)
+		w_printf(&c->w, " /Encrypt %ld 0 R /ID [<%s> <%s>]", encobj, idhex, idhex);
+	w_printf(&c->w, " >>\nstartxref\n%ld\n%%%%EOF\n", xref);
 	w_flush(&c->w);
 	if (c->w.bad) {
 		snprintf(err, (size_t)errlen, "couldn't be written (the disk full?)");
@@ -2049,6 +2255,7 @@ done:
 	pic_poll = NULL;
 	free(c->pages);
 	free(c->w.off);
+	memset(c->w.key, 0, sizeof c->w.key);
 	free(c->pm);
 	free(c);
 	st->ms = pdf_ms() - t0;

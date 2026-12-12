@@ -282,6 +282,7 @@ long conn_log_hold_bytes = 16384;
    (EFTP measured 34 KB/s); an app sending bulk raises it before it
    connects */
 long net_sendbuf = 4096;
+long net_sendbuf_got;
 
 void conn_log_hold(int on)
 {
@@ -656,7 +657,7 @@ int conn_write(CONN *c, const char *data, long n)
 {
 	/* in pieces, so a long upload can show how far it got */
 	while (n > 0) {
-		long k = n > 4096 ? 4096 : n;
+		long k = n > CONN_PIECE ? CONN_PIECE : n;
 		if (conn_stop) {
 			str_copy(c->err, "stopped", sizeof(c->err));
 			conn_log(c->name, " !! ", "stopped", 7);
@@ -721,13 +722,21 @@ static void conn_idle(void)
 {
 	if (pf_idle)
 		pf_idle();
+	conn_flowing = 0;	/* an app's pf_idle that doesn't look at it */
 	idle_at = pf_ms();
+}
+
+void conn_rest(void)
+{
+	conn_idle();
 }
 
 static void conn_turn(void)
 {
-	if (pf_idle && pf_ms() - idle_at >= CONN_SLICE_MS)
+	if (pf_idle && pf_ms() - idle_at >= CONN_SLICE_MS) {
+		conn_flowing = 1;	/* data here: a turn, not a wait */
 		conn_idle();
+	}
 }
 
 /* make sure there is buffered data; 0 on timeout or close */
@@ -884,3 +893,24 @@ void conn_close_flush(CONN *c)
 	net_close_wait(c->h, 30);
 	free(c);
 }
+
+/* the bytes come and not yet read (conn.h). net_avail is atari/net_tos.c's,
+   weak: a program or test with a network of its own and no net_avail
+   links as before, and the stack's bytes count none */
+extern long net_avail(int slot) __attribute__((weak));
+long conn_waiting(CONN *c)
+{
+	long n, w;
+	if (!c)
+		return -1;
+	n = c->len - c->pos;
+	if (c->tls && (w = tls_waiting(c->tls)) > 0)
+		n += w;
+	if (net_avail && (w = net_avail(c->h)) > 0)
+		n += w;
+	return n;
+}
+
+/* conn.h; last in the file, as everything added here (the apps link
+   with --gc-sections) */
+int conn_flowing;

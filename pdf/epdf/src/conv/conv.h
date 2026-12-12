@@ -84,6 +84,14 @@ typedef struct {
 	   copied as stored (src/pdfcopy.c): EPDF draws it sharp and zoomed
 	   with the original gone; the file about the original's size bigger */
 	int keep_original;
+	/* the Library's protected copy (decided 3 Dec 2026, LIBRARY.md "The
+	   protected copy"): the copy encrypted, revision 6, AES-256, under this
+	   password (UTF-8; the one it was opened with), its streams encrypted and
+	   its strings as they are (/StrF /Identity); NULL: written as now.
+	   random fills n bytes with random ones (the file key, the salts, each
+	   stream's IV): 0 done; without it nothing is encrypted and it fails */
+	const char *keep_password;
+	int (*random)(unsigned char *b, int n);
 } CVOPT;
 
 /* the turn the long loops (dithers, deflate, fills) ask for; set by

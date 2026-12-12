@@ -39,7 +39,7 @@ int lib_open(const char *path, const char *password);
 int lib_store(const char *local, const char *path, long base);
 /* an edit of the Library document at path, opened at version base: the
    page list (LIBRARY.md: "M 1-2", "A1 1-3") and the inserted PDFs (4 at
-   most), the Pi building the new master. 1 begun */
+   most), the Gateway building the new master. 1 begun */
 int lib_edit(const char *path, long base, const char *const *files, int nfiles, const char *list);
 /* the Library document from stored again at to (another name: its master
    as it is), base as lib_store's */
@@ -54,13 +54,38 @@ int lib_warm(void);		/* the session opening from the start: 1 while it opens */
    how far */
 const char *lib_words(char *w, int n, long *done, long *total);
 /* how it ended (REPO_*), the copy's file, the Library's id and version,
-   what was kept ("master" ...), the Pi's or the line's words */
+   what was kept ("master" ...), the Gateway's or the line's words */
 int lib_result(char *local, int nlocal, long *id, long *ver, char *kept, int nkept, char *why, int nwhy);
-/* Esc: the job stopped (the Pi keeps nothing half made) */
+/* Esc: the job stopped (the Gateway keeps nothing half made) */
 void lib_stop(void);
 /* the Library's own name of a dialog path's last part, without ".pdf",
    in the Atari's set: the window's title */
 void lib_title(const char *path, char *out, int n);
+/* The Library window's requests (libview.c; LIBRARY.md's calls of the AERA
+   Gateway 1.90), on the session's own stack in the main loop's turns, one
+   at a time, after any opening or storing under way */
+#include "repo.h"
+enum { LW_FOLDERS, LW_TITLES, LW_RECENT, LW_SEARCH, LW_TRASH, LW_RESTORE, LW_EMPTY, LW_LATER, LW_DELETE };
+typedef struct {
+	int what;		/* LW_* */
+	const char *path;	/* the dialog's form ("LIB:\Manuals", "\" the top); a document's for LATER, DELETE */
+	const char *words;	/* UTF-8: a find's words; RESTORE: the trash entry's name */
+	int by, desc, from;	/* TITLES: REPO_BY_* and reversed; the first row (50 a request) */
+	void (*ent)(const REPO_ENT *e, void *u);
+	void (*hit)(const REPO_HIT *h, void *u);
+	void (*trash)(const REPO_TRASH *t, void *u);
+	void *u;
+	long total, ready;	/* answers: rows in all, of them ready (TITLES); RESTORE: id, version; EMPTY: removed */
+	char where[200];	/* RESTORE: where it went back to */
+} LIBW;
+/* 1 begun; 0 not now (the session opening, or busy with a document: asked
+   again next turn); -1 the session failed (lib_w_state) */
+int lib_w_begin(LIBW *w);
+int lib_w_slice(int ms);		/* a slice: 1 once it ended */
+int lib_w_end(char *why, int n);	/* its answer (REPO_*), the request let go */
+int lib_w_state(void);			/* the session: 1 there, 0 opening, -1 failed */
+void lib_original(int on);		/* the next lib_open fetches the master as stored, not this Atari's copy */
+
 /* the session closed and its copies deleted (the quit) */
 void lib_close(void);
 

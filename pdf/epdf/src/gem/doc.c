@@ -31,9 +31,19 @@
 
 static void note_start(const PICE *e);
 #include "rdraw.h"
+#include "epovl.h"
 #include "epdoc.h"
+#include "marks.h"
 
 static PDOC *doc EPDOC;
+/* the pages' highlights (marks.h), in order of page and offset: the
+   document's heap, a pointer in the block (epdoc.h) */
+static DMARK *mks EPDOC;
+static long mks_n EPDOC, mks_cap EPDOC;
+static long *rmk EPDOC;			/* a converted page's /Marks as read (the reader's), malloc'd */
+static int rmk_n EPDOC;
+#define PAGE_MARKS 64			/* a page's runs at most (pdftext.c's HL_MAX boxes) */
+static void marks_put(long n, const MKSPAN *sp, int k);
 static int docs_open;			/* documents open in all the windows (render.ovl kept while any is) */
 static TSTORE store EPDOC;
 static DOCVIEW view EPDOC;
@@ -790,7 +800,16 @@ static int give_back(const char *what, long obj)
 		log_event("ovl-unreserve", what, a);
 		return 2;
 	}
-	b = ts_shrink(&store, STORE_KEEP);
+	epovl_spare();		/* (epdfpic.ovl's 40 KB and epdfui.ovl's 12 too: loaded again when wanted) */
+	b = pdf_inflate_drop(doc);	/* (held again once the page is read) */
+	b += ts_shrink(&store, STORE_KEEP);
+	if (b < 4096 && obj < 0 && !strcmp(what, "page")) {
+		/* the fonts kept from page to page, read again as pages want them:
+		   only here, between pages (a picture's comes mid-page, its fonts
+		   in use); a book on a 1 MB ST came to the heap's end with them,
+		   12 Dec 2026 */
+		b += pdf_fonts_drop(doc);
+	}
 	snprintf(a, sizeof a, "%ld", b);
 	log_event("memory-back", what, a);
 	if (b > 0)
@@ -804,6 +823,8 @@ static void reader(void)
 	for (;;) {
 		if (opening) {
 			open_ok = pdf_open_hook(odoc, opath, slice_up, NULL) == 0 && (onpages = pdf_pages(odoc)) > 0;
+			if (open_ok && !rdraw_machine())
+				pdf_inflate_hold(odoc, 1);	/* (a 68000's heap: pdf.h) */
 			rdone = 1;
 			coro_switch(&read_co, &main_co);
 			continue;
@@ -815,10 +836,14 @@ static void reader(void)
 		ptext_init(rt);
 		rt->soft = 1;
 		rt->pics = 1;
+		rt->marks = 1;		/* (its highlights: marks.h) */
 		if (doc->prepared) {
 			/* a converted PDF: the page's text as the store keeps it */
 			if (pdf_prepared_page(doc, rpage, &rt->text, &rprep) != 0)
 				rt->failed = 1;
+			rmk_n = 0;
+			if (!rt->failed && (rmk || (rmk = malloc(3 * PAGE_MARKS * sizeof *rmk)) != NULL))
+				rmk_n = pdf_prepared_marks(doc, rpage, rmk, PAGE_MARKS);
 			else if (rprep.trans >= 0 && tr_from_file()) {
 				/* (read only with Translate on: Off reads nothing new) */
 				rtrans.len = 0;
@@ -1937,6 +1962,8 @@ void doc_close(void)
 	pages4 = 0;
 	pics_forget();			/* (its pictures are this document's: epdoc.h) */
 	pics_copy_free();
+	if (!docs_open)
+		epovl_spare();		/* (after its pictures: a decoder of theirs holds epdfpic.ovl) */
 	drawn = 0;
 	free(pdbl);
 	pdbl = NULL;
@@ -1944,6 +1971,12 @@ void doc_close(void)
 	thumbs = NULL;
 	free(firsts);
 	firsts = NULL;
+	free(mks);
+	mks = NULL;
+	mks_n = mks_cap = 0;
+	free(rmk);
+	rmk = NULL;
+	rmk_n = 0;
 	pdf_close(doc);
 	free(doc);
 	doc = NULL;
@@ -1996,6 +2029,12 @@ int doc_open(const char *path, int cols, int lines_mode, const char *cache)
 	}
 	strncpy(opath, path, sizeof opath - 1);
 	opath[sizeof opath - 1] = '\0';
+	/* its path known from the open's start, not its end: a window behind
+	   opening the Gateway's copy gate2.pdf while the front's next copy
+	   came lost it to gw_forget, which keeps only the copies open in a
+	   window ("cannot open the file" with several files opened at once,
+	   9 Dec 2026; tests/hatari/gateway.py's GW_MULTI) */
+	epdoc_set_path(epdoc_current(), opath);
 	orig[0] = '\0';
 	strncpy(ocache, cache ? cache : "", sizeof ocache - 1);
 	ocache[sizeof ocache - 1] = '\0';
@@ -2020,6 +2059,7 @@ static long open_done(void)
 	rdone = 0;
 	if (!open_ok) {
 		log_event("open-failed", opath, odoc->err);
+		epdoc_set_path(epdoc_current(), "");	/* (none open: a copy of the Gateway's may go) */
 		open_why = odoc->encrypted == 2 ? DOC_WHY_PASSWORD : odoc->encrypted == 3 ? DOC_WHY_CRYPT : 0;
 		pdf_close(odoc);
 		free(odoc);
@@ -2138,6 +2178,22 @@ long doc_slice(unsigned long ms)
 		else
 			len = 0;
 		pages_note(n, &rprep);
+		{
+			MKSPAN sp[PAGE_MARKS];
+			int k, j = 0;
+
+			for (k = 0; k < rmk_n && a; k++)
+				if (rmk[3 * k] + rmk[3 * k + 1] <= len) {
+					sp[j].off = rmk[3 * k];
+					sp[j].len = rmk[3 * k + 1];
+					sp[j++].rgb = (unsigned short)rmk[3 * k + 2];
+				}
+			if (j)
+				marks_put(n, sp, j);
+			else if (mks_n)
+				marks_put(n, NULL, 0);	/* (none now) */
+			rmk_n = 0;
+		}
 		if (a && ruse.len > 0)
 			usrc_note(n, ruse.s, ruse.len, a, len);
 		else if (n == u_page)
@@ -2150,7 +2206,19 @@ long doc_slice(unsigned long ms)
 		for (i = 0; i < rt->text.len; i++)
 			if (rt->text.s[i] == '\v')
 				rt->text.s[i] = '\r';
-		a = rt->text.s && rt->text.len > 0 ? cs_to_atari(rt->text.s, rt->text.len, CS_UTF8, &len) : NULL;
+		{
+			MKSPAN sp[PAGE_MARKS];
+			int k = 0;
+
+			a = rt->text.s && rt->text.len > 0 ?
+				mk_to_atari(rt->text.s, rt->text.len, &len, sp, PAGE_MARKS, &k) : NULL;
+			if (k)
+				marks_put(n, sp, k);
+			else if (mks_n)
+				marks_put(n, NULL, 0);	/* (none now) */
+			if (a && mk_any(rt->text.s, rt->text.len))
+				rt->text.len = mk_strip(rt->text.s, rt->text.len);
+		}
 		if (a)
 			usrc_note(n, rt->text.s, rt->text.len, a, len);
 		else if (n == u_page)
@@ -2179,6 +2247,7 @@ long doc_slice(unsigned long ms)
 		sb_free(&rtrans);
 	}
 	ptext_free(rt);
+	pdf_inflate_again(doc);	/* (the page stored: between pages only, pdf.h) */
 	if (!was_read)
 		done++;
 #ifdef EPDF_STACKS
@@ -2199,6 +2268,60 @@ long doc_slice(unsigned long ms)
 		log_event("page", p, l);
 	}
 	return n;
+}
+
+/* page n's runs in place of those it had */
+static void marks_put(long n, const MKSPAN *sp, int k)
+{
+	long i = 0, j, e;
+
+	while (i < mks_n && mks[i].page < n)
+		i++;
+	for (e = i; e < mks_n && mks[e].page == n; e++)
+		;
+	if (e - i != k) {
+		if (mks_n - (e - i) + k > mks_cap) {
+			long cap = mks_cap ? mks_cap * 2 : 64;
+			DMARK *m;
+
+			while (cap < mks_n - (e - i) + k)
+				cap *= 2;
+			if (!(m = realloc(mks, (size_t)cap * sizeof *m)))
+				return;		/* (shown without them: nothing lost) */
+			mks = m;
+			mks_cap = cap;
+		}
+		memmove(mks + i + k, mks + e, (size_t)(mks_n - e) * sizeof *mks);
+		mks_n += k - (e - i);
+	}
+	for (j = 0; j < k; j++) {
+		mks[i + j].page = n;
+		mks[i + j].off = sp[j].off;
+		mks[i + j].len = sp[j].len;
+		mks[i + j].rgb = sp[j].rgb;
+	}
+}
+
+/* page n's highlights (in order), *k of them; NULL none */
+const DMARK *doc_page_marks(long n, int *k)
+{
+	long lo = 0, hi = mks_n, e;
+
+	*k = 0;
+	if (!mks_n || (tr_mode && tr_open))
+		return NULL;		/* (a translation's text isn't the page's) */
+	while (lo < hi) {
+		long m = (lo + hi) / 2;
+
+		if (mks[m].page < n)
+			lo = m + 1;
+		else
+			hi = m;
+	}
+	for (e = lo; e < mks_n && mks[e].page == n; e++)
+		;
+	*k = (int)(e - lo);
+	return *k ? mks + lo : NULL;
 }
 
 /* page n's text as it is stored (soft breaks as CR), or NULL when it

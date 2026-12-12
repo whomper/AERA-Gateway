@@ -26,6 +26,7 @@
 #include "pic.h"
 #include "cvjpeg.h"
 #include "charset.h"
+#include "marks.h"
 
 static int ppm(const RCANVAS *c, const char *path)
 {
@@ -60,7 +61,7 @@ static int show_progress(void *u, long done, long total)
 	return 0;
 }
 
-/* --translate CODE --translator PATH (docs/PI-GATEWAY.md, "aerapdf and the
+/* --translate CODE --translator PATH (docs/GATEWAY.md, "aerapdf and the
    translator"): PATH --to CODE with the page's paragraphs on its standard
    input, the translation on its output, "from CODE" or "same CODE" first
    on its error output; its exit status as CVOPT's translate gives it */
@@ -159,8 +160,31 @@ done:
 	return rc;
 }
 
+static void wipe(char *p, long n)
+{
+	volatile char *v = p;
+
+	while (n-- > 0)
+		*v++ = 0;
+}
+
+/* the protected copy's random bytes (its file key, salts and IVs) */
+static int urandom(unsigned char *b, int n)
+{
+	int fd = open("/dev/urandom", O_RDONLY);
+	long got = 0, k;
+
+	if (fd < 0)
+		return -1;
+	while (got < n && (k = read(fd, b + got, (size_t)(n - got))) > 0)
+		got += k;
+	close(fd);
+	return got == n ? 0 : -1;
+}
+
 int main(int argc, char **argv)
 {
+	int keep_pw = 0;
 	const char *fonts = "/usr/share/fonts/truetype/liberation", *in = NULL, *out = NULL, *img = NULL;
 	long page = 0;
 	int width = 640, i;
@@ -171,6 +195,11 @@ int main(int argc, char **argv)
 	/* (before the options: past them "--store" was taken for IN.pdf and the
 	   page number refused, so the store's text came out empty, 29 Nov 2026) */
 	if (argc == 4 && !strcmp(argv[1], "--store")) {
+		/* (with PDFTEXT_MARKS set its highlights shown, "[[RGB:" before a
+		   run and "]]" after it, as tools/pdftext shows the reader's) */
+		int marks = getenv("PDFTEXT_MARKS") != NULL, nk = 0, k;
+		MKSPAN sp[64];
+		long v[3 * 64];
 		/* a page's text as EPDF's store keeps it: a converted file's as it
 		   is, another's read and made so (the tests: the two the same) */
 		PDOC d;
@@ -184,19 +213,35 @@ int main(int argc, char **argv)
 		ptext_init(&t);
 		t.soft = 1;
 		t.pics = 1;
+		t.marks = marks;
 		if (d.prepared) {
 			if (pdf_prepared_page(&d, n, &t.text, &pp))
 				return 1;
-			fwrite(t.text.s, 1, (size_t)t.text.len, stdout);
+			a = t.text.s;
+			len = t.text.len;
+			nk = marks ? pdf_prepared_marks(&d, n, v, 64) : 0;
+			for (k = 0; k < nk; k++) {
+				sp[k].off = v[3 * k];
+				sp[k].len = v[3 * k + 1];
+				sp[k].rgb = (unsigned short)v[3 * k + 2];
+			}
 		} else {
 			pdf_page_text(&d, n, &t);
 			for (i = 0; i < t.text.len; i++)
 				if (t.text.s[i] == '\v')
 					t.text.s[i] = '\r';
 			if (t.text.len)
-				a = cs_to_atari(t.text.s, t.text.len, CS_UTF8, &len);
-			if (a)
-				fwrite(a, 1, (size_t)len, stdout);
+				a = mk_to_atari(t.text.s, t.text.len, &len, sp, 64, &nk);
+		}
+		for (i = 0, k = 0; a && i <= len; i++) {
+			if (k < nk && sp[k].off + sp[k].len == i) {
+				fputs("]]", stdout);
+				k++;
+			}
+			if (k < nk && sp[k].off == i)
+				printf("[[%03X:", sp[k].rgb);
+			if (i < len)
+				putchar(a[i]);
 		}
 		return 0;
 	}
@@ -217,7 +262,7 @@ int main(int argc, char **argv)
 		} else if (!strcmp(argv[i], "--source-path") && i + 1 < argc) {
 			o.source_path = argv[++i];	/* (/Source's /Path, as EConvert writes the original's: the rigs) */
 		} else if (!strcmp(argv[i], "--password-fd") && i + 1 < argc) {
-			/* a protected PDF's password (docs/PI-GATEWAY.md): from
+			/* a protected PDF's password (docs/GATEWAY.md): from
 			   descriptor N to its end, never on the command line */
 			static char pw[385];
 			int fd = atoi(argv[++i]);
@@ -228,13 +273,15 @@ int main(int argc, char **argv)
 			close(fd);
 			pw[got] = 0;
 			pdf_password(pw);
-			{
-				volatile char *v = pw;	/* (the reader keeps its own; this one wiped) */
-				long k;
-
-				for (k = 0; k < (long)sizeof pw; k++)
-					v[k] = 0;
-			}
+			if (!keep_pw)
+				wipe(pw, (long)sizeof pw);	/* (the reader keeps its own; this one wiped) */
+			else
+				o.keep_password = pw;	/* (wiped after the conversion) */
+		} else if (!strcmp(argv[i], "--keep-password")) {
+			/* the Library's protected copy (LIBRARY.md): written under the
+			   password it was opened with; before --password-fd */
+			keep_pw = 1;
+			o.random = urandom;
 		} else if (!strcmp(argv[i], "--keep-original")) {
 			o.keep_original = 1;	/* each page's original kept, /AERA /Original */
 		} else if (!strcmp(argv[i], "--thumbs")) {
@@ -374,8 +421,14 @@ int main(int argc, char **argv)
 			fprintf(stderr, "econvert: --translate needs a language (en, he, ...) and --translator\n");
 			return 2;
 		}
+		if (keep_pw && !o.keep_password) {
+			fprintf(stderr, "econvert: --keep-password needs --password-fd\n");
+			return 2;
+		}
 		if (cv_convert(in, out, &o, &st, err, sizeof err)) {
 			pdf_password(NULL);
+			if (o.keep_password)
+				wipe((char *)o.keep_password, (long)strlen(o.keep_password));
 			fprintf(stderr, "econvert: %s\n", err);
 			if (strstr(err, "needs a password"))
 				return 5;	/* (pdfgate's 401: the Atari asks again) */
@@ -383,6 +436,8 @@ int main(int argc, char **argv)
 			return st.tr_fail >= 2 && st.tr_fail <= 4 ? st.tr_fail : 1;
 		}
 		pdf_password(NULL);	/* (the reader's copy wiped) */
+		if (o.keep_password)
+			wipe((char *)o.keep_password, (long)strlen(o.keep_password));
 		if (o.translate_to) {
 			if (st.tr_same)
 				fprintf(stderr, "same %s\n", o.translate_to);

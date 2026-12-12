@@ -2,7 +2,7 @@
  * Copyright (C) 2026 AERA | Erez Yaary */
 /*
  * pftime_tos.c - what common's conn.c and net_tos.c take beyond the file
- * layer (pdfio_tos.c), for the Pi converter: the family's clock
+ * layer (pdfio_tos.c), for the Gateway converter: the family's clock
  * (tos_ms(), corrected for a fast _hz_200), the date and time from
  * GEMDOS, the turn pf_idle gives the program while they wait, and the
  * bytes net_tos.c's DNS question takes as its id.
