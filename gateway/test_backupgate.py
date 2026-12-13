@@ -315,6 +315,27 @@ class Gate(unittest.TestCase):
         self.assertNotIn(b"LOST.TXT", out)
         self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
 
+    def test_a_file_marked_safe_but_short_is_sent_again(self):
+        """written, synced, then cut short (a power cut's lost blocks): begin leaves it out and commit says it
+        is missing, so the Atari sends it again"""
+        a, s = "Falcon", "Short"
+        files = {"C:\\WHOLE.TXT": (b"whole", 1, 1), "C:\\SHORT.TXT": (b"short file", 1, 1)}
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        for p, (data, date, tm) in files.items():
+            self.assertEqual(self.put_file(a, s, p, data, date, tm), (200, b"safe\n"))
+        short = os.path.join(self.store, a, s, backupgate.PARTIAL, "files", "C", "SHORT.TXT")
+        with open(short, "r+b") as f:
+            f.truncate(3)
+        st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertIn(b"WHOLE.TXT", out)
+        self.assertNotIn(b"SHORT.TXT", out)
+        lst = "".join("%d\t%d\t%d\t%d\t%s\n" % (len(d), date, tm, 0, p) for p, (d, date, tm) in files.items())
+        self.assertEqual(self.req("POST", "/v1/list?" + q(a=a, s=s, first=1), lst.encode("latin-1"))[0], 200)
+        st, out, _ = self.req("POST", "/v1/commit?" + q(a=a, s=s, keep=5), b"")
+        self.assertEqual((st, out), (409, b"missing 1\nC:\\SHORT.TXT\n"))
+        self.assertEqual(self.put_file(a, s, "C:\\SHORT.TXT", b"short file", 1, 1), (200, b"safe\n"))
+        self.assertEqual(self.req("POST", "/v1/commit?" + q(a=a, s=s, keep=5), b"")[0], 200)
+
     def test_answers_go_out_at_once(self):
         """each answer whole and at once (TCP_NODELAY, one write): a client that delays its ACKs, as STinG may, and
         sends each request in one write, waited Linux's 40 ms delayed ACK on every piece while backupgate wrote
