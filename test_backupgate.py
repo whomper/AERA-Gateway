@@ -301,6 +301,20 @@ class Gate(unittest.TestCase):
         self.assertEqual(self.req("GET", "/v1/")[0], 200)       # the same connection, still good
         self.req("POST", "/v1/abort?" + q(a="Falcon", s="Bad"), b"")
 
+    def test_begin_names_safe_only_what_is_there_whole(self):
+        """1.4: a file's folder entry is synced at the commit; a power cut before it may lose a file marked safe:
+        begin leaves it out, so it is sent again"""
+        a, s = "Falcon", "Cut2"
+        self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertEqual(self.put_file(a, s, "C:\\KEPT.TXT", b"kept"), (200, b"safe\n"))
+        self.assertEqual(self.put_file(a, s, "C:\\LOST.TXT", b"lost"), (200, b"safe\n"))
+        lost = os.path.join(self.store, a, s, backupgate.PARTIAL, "files", "C", "LOST.TXT")
+        os.unlink(lost)
+        st, out, _ = self.req("POST", "/v1/begin?" + q(a=a, s=s), b"")
+        self.assertIn(b"KEPT.TXT", out)
+        self.assertNotIn(b"LOST.TXT", out)
+        self.req("POST", "/v1/abort?" + q(a=a, s=s), b"")
+
     def test_answers_go_out_at_once(self):
         """each answer whole and at once (TCP_NODELAY, one write): a client that delays its ACKs, as STinG may, and
         sends each request in one write, waited Linux's 40 ms delayed ACK on every piece while backupgate wrote
