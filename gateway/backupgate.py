@@ -56,7 +56,7 @@ kept byte for byte. A manifest is text, a line for each file:
 
 date and time as GEMDOS gives them (16 bits each, in decimal), the
 attributes without the archive bit. The answer to a put is "at N" (go on
-from byte N), or "safe" when the file is whole, its CRC right and fsynced:
+from byte N), or "safe" when the file is whole, its CRC right and its bytes on the disk:
 only then does EBackup clear the file's archive bit. A put at the wrong
 offset is refused with 409 "at N", so a backup cut short goes on where the
 Gateway has it.
@@ -97,7 +97,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import aeragate
 
-VERSION = "1.3"
+VERSION = "1.4"
 
 PIECE_MAX = 1 << 20         # the most a put carries in memory (EBackup 0.8 and before send 8 to 32 KB); a bigger
                             # one, a whole file (EBackup 0.9), goes to the disk as it comes
@@ -327,8 +327,7 @@ class Partial:
     def mark_safe(self, p, entry):
         with open(os.path.join(self.dir, "SAFE"), "a", encoding="latin-1", newline="\n") as f:
             f.write("%d\t%d\t%d\t%d\t%08x\t%s\n" % (entry + (p,)))
-            f.flush()
-            os.fsync(f.fileno())
+            f.flush()       # (made durable with the rest at commit, os.sync: begin checks each file is there)
 
     def listed(self):
         out = {}
@@ -348,11 +347,20 @@ class Partial:
 
 # the requests
 
+def file_is(pt, p, size):
+    """the backup under way has p, size bytes"""
+    try:
+        return os.path.getsize(os.path.join(pt.dir, "files", atari_path(p)[0])) == size
+    except (OSError, Refused):
+        return False
+
+
 def do_begin(q):
     a, s = check_name(q.get("a"), "Atari"), check_name(q.get("s"), "set")
     pt = Partial(a, s)
     os.makedirs(pt.dir, exist_ok=True)
-    safe = pt.safe()
+    # safe only what is there whole: a power cut before the commit's sync may have lost a folder's entry
+    safe = {p: e for p, e in pt.safe().items() if file_is(pt, p, e[0])}
     return 200, manifest_text("partial", safe), "begins (%d files safe already)" % len(safe)
 
 
@@ -400,13 +408,15 @@ def do_put(q, body, rest=None):
         if done < size:
             return 200, b"at %d\n" % done, None
         f.flush()
-        os.fsync(f.fileno())
+        # the file's bytes on the disk before "safe" (and its archive bit cleared on the Atari); its folder's entry
+        # and SAFE's line wait for the commit's one sync: three syncs a file made an SD card's Gateway answer in
+        # 500 ms every second or third file of a backup of 17,836 files (1.4, 13 Dec 2026)
+        (os.fdatasync if hasattr(os, "fdatasync") else os.fsync)(f.fileno())
     # the file's CRC: taken as it came when it came whole, else read back; the Atari's, when it sent one, compared
     crc = crc & 0xFFFFFFFF if off == 0 else file_crc(dest)
     if want is not None and crc != int(want, 16):
         os.unlink(dest)
         raise Refused(422, "crc %08x\n" % crc)
-    fsync_dir(os.path.dirname(dest))
     pt.mark_safe(p, (size, date, tm, attr, crc))
     return 200, b"safe\n", None
 
@@ -470,7 +480,7 @@ def do_commit(q):
         rel = atari_path(p)[0]
         attr &= ~0x20
         e = safe.get(p)
-        if e and e[:3] == (size, date, tm) and os.path.isfile(os.path.join(pt.dir, "files", rel)):
+        if e and e[:3] == (size, date, tm) and file_is(pt, p, size):
             files[p] = (size, date, tm, attr, e[4])
             sent += 1
             continue
@@ -495,6 +505,9 @@ def do_commit(q):
             os.unlink(os.path.join(pt.dir, "files", atari_path(p)[0]))
         except (OSError, Refused):
             pass
+    # every file sent, its folder's entry and SAFE durable at once, before the version is made of them
+    if hasattr(os, "sync"):
+        os.sync()
     v = new_version_name(d)
     vd = os.path.join(d, v)
     os.makedirs(os.path.join(pt.dir, "files"), exist_ok=True)
