@@ -888,7 +888,11 @@ systemctl start videogate-update.service || { journalctl -u videogate-update -n 
   systemctl show videogate-update.service -p ReadWritePaths --value | grepq -x "/opt/videogate/bin" || \
   fail "the updater may write elsewhere than its folder"
 mkdir -p "$W/Wilhelmina"
-ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 4 -pix_fmt yuv420p "$W/Wilhelmina/v.mp4"
+# (its index at the front: python's http.server answers no byte range, and
+# bullseye's ffmpeg 4.3, seeking to an index at the end, got no frames from
+# it in about one play in three; a video site's server answers ranges)
+ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=size=320x240:rate=25 -t 4 -pix_fmt yuv420p -movflags +faststart \
+  "$W/Wilhelmina/v.mp4"
 (cd "$W" && exec python3 -m http.server 8790 --bind 127.0.0.1 > /dev/null 2>&1) &
 site=$!
 sleep 1
