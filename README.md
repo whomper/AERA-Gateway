@@ -67,6 +67,67 @@ In each Atari program, give the Gateway's address and its service's port.
 Every service answers your home network only, or just your Atari with
 `--allow`. [docs/SERVICES.md](docs/SERVICES.md) says what each one speaks.
 
+## The Dashboard
+
+The Gateway shows what it is doing on a page of its own, for any browser at
+home: `http://GATEWAY_IP:8888/`.
+
+![The Dashboard: each service running or not, with its ports and its connections today; the Ataris that came; the settings; and the computer's memory, disk, processor and temperature](docs/dashboard.png)
+
+- **At the top:** how many services are running, how long the Gateway has
+  run, its connections, its address and its version.
+- **Services:** one card per service, with the Atari programs it is for,
+  its ports, whether it is running, its connections today with a small
+  graph of the last hours, and where an Atari last went through it. Select
+  a card to see only that service's activity.
+- **Ataris:** each Atari that came, whether it is connected now, and which
+  services it used. One that isn't allowed shows as refused.
+- **Settings:** who may connect, the mail servers, the browser for EWeb,
+  Time Machine and the automatic update. Passwords and keys never appear.
+- **The computer:** memory, disk, processor load and temperature.
+- **Recent activity:** each connection, from which Atari, through which
+  service and to which site.
+
+The page refreshes itself every few seconds, works with a browser's scripts
+off (EWeb shows it on the Atari too), and has a dark look. It only shows:
+nothing can be changed on it.
+
+## Configure
+
+**Configure**, at the top of the Dashboard, opens the pages where the
+services are set up. They are behind a password of your own, over HTTPS,
+at `https://GATEWAY_IP:8889/`. To turn them on, run this on the Gateway
+once:
+
+```
+sudo aera-gateway install dash --password
+```
+
+In Docker, set `AERA_DASH_PASSWORD` in `compose.yml` instead. The browser
+asks you to trust the Gateway's own certificate the first time.
+
+![Configure: the services with their state, ports and connections today, and the automatic update](docs/configure.png)
+
+The first page lists every service with its state, its ports and its
+connections today, and sets the **automatic update**: every so many hours,
+or off.
+
+![Configure, one service: its statistics, who may connect, its log and a Restart button](docs/configure-service.png)
+
+Select a service to see:
+
+- **Statistics:** how long it has run, its connections, its memory and
+  processor time, and its restarts.
+- **Change:** who may connect, as addresses or `any` for the whole home
+  network, and the service's other options. Saving reinstalls it with the
+  new settings and keeps everything else.
+- **Restart:** restarts the service.
+- **Log:** its last 200 lines, which say who connected where, never
+  contents or passwords.
+
+You are signed out after 15 minutes unused. After five wrong passwords, an
+address has to wait 15 minutes.
+
 ## Building
 
 Nothing to build by hand: the installer builds what a service needs on the
