@@ -177,6 +177,13 @@ function mark(page, id) {
     if (status !== 200 || !page.includes("The statements came"))
       fail("the shell went out before its app filled it: " + status + " " + page.slice(0, 300));
     console.log("ok: an app's loading shell waited for, sent once filled (" + (Date.now() - t0) + " ms)");
+    // a loading screen with its own words, a hidden field and a logo is no
+    // content either (13 Dec 2026)
+    t0 = Date.now();
+    [status, page] = await snapshot(home + "loader-late");
+    if (status !== 200 || !page.includes("The invoice came"))
+      fail("the loading screen went out before its app filled it: " + status + " " + page.slice(0, 300));
+    console.log("ok: a loading screen with words waited for, sent once filled (" + (Date.now() - t0) + " ms)");
     t0 = Date.now();
     [status, page] = await snapshot(home + "shell-empty");
     const took = Date.now() - t0;

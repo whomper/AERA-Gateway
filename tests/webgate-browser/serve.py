@@ -58,7 +58,14 @@ BUSY = (b'<!DOCTYPE html><title>Busy</title><p id=p>no script</p><p id=t>0</p><s
         b'document.getElementById("p").textContent = "jar[" + document.cookie + "]";'
         b'setInterval(function () { var t = document.getElementById("t"); t.textContent = +t.textContent + 1; }, 100)'
         b'</script>')
-PAGES = {"/forum": FORUM, "/shell-late": SHELL_LATE, "/shell-empty": SHELL, "/busy": BUSY}
+# an app's loading screen with its own words, a hidden field and a logo
+# (13 Dec 2026): not content; its page comes after 3 s
+LOADER_LATE = (b'<!DOCTYPE html><title>App</title><body><input type=hidden name=t value=x>'
+               b'<svg width=120 height=120><circle cx=60 cy=60 r=50 fill=teal /></svg>'
+               b'<div id=root><div class="app-loader"><div class=spinner></div>Please wait while we load your invoice'
+               b'</div></div><script>setTimeout(function () { document.getElementById("root").innerHTML ='
+               b' "<h1>The invoice came</h1><p>Amount due, as the data said.</p>"; }, 3000)</script>')
+PAGES = {"/forum": FORUM, "/shell-late": SHELL_LATE, "/shell-empty": SHELL, "/busy": BUSY, "/loader-late": LOADER_LATE}
 
 # a forum behind Cloudflare (12 Dec 2026): its page sets the pass (an
 # HttpOnly cookie, as cf_clearance), and its avatar answers the check to

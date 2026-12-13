@@ -312,16 +312,52 @@
   }
 
   // a page that is still an empty shell: an app's loading screen (a React
-  // root with one grey box while its data comes, 12 Dec 2026), no text,
-  // picture or frame shown yet. Waited for up to EMPTY_MOST, then sent as
-  // it is
+  // root with one grey box while its data comes, 12 Dec 2026), nothing to
+  // read or use shown yet. Only what can be seen counts, and not a loading
+  // screen's own parts (13 Dec 2026: an app's page came back empty at once,
+  // a hidden field, a logo or a "Loading..." line being enough before): 20
+  // characters of text, a picture as big as a page's (a logo or a spinner
+  // isn't), a frame, a field to fill in. Waited for up to EMPTY_MOST, then
+  // sent as it is
+  const LOADER = /(^|[^a-z])(load|loading|loader|preloader|spinner|spin|skeleton|shimmer|placeholder|progress|splash|preload)([^a-z]|$)/i;
+  function seen(e) {
+    const r = e.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1)
+      return null;
+    const s = getComputedStyle(e);
+    return s.visibility === "hidden" || s.opacity === "0" ? null : r;
+  }
+  function loading(e) {
+    for (; e && e !== document.body; e = e.parentElement) {	// (a class the body keeps, never the page's)
+      const role = e.getAttribute("role"), cls = e.getAttribute("class") || "";
+      if (e.getAttribute("aria-busy") === "true" || role === "progressbar" ||
+          LOADER.test(e.id || "") || LOADER.test(cls))
+        return true;
+    }
+    return false;
+  }
   function empty() {
     const b = document.body;
     if (!b)
       return true;
-    if ((b.innerText || "").trim().length >= 20)
+    const w = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+    let n = 0;
+    for (let t; n < 20 && (t = w.nextNode());) {
+      const p = t.parentElement, s = t.data.trim();
+      if (s && p && !/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(p.tagName) && seen(p) && !loading(p))
+        n += s.length;
+    }
+    if (n >= 20)
       return false;
-    return !b.querySelector("img, picture, svg, canvas, video, iframe, object, embed, input, select, textarea, button");
+    for (const e of b.querySelectorAll("img, picture, svg, canvas, video, iframe, object, embed")) {
+      const r = seen(e), big = /^(IMG|PICTURE|SVG|svg)$/.test(e.tagName) ? 40000 : 10000;
+      if (r && r.width * r.height >= big && !loading(e))
+        return false;
+    }
+    for (const e of b.querySelectorAll("input:not([type=hidden]), select, textarea, button"))
+      if (seen(e) && !loading(e))
+        return false;
+    return true;
   }
 
   // a picture of this page's own site, fetched by the page (its cookies,
