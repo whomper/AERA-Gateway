@@ -56,7 +56,7 @@ kept byte for byte. A manifest is text, a line for each file:
 
 date and time as GEMDOS gives them (16 bits each, in decimal), the
 attributes without the archive bit. The answer to a put is "at N" (go on
-from byte N), or "safe" when the file is whole, its CRC right and its bytes on the disk:
+from byte N), or "safe" when the file is whole, its CRC right and its bytes written:
 only then does EBackup clear the file's archive bit. A put at the wrong
 offset is refused with 409 "at N", so a backup cut short goes on where the
 Gateway has it.
@@ -97,7 +97,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import aeragate
 
-VERSION = "1.4"
+VERSION = "1.5"
 
 PIECE_MAX = 1 << 20         # the most a put carries in memory (EBackup 0.8 and before send 8 to 32 KB); a bigger
                             # one, a whole file (EBackup 0.9), goes to the disk as it comes
@@ -237,6 +237,22 @@ def manifest_text(version, files):
     return "".join(lines).encode("latin-1")
 
 
+def boot_id():
+    """this start of the computer's id (Linux), "" where there is none"""
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+# a file is answered "safe" once its bytes are written, not synced: the computer keeps them through anything but
+# a power cut, and a power cut is a new start, so begin reads back (CRC) only what was marked safe before it
+# (1.5, 13 Dec 2026). Without a boot id, each file is synced as in 1.4
+BOOT_ID = boot_id()
+_booted = set()         # the partial backups whose SAFE has this start's "#boot" line (per process)
+
+
 def fsync_dir(d):
     try:
         fd = os.open(d, os.O_RDONLY)
@@ -312,20 +328,34 @@ class Partial:
     def exists(self):
         return os.path.isdir(self.dir)
 
-    def safe(self):
-        out = {}
+    def safe(self, unsure=None):
+        """the files marked safe; unsure (a set) gets those marked since another start of the computer, whose
+        bytes a power cut may have lost (1.5: "safe" no longer waits for a sync)"""
+        out, boot = {}, None
         try:
             with open(os.path.join(self.dir, "SAFE"), "r", encoding="latin-1", newline="\n") as f:
                 for line in f:
+                    if line.startswith("#boot "):
+                        boot = line[6:].strip()
+                        continue
                     e = line.rstrip("\n").split("\t", 5)
                     if len(e) == 6 and line.endswith("\n"):
                         out[e[5]] = (int(e[0]), int(e[1]), int(e[2]), int(e[3]), int(e[4], 16))
+                        if unsure is not None and boot is not None and boot != BOOT_ID:
+                            unsure.add(e[5])
+                        elif unsure is not None:
+                            unsure.discard(e[5])
         except FileNotFoundError:
             pass
         return out
 
     def mark_safe(self, p, entry):
         with open(os.path.join(self.dir, "SAFE"), "a", encoding="latin-1", newline="\n") as f:
+            # a new SAFE (a commit or an abort removes the backup's folder, and the next one in the same run makes
+            # another) has its own "#boot" line too
+            if BOOT_ID and (self.dir not in _booted or f.tell() == 0):
+                f.write("#boot %s\n" % BOOT_ID)    # (the lines after it written since this start of the computer)
+                _booted.add(self.dir)
             f.write("%d\t%d\t%d\t%d\t%08x\t%s\n" % (entry + (p,)))
             f.flush()       # (made durable with the rest at commit, os.sync: begin checks each file is there)
 
@@ -347,10 +377,11 @@ class Partial:
 
 # the requests
 
-def file_is(pt, p, size):
-    """the backup under way has p, size bytes"""
+def file_is(pt, p, size, crc=None):
+    """the backup under way has p, size bytes (and with crc, those bytes: read back)"""
     try:
-        return os.path.getsize(os.path.join(pt.dir, "files", atari_path(p)[0])) == size
+        path = os.path.join(pt.dir, "files", atari_path(p)[0])
+        return os.path.getsize(path) == size and (crc is None or file_crc(path) == crc)
     except (OSError, Refused):
         return False
 
@@ -359,8 +390,10 @@ def do_begin(q):
     a, s = check_name(q.get("a"), "Atari"), check_name(q.get("s"), "set")
     pt = Partial(a, s)
     os.makedirs(pt.dir, exist_ok=True)
-    # safe only what is there whole: a power cut before the commit's sync may have lost a folder's entry
-    safe = {p: e for p, e in pt.safe().items() if file_is(pt, p, e[0])}
+    # safe only what is there whole: a power cut before the commit's sync may have lost a folder's entry, or the
+    # bytes of a file marked safe before it (read back: its CRC)
+    unsure = set()
+    safe = {p: e for p, e in pt.safe(unsure).items() if file_is(pt, p, e[0], e[4] if p in unsure else None)}
     return 200, manifest_text("partial", safe), "begins (%d files safe already)" % len(safe)
 
 
@@ -411,7 +444,8 @@ def do_put(q, body, rest=None):
         # the file's bytes on the disk before "safe" (and its archive bit cleared on the Atari); its folder's entry
         # and SAFE's line wait for the commit's one sync: three syncs a file made an SD card's Gateway answer in
         # 500 ms every second or third file of a backup of 17,836 files (1.4, 13 Dec 2026)
-        (os.fdatasync if hasattr(os, "fdatasync") else os.fsync)(f.fileno())
+        if not BOOT_ID:
+            (os.fdatasync if hasattr(os, "fdatasync") else os.fsync)(f.fileno())
     # the file's CRC: taken as it came when it came whole, else read back; the Atari's, when it sent one, compared
     crc = crc & 0xFFFFFFFF if off == 0 else file_crc(dest)
     if want is not None and crc != int(want, 16):
@@ -471,7 +505,8 @@ def do_commit(q):
     pt = Partial(a, s)
     if not pt.exists():
         raise Refused(409, "backupgate: no backup begun\n")
-    listed, safe = pt.listed(), pt.safe()
+    unsure = set()
+    listed, safe = pt.listed(), pt.safe(unsure)
     have = versions(d)
     last = os.path.join(d, have[-1]) if have else None
     before = read_manifest(os.path.join(last, "MANIFEST")) if last else {}
@@ -480,7 +515,7 @@ def do_commit(q):
         rel = atari_path(p)[0]
         attr &= ~0x20
         e = safe.get(p)
-        if e and e[:3] == (size, date, tm) and file_is(pt, p, size):
+        if e and e[:3] == (size, date, tm) and file_is(pt, p, size, e[4] if p in unsure else None):
             files[p] = (size, date, tm, attr, e[4])
             sent += 1
             continue
