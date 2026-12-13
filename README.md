@@ -22,51 +22,6 @@ web sites, plays video and backs itself up.
 - **And more:** iCloud calendars and contacts, and any calendar feed, in ECal and EContact, web radio in EPlay, Claude in ClaudeST, translation done on the Gateway so nothing leaves your home, and updates for every AERA program.
 - **Set up once, wherever suits you:** one line on a Raspberry Pi, or one compose file on a NAS, PC or Mac; an update keeps every setting, and a dashboard shows what runs.
 
-## Getting started
-
-On a Raspberry Pi (Raspberry Pi OS bullseye or newer, or any Debian or
-Ubuntu), one line sets up every service for your Atari:
-
-```
-sudo apt install -y git && git clone https://github.com/whomper/AERA-Gateway ~/AERA-Gateway && ~/AERA-Gateway/update-pi.sh --allow ATARI_IP --mail imap.gmail.com smtp.gmail.com
-```
-
-`~/AERA-Gateway/update-pi.sh` brings the latest release later, every
-setting kept; `sudo aera-gateway auto-update --every 24` does it by itself,
-every 24 hours (or any number from 1 to 168). The dashboard is at
-`http://GATEWAY_IP:8888/`.
-
-In Docker, on a NAS or any 64-bit Linux, or on a Mac or PC with Docker Desktop:
-
-```
-curl -fsSLO https://raw.githubusercontent.com/whomper/AERA-Gateway/main/docker/compose.yml
-nano compose.yml && docker compose up -d
-```
-
-In each Atari program, give the Gateway's address and its service's port.
-[gateway/README.md](gateway/README.md) sets up each service;
-[docs/DOCKER.md](docs/DOCKER.md) has Docker's settings.
-
-## What runs on it
-
-| Service | For | Port |
-|---|---|---|
-| `mail` | EMail | 143, 587, 110 |
-| `dav` | ECal, EContact | 8180 |
-| `ftp` | EFTP, EPDF (the Library) | 2121, and 445 for the Library's share |
-| `web` | EWeb | 8280 |
-| `pdf` | EConvert, EPDF | 8380 |
-| `translate` | EMail, EWeb, EPDF | 8480 |
-| `radio` | EPlay | 8580 |
-| `update` | EUpdate | 8680 |
-| `video` | EVideo | 8780 |
-| `backup` | EBackup | 8980 |
-| `claude` | ClaudeST | 2323 |
-| `dash` | your Mac or PC | 8888, 8889 |
-
-Every service answers your home network only, or just your Atari with
-`--allow`. [docs/SERVICES.md](docs/SERVICES.md) says what each one speaks.
-
 ## The Dashboard
 
 The Gateway shows what it is doing on a page of its own, for any browser at
@@ -127,6 +82,51 @@ Select a service to see:
 
 You are signed out after 15 minutes unused. After five wrong passwords, an
 address has to wait 15 minutes.
+
+## Getting started
+
+On a Raspberry Pi (Raspberry Pi OS bullseye or newer, or any Debian or
+Ubuntu), one line sets up every service for your Atari:
+
+```
+sudo apt install -y git && git clone https://github.com/whomper/AERA-Gateway ~/AERA-Gateway && ~/AERA-Gateway/update-pi.sh --allow ATARI_IP --mail imap.gmail.com smtp.gmail.com
+```
+
+`~/AERA-Gateway/update-pi.sh` brings the latest release later, every
+setting kept; `sudo aera-gateway auto-update --every 24` does it by itself,
+every 24 hours (or any number from 1 to 168). The dashboard is at
+`http://GATEWAY_IP:8888/`.
+
+In Docker, on a NAS or any 64-bit Linux, or on a Mac or PC with Docker Desktop:
+
+```
+curl -fsSLO https://raw.githubusercontent.com/whomper/AERA-Gateway/main/docker/compose.yml
+nano compose.yml && docker compose up -d
+```
+
+In each Atari program, give the Gateway's address and its service's port.
+[gateway/README.md](gateway/README.md) sets up each service;
+[docs/DOCKER.md](docs/DOCKER.md) has Docker's settings.
+
+## What runs on it
+
+| Service | For | Port |
+|---|---|---|
+| `mail` | EMail | 143, 587, 110 |
+| `dav` | ECal, EContact | 8180 |
+| `ftp` | EFTP, EPDF (the Library) | 2121, and 445 for the Library's share |
+| `web` | EWeb | 8280 |
+| `pdf` | EConvert, EPDF | 8380 |
+| `translate` | EMail, EWeb, EPDF | 8480 |
+| `radio` | EPlay | 8580 |
+| `update` | EUpdate | 8680 |
+| `video` | EVideo | 8780 |
+| `backup` | EBackup | 8980 |
+| `claude` | ClaudeST | 2323 |
+| `dash` | your Mac or PC | 8888, 8889 |
+
+Every service answers your home network only, or just your Atari with
+`--allow`. [docs/SERVICES.md](docs/SERVICES.md) says what each one speaks.
 
 ## Building
 
