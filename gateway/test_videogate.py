@@ -74,6 +74,26 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
         return f
 
 
+class Refuses(Quiet):
+    """a site whose addresses expire (YouTube's 403s, a FireBee's report of 13 Dec 2026): /old/ is
+    always refused; /new/ gives its file, its first answer cut off a third of the way through (once)"""
+    cut = set()
+
+    def send_head(self):
+        if self.path.startswith("/old/"):
+            self.send_error(403)
+            return None
+        self.path = self.path.replace("/new/", "/", 1)
+        return super().send_head()
+
+    def copyfile(self, src, dst):
+        if self.path in Refuses.cut:
+            return super().copyfile(src, dst)
+        Refuses.cut.add(self.path)
+        dst.write(src.read(os.fstat(src.fileno()).st_size // 3))
+        dst.flush()
+
+
 class Stalls(Quiet):
     """a server that stops sending once, a third of the way through a file's first answer, and
     holds the connection open (YouTube's, 9 Dec 2026); every other answer whole"""
@@ -185,7 +205,15 @@ if "--proxy" in a and url.startswith("http://127.0.0.1"):
         print("ERROR: " + str(e), file=sys.stderr); sys.exit(1)
 if url not in known:
     print("ERROR: Unsupported URL: " + url, file=sys.stderr); sys.exit(1)
-json.dump(known[url], sys.stdout)
+v = known[url]
+# (each address's lookups counted; a site whose address expires: each lookup gives the next one, the last kept)
+import os, hashlib
+cf = %r + "." + hashlib.md5(url.encode()).hexdigest()[:8]
+n = int(open(cf).read()) if os.path.exists(cf) else 0
+open(cf, "w").write(str(n + 1))
+if "urls" in v:
+    v = dict(v, url=v["urls"][min(n, len(v["urls"]) - 1)])
+json.dump(v, sys.stdout)
 '''
 
 
@@ -373,14 +401,14 @@ def main():
         json.dump(known, f)
     yt = os.path.join(work, "yt-dlp")
     with open(yt, "w") as f:
-        f.write(STANDIN % os.path.join(work, "known.json"))
+        f.write(STANDIN % (os.path.join(work, "known.json"), os.path.join(work, "lookups")))
     os.chmod(yt, os.stat(yt).st_mode | stat.S_IEXEC)
     # videos.example.org must resolve for the address check: the test's own hosts file is not ours to
     # change, so the "page" is checked through a name that resolves: localhost stands in with --allow-local
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.6, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.7, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -925,6 +953,49 @@ def main():
     finally:
         g.stop()
         ssrv.shutdown()
+    # 1.7's relay: an address refused (403) is looked up again and played on; a read cut short goes on
+    # from the byte it reached; said in the Gateway's log
+    rsrv, rport = serve(www, Refuses)
+    ref_url = "http://127.0.0.1:%d/refuses" % wport
+    known[ref_url] = {"title": "refuses", "duration": 4, "width": 480, "height": 270,
+                      "urls": ["http://127.0.0.1:%d/old/clip.mkv" % rport, "http://127.0.0.1:%d/new/clip.mkv" % rport]}
+    with open(os.path.join(work, "known.json"), "w") as f:
+        json.dump(known, f)
+    g = Gate(work, ["--allow-local"])
+    try:
+        s, _, b = g.get("/play?" + q(url=ref_url, fmt="tc16", w=320, h=200, fps=1250), timeout=90)
+        pk, whole = packets(b)
+        vs = [p for p in pk if p[0] == "V"]
+        time.sleep(0.5)
+        glog = open(os.path.join(work, "gate.log")).read()
+        check(s == 200 and 45 <= len(vs) <= 50 and pk[-1][0] == "E" and pk[-1][2][:2] == b"\0\0",
+              "a refused address: looked up again and played to its end (%d frames)" % len(vs))
+        check("a fresh address after a 403" in glog and "read again from" in glog,
+              "the relay's work in the log: %r" % [l for l in glog.splitlines() if "refuses" in l or "site:" in l][-1:])
+        # (the same video asked again, as a seek does: yt-dlp's answer kept, no lookup)
+        import hashlib
+        seven = "http://127.0.0.1:%d/seven" % wport
+        cnt = os.path.join(work, "lookups") + "." + hashlib.md5(seven.encode()).hexdigest()[:8]
+        before = int(open(cnt).read()) if os.path.exists(cnt) else 0
+        for at in (0, 2):
+            s, _, b = g.get("/play?" + q(url=seven, fmt="tc16", w=320, h=200, fps=625, at="%d.000" % at), timeout=60)
+        after = int(open(cnt).read()) if os.path.exists(cnt) else 0
+        check(s == 200 and after - before == 1, "the same video twice: one lookup, kept (%d)" % (after - before))
+    finally:
+        g.stop()
+        rsrv.shutdown()
+    # 1.7: the primary sound track, and the list told the Atari (X-Video-Tracks)
+    sys.path.insert(0, HERE)
+    import videogate as vg
+    yt = {"formats": [{"vcodec": "none", "acodec": "opus", "language": "de", "format_note": "German"},
+                      {"vcodec": "none", "acodec": "opus", "language": "en", "format_note": "English original"},
+                      {"vcodec": "avc1", "acodec": "none"}],
+          "requested_formats": [{"vcodec": "avc1"}, {"vcodec": "none", "language": "en"}]}
+    check(vg.tracks_of(yt) == ["en (original)", "de"], "yt-dlp's tracks, the one sent first: %r" % vg.tracks_of(yt))
+    jf = {"_jf": ("x", "y"), "_tracks": ["English", "Hebrew"], "_atrack": 1}
+    check(vg.tracks_of(jf) == ["Hebrew", "English"], "Jellyfin's tracks, its default first: %r" % vg.tracks_of(jf))
+    check(vg.tracks_of({"formats": [{"vcodec": "none", "acodec": "aac", "language": "en"}]}) == [],
+          "one track: nothing to tell")
     # the options videogate gives ffmpeg's inputs: only ones ffmpeg 4.3 has (Raspberry Pi OS bullseye's;
     # its http.c and avio.c at n4.3.6): one it doesn't know stops every video (9 Dec 2026)
     ff43 = {"headers", "skip_loop_filter", "flags2", "skip_frame", "ss", "i", "rw_timeout", "reconnect",
