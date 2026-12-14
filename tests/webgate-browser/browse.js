@@ -116,6 +116,10 @@ function mark(page, id) {
         !/^R 1\.0\.0\.0 li \d+$/.test(lines[1]) || !page.includes("dropdown-visible") ||
         !page.includes('style="display: block;"') || !page.includes("/faq") || page.includes("<script"))
       fail("Quick links' press didn't bring the menu back: " + status + " " + kind + " " + page);
+    // (the page's own unseen writes, a picture's src set again and a data-*
+    // counter in 40 places, aren't parts: not the body, nor its feed)
+    if (page.includes("a post") || page.includes("Delegated"))
+      fail("Quick links' press sent the page's unseen writes, or the whole body: " + page.length + " bytes");
     const n = Number(lines[1].split(" ")[3]);
     // (the first part's bytes are its length, then a line end: other parts,
     // the spinner's class flipped meanwhile, may follow)

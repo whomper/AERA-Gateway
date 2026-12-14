@@ -32,7 +32,10 @@ FORUM = (b'<!DOCTYPE html><title>Forum</title><body><div id=page>'
          b'<li><a href="/members">Members</a></li></ul></div></li></ul>'
          b'<p><a href="#" id=go>Go on</a> <a href="/plain" id=plain>Plain</a></p>'
          b'<span id=deleg style="cursor:pointer">Delegated</span><p id=out></p>'
-         b'<i id=spin class=spinner></i></div><script>'
+         b'<i id=spin class=spinner></i></div><div id=feed>' +
+         b''.join(b'<p><img class=lazy src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""><span data-age=0>'
+                  b'a post</span></p>' for _ in range(40)) +
+         b'</div><script>'
          b'document.querySelector(".dropdown-trigger").addEventListener("click", function (e) {'
          b' e.preventDefault(); var m = document.createElement("div"); document.body.appendChild(m);'
          b' m.offsetWidth; document.body.removeChild(m);'     # (measuring, as phpBB\'s jQuery does)
@@ -41,6 +44,11 @@ FORUM = (b'<!DOCTYPE html><title>Forum</title><body><div id=page>'
          b'document.getElementById("go").addEventListener("click", function (e) {'
          b' e.preventDefault(); location.href = "/busy"; });'
          b'setInterval(function () { document.getElementById("spin").classList.toggle("on"); }, 100);'
+         # (what a page's own scripts write all the time, unseen: a lazy picture's src set again, a data-*
+         # counter: 40 parts each, which made a press send the whole body, 14 Dec 2026)
+         b'setInterval(function () { document.querySelectorAll("#feed img").forEach(function (i) {'
+         b' i.setAttribute("src", i.getAttribute("src")); });'
+         b' document.querySelectorAll("#feed span").forEach(function (t) { t.dataset.age = +t.dataset.age + 1; }); }, 100);'
          b'document.addEventListener("click", function (e) {'
          b' if (e.target.id === "deleg") document.getElementById("out").textContent = "answered"; });'
          b'</script>')
