@@ -8,7 +8,8 @@
 #
 #   ~/AERA-Gateway/update-pi.sh
 #   ~/AERA-Gateway/update-pi.sh --allow ATARI_IP [--mail IMAP SMTP[:587] [POP3]] [--browser]
-#   ~/AERA-Gateway/update-pi.sh --if-new     only when there is a newer release
+#   ~/AERA-Gateway/update-pi.sh --if-new     only when there is a newer release, and
+#                                            not while an Atari uses the Gateway
 #                                            (aera-gateway auto-update's timer)
 #
 # With options, it installs every service for that Atari as well
@@ -45,7 +46,7 @@ main() {
     if_new=1; shift
   fi
   case ${1:-} in
-    -h|--help) sed -n '4,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,22p' "$0"; exit 0 ;;
     ""|--allow|--allow=*|--mail|--browser|--from) ;;
     *) die "$1: the options are those of aera-gateway install all (see --help)" ;;
   esac
@@ -70,6 +71,23 @@ main() {
       exit 0
     fi
   else
+    # the automatic update waits while an Atari uses the Gateway, a backup
+    # above all (decided 14 Dec 2026): looked at again every 10 minutes, for
+    # 6 hours at most; then left for the timer's next look. (The installer
+    # before 1.99 has no "busy": it reads as nothing in use.)
+    if [ $if_new -eq 1 ]; then
+      local why waited=0
+      while why=$("$here/gateway/aera-gateway" busy 2>/dev/null); do
+        if [ $waited -ge "${AERA_BUSY_MOST:-21600}" ]; then
+          say "== $latest is out, but the Gateway is still in use: left for the next look. $why"
+          exit 0
+        fi
+        [ $waited -gt 0 ] || say "== $latest is out; waiting while the Gateway is in use. $why"
+        sleep "${AERA_BUSY_WAIT:-600}"
+        waited=$((waited + ${AERA_BUSY_WAIT:-600}))
+      done
+      [ $waited -eq 0 ] || say "== Nothing in use any more: updating"
+    fi
     git_in "$here" -c advice.detachedHead=false checkout --quiet "$latest" || die "can't switch $here to $latest"
     say "== AERA-Gateway: $now -> $latest, the latest release"
   fi

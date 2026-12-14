@@ -952,10 +952,13 @@ unit_has backupgate "^User=backupgate"
   systemctl show backupgate.service -p ReadWritePaths --value | grepq -x "/srv/aera-backups" || \
   fail "backupgate may write elsewhere than its store"
 [ "$(stat -c %U /srv/aera-backups)" = backupgate ] || fail "the store isn't backupgate's"
-python3 - <<'PY'
-import http.client, zlib
+GW="$GW" python3 - <<'PY'
+import http.client, os, subprocess, zlib
 from urllib.parse import urlencode
 c = http.client.HTTPConnection("127.0.0.1", 8980, timeout=30)
+def busy():
+    r = subprocess.run([os.environ["GW"] + "/aera-gateway", "busy"], capture_output=True, text=True)
+    return r.returncode, r.stdout
 def req(method, path, body=None):
     c.request(method, path, body=body)
     r = c.getresponse()
@@ -968,6 +971,9 @@ assert req("POST", "/v1/begin?" + q(), b"")[0] == 200
 st, out = req("POST", "/v1/put?" + q(p="C:\\LETTERS\\WILHELM.TXT", off=0, size=len(data), date=0x5588,
                                    time=0x9000, attr=0x20, crc="%08x" % (zlib.crc32(data) & 0xFFFFFFFF)), data)
 assert (st, out) == (200, b"safe\n"), (st, out)
+# (the automatic update waits for it: a backup under way, decided 14 Dec 2026; this connection is the
+# loopback's, which doesn't count)
+assert busy() == (0, "In use: a backup of Falcon under way\n"), busy()
 lst = "%d\t%d\t%d\t%d\t%s\n" % (len(data), 0x5588, 0x9000, 0x20, "C:\\LETTERS\\WILHELM.TXT")
 assert req("POST", "/v1/list?" + q(first=1), lst.encode())[0] == 200
 st, out = req("POST", "/v1/commit?" + q(keep=5), b"")
@@ -976,7 +982,8 @@ st, out = req("GET", "/v1/versions?" + q())
 v = out.decode().splitlines()[0].split("\t")[0]
 st, out = req("GET", "/v1/file?" + q(v=v, p="C:\\LETTERS\\WILHELM.TXT"))
 assert st == 200 and out == data, (st, len(out))
-print("ok: a backup made, its version listed and its file read back")
+assert busy()[0] == 1, busy()
+print("ok: a backup made, its version listed and its file read back; busy while it was under way, not after")
 PY
 ! journalctl -u backupgate --no-pager | grepq -i "wilhelm" || fail "a file's path is in backupgate's journal"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with backup"; }

@@ -13,11 +13,14 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import ipaddress
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -1874,6 +1877,66 @@ class ClaudeTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BusyTest(Base):
+    """aera-gateway busy (decided 14 Dec 2026): the automatic update waits
+    while an Atari uses the Gateway: a connection to a service's port from
+    another computer, or a backup written to in the last minutes"""
+
+    def conns(self, *rows, six=()):
+        """/proc/net/tcp (and tcp6) with these (local port, remote address, state) rows"""
+        def v4(ip):
+            return "%08X" % int.from_bytes(ipaddress.ip_address(ip).packed, sys.byteorder)
+
+        def v6(ip):
+            b = ipaddress.ip_address(ip).packed
+            return "".join("%08X" % int.from_bytes(b[i:i + 4], sys.byteorder) for i in range(0, 16, 4))
+        head = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+        self.pi.write("/proc/net/tcp", head + "".join(
+            "   %d: %s:%04X %s:%04X %s 00000000:00000000 00:00000000 00000000   0  0 1 1\n"
+            % (i, v4("0.0.0.0"), port, v4(ip), 51234, st) for i, (port, ip, st) in enumerate(rows)))
+        self.pi.write("/proc/net/tcp6", head + "".join(
+            "   %d: %s:%04X %s:%04X %s 00000000:00000000 00:00000000 00000000   0  0 1 1\n"
+            % (i, v6("::"), port, v6(ip), 51234, st) for i, (port, ip, st) in enumerate(six)))
+
+    def test_nothing_in_use(self):
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.conns((8980, "192.168.1.60", "0A"))            # (listening, not a connection)
+        self.assertEqual(self.run_ag("busy"), 1, self.err)
+        self.assertEqual(self.out, "")
+
+    def test_an_atari_connected(self):
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        self.conns((8980, "192.168.1.60", "01"), (8280, "127.0.0.1", "01"))
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+        self.assertEqual(self.out, "In use: backup (192.168.1.60)\n")
+        # over IPv6, an IPv4 address in it as well
+        self.conns(six=[(8280, "::ffff:192.168.1.61", "01")])
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+        self.assertEqual(self.out, "In use: web (192.168.1.61)\n")
+
+    def test_the_dashboard_and_loopback_dont_count(self):
+        self.assertEqual(self.run_ag("install", "dash"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.conns((8888, "192.168.1.60", "01"), (8980, "127.0.0.1", "01"), (2121, "192.168.1.60", "01"))
+        self.assertEqual(self.run_ag("busy"), 1, self.out)
+
+    def test_a_backup_under_way(self):
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.conns()
+        d = self.pi.path(ag.Backup.STORE + "/Falcon/Daily/.partial")
+        os.makedirs(d)
+        with open(os.path.join(d, "SAFE"), "w") as f:
+            f.write("x\n")
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+        self.assertEqual(self.out, "In use: a backup of Falcon under way\n")
+        # one left from long ago (a backup stopped and never taken up again) doesn't hold the update
+        old = time.time() - 3600
+        for n in (d, os.path.join(d, "SAFE")):
+            os.utime(n, (old, old))
+        self.assertEqual(self.run_ag("busy"), 1, self.out)
 
 
 class AutoUpdateTest(Base):
