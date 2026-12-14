@@ -25,7 +25,9 @@ says how they are.
   sudo ./aera-gateway set-key       a new claude.ai session key for ClaudeST
   sudo ./aera-gateway auto-update --every HOURS
                                     look for a new release every HOURS (1-168) and
-                                    install it (update-pi.sh --if-new); --off stops it
+                                    install it (update-pi.sh --if-new), not while an
+                                    Atari uses the Gateway; --off stops it
+  aera-gateway busy                 what an Atari is using now, if anything
 
 `aera-gateway install SERVICE --help` lists a service's settings. Run
 install again to change some of them: the others stay as they are.
@@ -45,6 +47,7 @@ import grp
 import hashlib
 import importlib.util
 import io
+import ipaddress
 import os
 import pwd
 import re
@@ -55,7 +58,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.98"                         # AERA-Gateway's release: the Release workflow tags it vX.Y
+VERSION = "1.99"                         # AERA-Gateway's release: the Release workflow tags it vX.Y
 HERE = os.path.dirname(os.path.realpath(__file__))
 PROG = sys.argv[0] if sys.argv[0].endswith("aera-gateway") else "aera-gateway"   # as typed, for advice
 OPT = "/opt/aera-gateway"                   # the gateways' code on the Pi
@@ -2682,7 +2685,8 @@ class Dash(Gateway):
 
 
 DASH = Dash()
-GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), Backup(), DASH]
+BACKUP_SVC = Backup()
+GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, DASH]
 
 
 def put_files(pi, src):
@@ -3207,6 +3211,77 @@ AUTO_HOURS = (1, 168)                   # an hour to a week
 AUTO_LOCK = "/run/aera-gateway-autoupdate.lock"
 
 
+BUSY_BACKUP_S = 15 * 60                 # a backup whose list or files changed this recently is under way
+
+
+def tcp_peers(pi):
+    """[(local port, remote address)] of the connections established now
+    (/proc/net/tcp and tcp6)"""
+    out = []
+    for name in ("tcp", "tcp6"):
+        for line in (pi.read("/proc/net/" + name) or "").splitlines()[1:]:
+            f = line.split()
+            if len(f) < 4 or f[3] != "01":                 # (01: established)
+                continue
+            try:
+                port = int(f[1].rsplit(":", 1)[1], 16)
+                raw = bytes.fromhex(f[2].rsplit(":", 1)[0])
+                # (the kernel's words, each in the computer's own order)
+                raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4)) if sys.byteorder == "little" else raw
+                ip = ipaddress.ip_address(raw)
+            except (ValueError, IndexError):
+                continue
+            if getattr(ip, "ipv4_mapped", None):
+                ip = ip.ipv4_mapped
+            out.append((port, ip))
+    return out
+
+
+def busy(pi, src=HERE, now=None):
+    """what an Atari is using now, in words; [] when nothing (decided 14 Dec
+    2026: the automatic update never restarts a service while an Atari uses
+    the Gateway, a backup above all). A connection from another computer to
+    a service's port, or a backup whose files came in the last minutes (an
+    Atari reading its next file holds no connection). The dashboard and the
+    Mac's shares don't count: a browser or a Mac keeps them open all day, and
+    an update doesn't cut them"""
+    ports = {}
+    for svc in GATEWAYS:
+        if svc is DASH or not svc.installed(pi):
+            continue
+        try:
+            ns, _, _ = svc.current(pi, src)
+        except Failed:
+            continue
+        for p in svc.ports(ns):
+            if str(p).isdigit():
+                ports[int(p)] = svc.key
+    if CLAUDE.installed(pi):
+        m = re.search(r"--tcp \S*:(\d+)", CLAUDE.get_var(pi, "CLAUDE_ST_ARGS"))
+        ports[int(m.group(1)) if m else 2323] = "claude"
+    seen = {}
+    for port, ip in tcp_peers(pi):
+        if port in ports and not ip.is_loopback:
+            seen.setdefault(ports[port], set()).add(str(ip))
+    out = ["%s (%s)" % (key, ", ".join(sorted(ips))) for key, ips in sorted(seen.items())]
+    # a backup under way: its .partial written to lately
+    if BACKUP_SVC.installed(pi):
+        try:
+            ns, _, _ = BACKUP_SVC.current(pi, src)
+            store = ns.store
+        except (Failed, AttributeError):
+            store = None
+        now = time.time() if now is None else now
+        for d in glob.glob(os.path.join(pi.path(store or Backup.STORE), "*", "*", ".partial")):
+            try:
+                t = max(os.stat(os.path.join(d, n)).st_mtime for n in [""] + os.listdir(d))
+            except (OSError, ValueError):
+                continue
+            if now - t < BUSY_BACKUP_S:
+                out.append("a backup of %s under way" % os.path.basename(os.path.dirname(os.path.dirname(d))))
+    return out
+
+
 def auto_copy(src=HERE):
     """the AERA-Gateway copy update-pi.sh runs from: this one, a git copy"""
     copy = os.path.dirname(src)
@@ -3309,6 +3384,12 @@ def main(argv=None, pi=None):
                 raise Failed("Please run with sudo.")
             auto_update(pi, o)
             return 0
+        if cmd == "busy":
+            # (for update-pi.sh --if-new: 0 and what, while an Atari uses the Gateway; 1 when nothing)
+            what = busy(pi)
+            if what:
+                say("In use: " + "; ".join(what))
+            return 0 if what else 1
         if cmd not in ("install", "update", "remove", "set-key"):
             raise Usage("%s: the commands are install, update, status, remove, set-key and auto-update" % cmd)
         if cmd == "install" and rest[:1] == ["all"]:
