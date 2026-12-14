@@ -35,7 +35,8 @@ FORUM = (b'<!DOCTYPE html><title>Forum</title><body><div id=page>'
          b'<i id=spin class=spinner></i></div><div id=feed>' +
          b''.join(b'<p><img class=lazy src="data:image/gif;base64,R0lGODlhAQABAAAAACw=" alt=""><span data-age=0>'
                   b'a post</span></p>' for _ in range(40)) +
-         b'</div><script>'
+         b'</div><div id=dm data-state=closed><style>.menu{display:none}[data-state=open] .menu{display:block}</style>'
+         b'<button id=dmb>Account</button><div class=menu>Sign out</div></div><script>'
          b'document.querySelector(".dropdown-trigger").addEventListener("click", function (e) {'
          b' e.preventDefault(); var m = document.createElement("div"); document.body.appendChild(m);'
          b' m.offsetWidth; document.body.removeChild(m);'     # (measuring, as phpBB\'s jQuery does)
@@ -49,6 +50,8 @@ FORUM = (b'<!DOCTYPE html><title>Forum</title><body><div id=page>'
          b'setInterval(function () { document.querySelectorAll("#feed img").forEach(function (i) {'
          b' i.setAttribute("src", i.getAttribute("src")); });'
          b' document.querySelectorAll("#feed span").forEach(function (t) { t.dataset.age = +t.dataset.age + 1; }); }, 100);'
+         b'document.getElementById("dmb").addEventListener("click", function () {'
+         b' document.getElementById("dm").dataset.state = "open"; });'     # (a menu its CSS shows by data-state)
          b'document.addEventListener("click", function (e) {'
          b' if (e.target.id === "deleg") document.getElementById("out").textContent = "answered"; });'
          b'</script>')

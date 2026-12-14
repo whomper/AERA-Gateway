@@ -101,8 +101,8 @@ function mark(page, id) {
     const token = got.headers["x-gateway-press-page"];
     if (status !== 200 || !/^[0-9a-f-]{1,23}$/.test(token || ""))
       fail("the snapshot names no page for presses: " + status + " " + JSON.stringify(got.headers));
-    const ql = mark(page, "ql"), go = mark(page, "go"), deleg = mark(page, "deleg");
-    if (!ql || !go || !deleg || mark(page, "plain") || /<a [^>]*href="\/faq"[^>]*data-gw-press/.test(page))
+    const ql = mark(page, "ql"), go = mark(page, "go"), deleg = mark(page, "deleg"), dmb = mark(page, "dmb");
+    if (!ql || !go || !deleg || !dmb || mark(page, "plain") || /<a [^>]*href="\/faq"[^>]*data-gw-press/.test(page))
       fail("the presses aren't marked as they should be: " + page);
     console.log("ok: Quick links, a scripted link and a line the document listens for marked; plain links not");
     let kind;
@@ -134,6 +134,12 @@ function mark(page, id) {
     if (status !== 200 || !/^EWEB-CHANGES 1\nR 1\.0\.3 p \d+\n<p id="out">answered<\/p>\n(R 1\.0\.4 i \d+\n<i [^\n]*\n)?$/.test(page))
       fail("the document's listener didn't answer: " + status + " " + page);
     console.log("ok: a press the document's own listener takes");
+    // a menu its style sheet shows by a data-* attribute is a change
+    // (Radix's [data-state=open]); the page's unstyled data-* writes aren't
+    [status, page] = await press(token, dmb);
+    if (status !== 200 || !page.includes('data-state="open"') || !page.includes("Sign out") || page.includes("a post"))
+      fail("a menu shown by data-state didn't come back as its part: " + status + " " + page.slice(0, 300));
+    console.log("ok: a menu its style sheet shows by data-state, back as the part that changed");
     [status, page] = await press("0000", ql);
     if (status !== 409)
       fail("a press of another page wasn't 409: " + status);
