@@ -58,7 +58,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "1.99"                         # AERA-Gateway's release: the Release workflow tags it vX.Y
+VERSION = "2.0"                          # AERA-Gateway's release: the Release workflow tags it vX.Y
 HERE = os.path.dirname(os.path.realpath(__file__))
 PROG = sys.argv[0] if sys.argv[0].endswith("aera-gateway") else "aera-gateway"   # as typed, for advice
 OPT = "/opt/aera-gateway"                   # the gateways' code on the Pi
@@ -2416,6 +2416,20 @@ class Backup(Gateway):
     def prepare(self, pi, ns):
         """the store made, and checked for hard links before anything changes"""
         self.store = ns.store
+        # backupgate, a user of its own, must get through every folder on the
+        # way to its store: a home folder is closed to others on Raspberry Pi
+        # OS bookworm (700), and a store in one never started (14 Dec 2026)
+        up = ""
+        for part in ns.store.strip("/").split("/")[:-1]:
+            up += "/" + part
+            try:
+                mode = os.stat(pi.path(up)).st_mode
+            except OSError:
+                break                   # (made from here on, open to others)
+            if not mode & 0o001:
+                raise Failed("backupgate can't reach %s: %s is closed to other users. Give a folder outside the "
+                             "home folders, such as /srv/atari-backups, or open the way to it with: sudo chmod o+x %s"
+                             % (ns.store, up, up))
         pi.makedirs(ns.store)
         a = pi.path(ns.store + "/.aera-linktest")
         b = a + "2"

@@ -1455,6 +1455,21 @@ class ClaudeTest(Base):
             self.assertEqual(self.run_ag("install", "backup", "--store", bad), 2, bad)
             self.assertIsNone(self.unit("backupgate"))
 
+    def test_backup_store_behind_a_closed_home(self):
+        """a store in a home folder closed to others (Raspberry Pi OS bookworm's
+        are 700): refused before anything changes, saying how to go on; opened
+        (o+x), taken (a tester's report, 14 Dec 2026)"""
+        os.makedirs(self.pi.path("/home/pi"))
+        os.chmod(self.pi.path("/home/pi"), 0o700)
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/home/pi/AtariBackup"), 1)
+        self.assertIn("backupgate can't reach /home/pi/AtariBackup: /home/pi is closed to other users", self.err)
+        self.assertIn("sudo chmod o+x /home/pi", self.err)
+        self.assertIsNone(self.unit("backupgate"))
+        self.assertFalse(os.path.exists(self.pi.path("/home/pi/AtariBackup")))
+        os.chmod(self.pi.path("/home/pi"), 0o701)
+        self.assertEqual(self.run_ag("install", "backup", "--store", "/home/pi/AtariBackup"), 0, self.err)
+        self.assertIn("ReadWritePaths=/home/pi/AtariBackup", self.unit("backupgate"))
+
     def test_video_32_bit(self):
         """a 32-bit Pi: yt-dlp's armv7l build, and no Deno (there is none for it), said so"""
         self.pi.arch = "armv7l"
