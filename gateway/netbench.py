@@ -10,7 +10,7 @@ on the Atari:
 
 It listens on port 8799, UDP and TCP, until Ctrl+C and answers the
 Atari's commands, printing what each test saw:
-    UDP HELLO              -> HELLO netbench 4
+    UDP HELLO              -> HELLO netbench 5
     UDP SINK / SINKEND     count the Atari's 'D' datagrams -> SINKSTAT bytes datagrams ms
     UDP SOURCE kbs ms size send 'D' datagrams at kbs KB/s for ms -> SOURCEEND sent ms
     UDP ECHO / ECHOEND     send each 'E' datagram back

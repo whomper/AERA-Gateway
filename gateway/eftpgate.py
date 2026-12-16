@@ -987,7 +987,7 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
             finally:
                 c.close()
                 # (the dashboard's speeds: figures only, 16 Dec 2026)
-                aeragate.tell_rate(self.client_address[0], "out", moved, int((time.monotonic() - t0) * 1000))
+                aeragate.tell_rate(self.client_address[0], "out", moved, max(1, int((time.monotonic() - t0) * 1000)))
         finally:
             if isinstance(f, _FTPDataFile):
                 f.close(ok)
@@ -1033,7 +1033,7 @@ class Session(library.LibraryCommands, socketserver.StreamRequestHandler):
                 ok = False
             finally:
                 c.close()
-                aeragate.tell_rate(self.client_address[0], "in", moved, int((time.monotonic() - t0) * 1000))
+                aeragate.tell_rate(self.client_address[0], "in", moved, max(1, int((time.monotonic() - t0) * 1000)))
         finally:
             if isinstance(f, _FTPDataFile):
                 f.close(ok)

@@ -708,11 +708,14 @@ WAYS = (("tcp_in", "TCP in"), ("tcp_out", "TCP out"), ("udp_in", "UDP in"), ("ud
 WAY_COLOURS = {"tcp_in": "#127a6f", "tcp_out": "#2f6fb0", "udp_in": "#b26a00", "udp_out": "#8a4fb5"}
 # NETTEST's verdicts, its codes in its REPORT, in its own words
 VERDICTS = {
-    "ring_full": "The card's ring filled (overruns with long waits): try STinG's Receive Window one step down.",
-    "dup_mismatch": "Bad CRCs without collisions: the card in full duplex on a half-duplex port. Run NECDUPLX HALF.",
-    "irq_off": "Interrupts held off for long stretches: something else on the Atari keeps them off.",
-    "lost_udp": "UDP datagrams lost on the way: the card or the switch drops them under load.",
-    "slow_tcp": "TCP waits on lost segments: the Pi sends them again after its timeout.",
+    "ring_full": "The card's ring filled (frames missed or overruns, with TCP waits of 250 ms or more): take "
+                 "STinG's Receive Window one step down (5840 to 4380, 4380 to 2920).",
+    "dup_mismatch": "Bad CRCs with no collisions, or the card in full duplex: the card is in full duplex on a "
+                    "half-duplex switch port. Run NECDUPLX HALF.",
+    "slow_irq": "Interrupts were held off over 1 ms: another driver or program held them, and the card may lose "
+                "frames meanwhile.",
+    "mss_bad": "An MSS of 512 or 1024 stops STinG's TCP for good: set it to 1460.",
+    "ok": "Nothing wrong seen.",
 }
 
 
@@ -818,10 +821,17 @@ def part_network(d):
                 ("%s %s" % (rep.get("driver", ""), rep.get("drv_ver", ""))).strip(),
                 "MSS %s" % rep["mss"] if "mss" in rep else "", "window %s" % rep["rwin"] if "rwin" in rep else "",
                 "Delay %s" % rep["delay"] if "delay" in rep else "") if x))
-            side.append(" · ".join("%s %s" % (word, esc(num(rep[k]) if str(rep[k]).isdigit() else rep[k]))
+            side.append(" · ".join("%s %s" % (word, esc(num(rep[k]) if str(rep[k]).isdigit() and k != "cpu"
+                                                         else rep[k]))
                                    for k, word in (("missed", "missed"), ("overruns", "overruns"),
-                                                   ("badcrc", "bad CRC"), ("colls", "collisions"), ("ring", "ring"))
+                                                   ("badcrc", "bad CRC"), ("colls", "collisions"),
+                                                   ("ring", "ring (frames)"), ("irq_off_us", "interrupts off (µs)"),
+                                                   ("duplex", "duplex"), ("cpu", "CPU"))
                                    if k in rep))
+            got = [(w, rep[k]) for k, w in (("tcp_out_kbs", "TCP"), ("udp_out_kbs", "UDP")) if k in rep]
+            if got or "wait_ms" in rep:
+                side.append("The Atari received " + ", ".join("%s %s KB/s" % (w, esc(v)) for w, v in got) +
+                            (" · its longest TCP wait %s ms" % esc(rep["wait_ms"]) if "wait_ms" in rep else ""))
         else:
             side.append("This NETTEST sends no report: the Pi's side only.")
         verdicts = [v for v in str(rep.get("verdict", "")).split(",") if v]
@@ -847,8 +857,9 @@ def part_network(d):
                            esc(way("out")), esc(way("in"))))
         out.append('<h3>The apps today</h3><div class="scroll"><table><thead><tr><th scope="col">Service</th>'
                    '<th scope="col">For</th><th scope="col">To the Atari</th><th scope="col">From the Atari</th>'
-                   '</tr></thead><tbody>%s</tbody></table></div><p class="small muted">Each way: the average '
-                   'over the last day\'s transfers, the best of those of 64 KB or more, and how many.</p>'
+                   '</tr></thead><tbody>%s</tbody></table></div><p class="small muted">Each way: the bytes a '
+                   'second over the last day\'s transfers, from the Atari\'s request to the answer sent (the '
+                   'site\'s own time in it), the best of those of 64 KB or more, and how many.</p>'
                    % "".join(rows))
     return '<div id="network" class="list">%s</div>' % "".join(out)
 

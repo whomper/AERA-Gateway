@@ -1247,7 +1247,6 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, status, text, ctype="text/plain; charset=utf-8", extra=()):
         body = text.encode("utf-8")
-        self.note(status, len(body), ": " + text.strip() if status >= 400 else "")
         self.send_response(status)
         for k, v in extra:
             self.send_header(k, v)
@@ -1256,6 +1255,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+        # (noted once written: its time to the dashboard is the answer's whole, EWeb's review, 16 Dec 2026)
+        self.note(status, len(body), ": " + text.strip() if status >= 400 else "")
 
     def proxy(self):
         self.where = "-"
@@ -1560,12 +1561,14 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         self.send_header("Content-Length", str(len(a.data)))
         self.end_headers()
+        sent = len(a.data)
         try:
             if self.command != "HEAD":
                 self.wfile.write(a.data)
         except OSError:
             self.close_connection = True
-        self.note(a.status, len(a.data), a.note + more)
+            sent = 0                        # (not sent: nothing to the dashboard, the log says 0)
+        self.note(a.status, sent, a.note + more)
 
     # ------------------------------------------------------------ live view
 
@@ -1822,7 +1825,6 @@ class Handler(BaseHTTPRequestHandler):
         packed = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
         if packed:
             body = gzip.compress(body, 6)
-        self.note(status, len(body), why)
         self.send_response(status)
         for k, v in extra:
             self.send_header(k, v)
@@ -1838,6 +1840,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("X-Gateway-Press-Page", snap["press"])
         self.end_headers()
         self.wfile.write(body)
+        self.note(status, len(body), why)
 
     def press(self, body):
         """POST http://webgate/press, page=TOKEN&el=N (EWeb's protocol,
