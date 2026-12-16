@@ -1225,6 +1225,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def note(self, status, size, more=""):
+        # (the dashboard's speeds: what went to the Atari and how long it took,
+        # figures only, 16 Dec 2026; the browser's own requests aren't the Atari's)
+        t0 = getattr(self, "t0", None)
+        if size > 0 and t0 is not None and not getattr(self, "for_browser", False):
+            aeragate.tell_rate(self.client_address[0], "out", size, max(1, int((time.monotonic() - t0) * 1000)))
         if Config.verbose:
             aeragate.say("%s %s %s -> %d, %d bytes%s" % (
                 self.address_string(), self.command, self.where, status, size, more))
@@ -1254,6 +1259,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def proxy(self):
         self.where = "-"
+        self.t0 = time.monotonic()
         if not (_local(self.client_address[0]) if self.for_browser else
                 aeragate.client_ok(self.client_address[0], Config.allow)):
             self.reply(403, "webgate: this address may not use the gateway\n")

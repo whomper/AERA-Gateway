@@ -111,6 +111,28 @@ class StatsTest(unittest.TestCase):
         self.assertEqual(st.total["mail"], 1)
         self.assertEqual(st.last["mail"]["to"], "smtp.example.com")
 
+    def test_transfers(self):
+        """a gateway's transfers (16 Dec 2026): figures each way, summed over
+        the last day; the best of those big enough to say the speed; nothing
+        malformed or impossible taken"""
+        clock = [100000.0]
+        st = dashgate.Stats(now=lambda: clock[0])
+        st.take("backup", "backupgate", "r 192.168.1.31 in 1048576 2000")     # 512 KB/s
+        st.take("backup", "backupgate", "r 192.168.1.31 in 512 1")            # (small: not a best)
+        st.take("backup", "backupgate", "r 192.168.1.31 out 204800 1000")     # 200 KB/s
+        for bad in ("r 192.168.1.31 sideways 100 10", "r nobody in 100 10", "r 192.168.1.31 in -5 10",
+                    "r 192.168.1.31 in 100 0", "r 192.168.1.31 in 100", "r 192.168.1.31 in x 10"):
+            st.take("backup", "backupgate", bad)
+        r = st.rate_of("backup")
+        self.assertEqual(r["in"]["n"], 2)
+        self.assertEqual(r["in"]["best"], 512)
+        self.assertEqual(r["in"]["kbs"], int((1048576 + 512) / 1.024 / 2001))
+        self.assertEqual((r["out"]["n"], r["out"]["kbs"], r["out"]["best"]), (1, 200, 200))
+        self.assertEqual(st.total["backup"], 0)                 # (a transfer isn't a connection)
+        clock[0] += dashgate.RATE_WINDOW + 1
+        self.assertEqual(st.rate_of("backup"), {})
+        self.assertEqual(st.rate_of("web"), {})
+
     def test_claude_from_the_kernel(self):
         st = dashgate.Stats()
         c = dashgate.Claude(st)
@@ -144,6 +166,21 @@ class SocketTest(unittest.TestCase):
         self.assertEqual([(e["client"], e["ok"]) for e in self.stats.events],
                          [("192.168.1.31", True), ("203.0.113.9", False)])
         self.assertEqual(self.stats.events[1]["to"], "localhost")
+
+    def test_a_transfer_told(self):
+        """aeragate.tell_rate: the Atari, the way, bytes and ms; nothing else"""
+        dashgate.Config.users = {getpass.getuser(): "web"}
+        s = dashgate.listen(self.stats, self.path)
+        self.addCleanup(s.close)
+        aeragate.DASH_SOCKET = self.path
+        aeragate.tell_rate("192.168.1.31", "out", 300000, 1500)
+        aeragate.tell_rate("not an address", "out", 1, 1)
+        aeragate.tell_rate("192.168.1.31", "up", 1, 1)
+        aeragate.tell_rate("192.168.1.31", "in", 0, 10)
+        self.assertTrue(wait_for(lambda: self.stats.rate_of("web")))
+        time.sleep(0.2)
+        self.assertEqual(list(self.stats.rates["web"])[0]["bytes"], 300000)
+        self.assertEqual(len(self.stats.rates["web"]), 1)
 
     def test_others_dropped(self):
         """a user that isn't a gateway's isn't counted"""
@@ -316,7 +353,8 @@ class PageTest(unittest.TestCase):
         d = json.loads(body)
         self.assertEqual(sorted(d), ["ataris", "computer", "events", "gateway", "services", "settings"])
         self.assertEqual([s["key"] for s in d["services"]],
-                         ["mail", "dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "claude"])
+                         ["mail", "dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "net",
+                      "claude"])
 
     def test_who_may_see_it(self):
         dashgate.Config.allow = ["192.168.1.40"]
