@@ -13,6 +13,7 @@ says how they are.
   sudo ./aera-gateway install translate                     translation for the apps (translategate)
   sudo ./aera-gateway install radio                         EPlay's web radio (radiogate)
   sudo ./aera-gateway install update                        EUpdate's way to GitHub on an ST (updategate)
+  sudo ./aera-gateway install net                           NETTEST's partner, always listening (netgate)
   sudo ./aera-gateway install dash                          the dashboard, http://GATEWAY:8888/ (dashgate)
   sudo ./aera-gateway install claude --network --atari ATARI_IP
                                                             ClaudeST's bridge (claude-st)
@@ -67,7 +68,7 @@ OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
          "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py",
-         "backupgate.py")
+         "backupgate.py", "netgate.py", "netbench.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 # the Docker image (docker/Dockerfile) is made by this installer's own
@@ -299,11 +300,13 @@ def firewall(pi, ports, allow):
     if not pi.have("ufw") or not re.search(r"^Status: active", pi.out("ufw", "status"), re.M):
         return
     for p in ports:
+        p, _, proto = str(p).partition("/")     # ("8799/udp": a UDP port, 16 Dec 2026)
+        proto = proto or "tcp"
         for who in allow or HOME_NETS:
-            if not pi.ok("ufw", "allow", "from", who, "to", "any", "port", str(p), "proto", "tcp"):
+            if not pi.ok("ufw", "allow", "from", who, "to", "any", "port", p, "proto", proto):
                 raise Failed("Couldn't let %s in on port %s with ufw: stopping. The gateway runs, but the\n"
                              "firewall may keep the Atari out; add the rule by hand:\n"
-                             "   sudo ufw allow from %s to any port %s proto tcp" % (who, p, who, p))
+                             "   sudo ufw allow from %s to any port %s proto %s" % (who, p, who, p, proto))
 
 
 def allow_list(values):
@@ -2487,6 +2490,51 @@ class Backup(Gateway):
             "Check it from any browser on your network: http://%s:%s/v1/" % (ip, ns.port)])
 
 
+class Net(Gateway):
+    """netgate: NETTEST's partner, always listening (decided 16 Dec 2026,
+    port 8799 UDP and TCP, NETTEST's own): the Atari's network measured both
+    ways, each run kept in /var/lib/netgate for the dashboard. The protocol
+    is AERA-Atari common's netbench.py (tools/sync-netbench.sh)"""
+    key, name, script = "net", "netgate", "netgate.py"
+    title = "NETTEST's partner: the Atari's network measured, TCP and UDP"
+    removed = "netgate removed. Its runs are kept in /var/lib/netgate."
+    state = True                            # (the runs, kept through an update and a remove)
+
+    def options(self, ap):
+        super().options(ap)
+        ap.add_argument("--port", type=int, help="the port on the Gateway, UDP and TCP (8799 is the default)")
+        ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every test")
+        ap.add_argument("--no-verbose", dest="verbose", action="store_false")
+
+    def apply(self, ns, o):
+        super().apply(ns, o)
+        for k in ("port", "verbose"):
+            if getattr(o, k) is not None:
+                setattr(ns, k, getattr(o, k))
+
+    def args(self, ns):
+        out = ["--port", str(ns.port)] + super().args(ns)
+        out += ["-v"] if ns.verbose else []
+        return out + ns.extra
+
+    def ports(self, ns):
+        return [str(ns.port)]
+
+    def open_ports(self, ns):
+        return [str(ns.port), "%s/udp" % ns.port]
+
+    def describe(self, ns):
+        return "runs kept in /var/lib/netgate"
+
+    def tell(self, ns, ip):
+        return "\n".join([
+            "",
+            "netgate is running. On the Atari, run NETTEST and give it this address:",
+            "   %s (port %s, UDP and TCP)" % (ip, ns.port),
+            "",
+            "Each run shows on the dashboard: http://%s:8888/" % ip])
+
+
 class Update(Gateway):
     """updategate: GitHub for EUpdate on an Atari without a Direct
     connection (an ST), its HTTPS made here and only to GitHub's hosts
@@ -2700,7 +2748,7 @@ class Dash(Gateway):
 
 DASH = Dash()
 BACKUP_SVC = Backup()
-GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, DASH]
+GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, Net(), DASH]
 
 
 def put_files(pi, src):
@@ -3100,7 +3148,7 @@ NAMES = {"email": "mail", "emailgate": "mail", "cal": "dav", "ecal": "dav", "eco
          "epdf": "pdf", "econvert": "pdf", "pdfgate": "pdf",
          "translation": "translate", "translategate": "translate",
          "eplay": "radio", "radiogate": "radio", "eupdate": "update", "updategate": "update",
-         "evideo": "video", "videogate": "video", "ebackup": "backup", "backupgate": "backup",
+         "evideo": "video", "videogate": "video", "ebackup": "backup", "backupgate": "backup", "nettest": "net", "netgate": "net",
          "dashboard": "dash", "dashgate": "dash"}
 
 

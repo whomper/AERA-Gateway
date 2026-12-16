@@ -1441,6 +1441,29 @@ class ClaudeTest(Base):
         self.assertTrue(self.pi.exists("/home/pi/backups/ST/Docs/MANIFEST"))
         self.assertIn("kept", self.out)
 
+    def test_net(self):
+        """netgate (decided 16 Dec 2026): port 8799 UDP and TCP, the firewall
+        opened for both; its runs in its StateDirectory, kept by an update
+        and a remove"""
+        self.pi.ufw = True
+        self.assertEqual(self.run_ag("install", "nettest", "--allow", "192.168.1.60"), 0, self.err)
+        self.assertEqual(self.execstart("netgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/netgate.py "
+                                                    "--port 8799 --allow 192.168.1.60")
+        unit = self.unit("netgate")
+        for want in ("User=netgate", "StateDirectory=netgate", "ProtectSystem=strict", "NoNewPrivileges=yes"):
+            self.assertIn(want, unit)
+        for proto in ("tcp", "udp"):
+            self.assertIn(("ufw", "allow", "from", "192.168.1.60", "to", "any", "port", "8799", "proto", proto),
+                          self.pi.cmds)
+        for f in ("netgate.py", "netbench.py"):
+            self.assertTrue(self.pi.exists("/opt/aera-gateway/" + f), f)
+        self.assertIn("NETTEST", self.out)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertIn("--port 8799 --allow 192.168.1.60", self.execstart("netgate"))
+        self.assertEqual(self.run_ag("remove", "net"), 0, self.err)
+        self.assertIsNone(self.unit("netgate"))
+        self.assertIn("kept", self.out)
+
     def test_backup_store_refused(self):
         """a store without hard links (FAT, exFAT, APFS) is refused before
         anything changes, saying ext4; nor a system folder"""
@@ -1690,7 +1713,7 @@ class ClaudeTest(Base):
         # the dashboard: for the Mac or PC, so the home network, not the Atari's --allow
         self.assertEqual(self.execstart("dashgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py "
                                                      "--port 8888")
-        self.assertIn("Installed: mail, dav, ftp, web, %stranslate, radio, update, video, backup, dash, claude" %
+        self.assertIn("Installed: mail, dav, ftp, web, %stranslate, radio, update, video, backup, net, dash, claude" %
                       ("pdf, " if os.path.isdir(os.path.join(ag.Pdf.PDF_SRC, "epdf")) else ""), self.out)
         # again, without --mail or --allow: everything kept as it is
         self.assertEqual(self.run_ag("install", "all", "--from", self.src), 0, self.err)
@@ -1702,7 +1725,7 @@ class ClaudeTest(Base):
         # install all leaves translate out on a Pi too small for its engine, and installs the others
         self.pi.write("/proc/meminfo", "MemTotal:        1948304 kB\n")
         self.assertEqual(self.run_ag("install", "all", "--allow", "192.168.1.60", "--from", self.src), 0, self.err)
-        self.assertIn("Installed: dav, ftp, web, %sradio, update, video, backup, dash, claude" %
+        self.assertIn("Installed: dav, ftp, web, %sradio, update, video, backup, net, dash, claude" %
                       ("pdf, " if os.path.isdir(os.path.join(ag.Pdf.PDF_SRC, "epdf")) else ""), self.out)
         self.assertIn("translate (its engine needs a Pi with 4 GB of memory or more; this one has 1902 MB)", self.out)
         self.assertIsNone(self.unit("translategate"))
