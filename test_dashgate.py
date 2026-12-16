@@ -296,9 +296,13 @@ class NetworkTest(unittest.TestCase):
                  "tcp_out": [{"bytes": 900000, "ms": 2500, "kbs": 280 + i, "retrans": 3, "stall_ms": 250,
                               "rto_ms": 204, "cwnd": 10}],
                  "udp_out": [{"bytes": 1472000, "datagrams": 1000, "ms": 2000, "kbs": 700}]} for i in range(5)]
-        runs[-1]["report"] = {"driver": "AERANEC", "drv_ver": "01.06", "mss": 1460, "rwin": 4380, "delay": 10,
-                              "overruns": 12, "ring": 16, "src_got": 998, "echo_ms": "1.9",
-                              "verdict": "ring_full,something_new"}
+        # (NETTEST 10's REPORT in the EtherNEC rig, 16 Dec 2026, as netgate keeps it; ring_full and a code
+        # still to come added)
+        runs[-1]["report"] = {"netest": 10, "driver": "EtherNet", "drv_ver": "01.09", "mss": 1460, "rwin": 5840,
+                              "delay": 10, "missed": 0, "overruns": 3, "badcrc": 0, "colls": 0, "ring": 9,
+                              "irq_off_us": 52, "duplex": "half", "cpu": 68030, "tcp_in_kbs": 233,
+                              "tcp_out_kbs": 222, "udp_in_kbs": 287, "udp_out_kbs": 400, "echo_ms": "20.0",
+                              "wait_ms": 25, "src_got": 998, "verdict": "ring_full,something_new"}
         runs.append({"t": now - 60, "atari": "192.168.1.61", "netbench": 5,
                      "udp_in": [{"bytes": 500000, "datagrams": 500, "ms": 1000, "kbs": 488.3, "lost": 0}]})
         with open(self.path, "w") as f:
@@ -329,8 +333,11 @@ class NetworkTest(unittest.TestCase):
         self.assertIn("340 KB/s", page)                                     # (TCP in, the last run)
         self.assertIn("longest wait 250 ms, 3 sent again", page)
         self.assertIn("998 of 1,000 datagrams arrived", page)
-        self.assertIn("AERANEC 01.06 · MSS 1460 · window 4380 · Delay 10", page)
-        self.assertIn("try STinG&#x27;s Receive Window one step down", page)
+        self.assertIn("EtherNet 01.09 · MSS 1460 · window 5840 · Delay 10", page)
+        self.assertIn("overruns 3 · bad CRC 0 · collisions 0 · ring (frames) 9 · interrupts off (µs) 52 · "
+                      "duplex half · CPU 68030", page)
+        self.assertIn("The Atari received TCP 222 KB/s, UDP 400 KB/s · its longest TCP wait 25 ms", page)
+        self.assertIn("take STinG&#x27;s Receive Window one step down (5840 to 4380, 4380 to 2920)", page)
         self.assertIn("something new", page)                                # (a code it doesn't know, as it came)
         self.assertIn("This NETTEST sends no report: the Pi's side only.", page)
         self.assertIn('<polyline class="way-tcp_in"', page)
