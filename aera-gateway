@@ -3279,6 +3279,7 @@ AUTO_LOCK = "/run/aera-gateway-autoupdate.lock"
 
 
 BUSY_BACKUP_S = 15 * 60                 # a backup whose list or files changed this recently is under way
+BUSY_IDLE_S = 30 * 60                   # a connection with nothing either way this long is left behind
 
 
 def tcp_peers(pi):
@@ -3292,15 +3293,42 @@ def tcp_peers(pi):
                 continue
             try:
                 port = int(f[1].rsplit(":", 1)[1], 16)
-                raw = bytes.fromhex(f[2].rsplit(":", 1)[0])
-                # (the kernel's words, each in the computer's own order)
-                raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4)) if sys.byteorder == "little" else raw
-                ip = ipaddress.ip_address(raw)
+                here, ip = (_kernel_ip(f[1]), _kernel_ip(f[2]))
             except (ValueError, IndexError):
                 continue
-            if getattr(ip, "ipv4_mapped", None):
-                ip = ip.ipv4_mapped
+            if ip == here:                                  # (the Pi to itself, at its own address)
+                continue
             out.append((port, ip))
+    return out
+
+
+def _kernel_ip(field):
+    """the address of /proc/net/tcp's ADDRESS:PORT"""
+    raw = bytes.fromhex(field.rsplit(":", 1)[0])
+    # (the kernel's words, each in the computer's own order)
+    raw = b"".join(raw[i:i + 4][::-1] for i in range(0, len(raw), 4)) if sys.byteorder == "little" else raw
+    ip = ipaddress.ip_address(raw)
+    return ip.ipv4_mapped if getattr(ip, "ipv4_mapped", None) else ip
+
+
+def tcp_idle(pi):
+    """{(local port, remote address): seconds since anything went either way}
+    of the connections established now, as ss reads them from the kernel; the
+    least of them when there are more. {} without ss"""
+    out, key = {}, None
+    for line in pi.out("ss", "-tinH", "state", "established").splitlines():
+        if line[:1] not in (" ", "\t"):
+            f, key = line.split(), None
+            if len(f) >= 4:
+                try:
+                    ip = ipaddress.ip_address(f[3].rsplit(":", 1)[0].strip("[]").split("%")[0])
+                    key = (int(f[2].rsplit(":", 1)[1]), ip.ipv4_mapped if getattr(ip, "ipv4_mapped", None) else ip)
+                except (ValueError, IndexError):
+                    key = None
+            continue
+        last = [int(v) for v in re.findall(r"\blast(?:snd|rcv):(\d+)", line)]
+        if key is not None and last:
+            out[key] = min(out.get(key, float("inf")), min(last) / 1000)
     return out
 
 
@@ -3311,7 +3339,10 @@ def busy(pi, src=HERE, now=None):
     a service's port, or a backup whose files came in the last minutes (an
     Atari reading its next file holds no connection). The dashboard and the
     Mac's shares don't count: a browser or a Mac keeps them open all day, and
-    an update doesn't cut them"""
+    an update doesn't cut them. Nor does a connection with nothing sent or
+    received for BUSY_IDLE_S: an Atari switched off or reset without closing
+    it leaves it established on the Pi for good, and the update waited on it
+    for ever (16 Dec 2026)"""
     ports = {}
     for svc in GATEWAYS:
         if svc is DASH or not svc.installed(pi):
@@ -3326,9 +3357,12 @@ def busy(pi, src=HERE, now=None):
     if CLAUDE.installed(pi):
         m = re.search(r"--tcp \S*:(\d+)", CLAUDE.get_var(pi, "CLAUDE_ST_ARGS"))
         ports[int(m.group(1)) if m else 2323] = "claude"
-    seen = {}
+    seen, idle = {}, None
     for port, ip in tcp_peers(pi):
         if port in ports and not ip.is_loopback:
+            idle = tcp_idle(pi) if idle is None else idle
+            if idle.get((port, ip), 0) >= BUSY_IDLE_S:
+                continue
             seen.setdefault(ports[port], set()).add(str(ip))
     out = ["%s (%s)" % (key, ", ".join(sorted(ips))) for key, ips in sorted(seen.items())]
     # a backup under way: its .partial written to lately

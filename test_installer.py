@@ -137,6 +137,8 @@ class FakePi(ag.Pi):
             name = c[-1]
             rc = 0 if name in self.active else 3
             text = "active\n" if rc == 0 else "inactive\n"
+        elif c[0] == "ss" and "established" in c:
+            text = getattr(self, "ss_established", "")
         elif c[0] == "ss":
             port = c[-1].split(":")[-1].strip(" )")
             text = "LISTEN 0 5 0.0.0.0:%s\n" % port if port in self.ports | self.busy else ""
@@ -1960,6 +1962,37 @@ class BusyTest(Base):
         self.assertEqual(self.run_ag("install", "dash"), 0, self.err)
         self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
         self.conns((8888, "192.168.1.60", "01"), (8980, "127.0.0.1", "01"), (2121, "192.168.1.60", "01"))
+        self.assertEqual(self.run_ag("busy"), 1, self.out)
+
+    def test_a_connection_left_behind(self):
+        """an Atari switched off without closing its connection leaves it
+        established on the Pi: nothing either way for half an hour, and it
+        no longer holds the update (16 Dec 2026)"""
+        self.assertEqual(self.run_ag("install", "backup"), 0, self.err)
+        self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        self.conns((8980, "192.168.1.60", "01"), (8280, "192.168.1.61", "01"))
+        self.pi.ss_established = (
+            "0      0      192.168.1.5:8980      192.168.1.60:51234\n"
+            "\t cubic wscale:7,7 rto:204 rtt:1.2/0.6 bytes_acked:2048 lastsnd:7300000 lastrcv:7300000 lastack:7300000\n"
+            "0      0      [::ffff:192.168.1.5]:8280      [::ffff:192.168.1.61]:51234\n"
+            "\t cubic wscale:7,7 rto:204 rtt:1.2/0.6 lastsnd:7300000 lastrcv:40000 lastack:40000\n")
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+        self.assertEqual(self.out, "In use: web (192.168.1.61)\n")
+        self.pi.ss_established = self.pi.ss_established.replace("lastrcv:40000", "lastrcv:7300000")
+        self.assertEqual(self.run_ag("busy"), 1, self.out)
+        # without ss, every connection counts, as before
+        self.pi.ss_established = ""
+        self.assertEqual(self.run_ag("busy"), 0, self.err)
+
+    def test_the_pi_to_itself(self):
+        """a connection from the Pi's own address to itself isn't an Atari"""
+        self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+
+        def v4(ip):
+            return "%08X" % int.from_bytes(ipaddress.ip_address(ip).packed, sys.byteorder)
+        self.pi.write("/proc/net/tcp", "  sl  local_address rem_address   st\n"
+                      "   0: %s:%04X %s:%04X 01 0 0 0\n" % (v4("192.168.1.5"), 8280, v4("192.168.1.5"), 51234))
+        self.pi.write("/proc/net/tcp6", "")
         self.assertEqual(self.run_ag("busy"), 1, self.out)
 
     def test_a_backup_under_way(self):
