@@ -54,8 +54,9 @@ RUN SYSTEMD_OFFLINE=1 systemctl enable aera-gateway-data aera-gateway-docker aer
 
 VOLUME /data
 # mail 143 587 110, dav 8180, ftp 2121 and 30000-30099, web 8280, pdf 8380,
-# translate 8480, radio 8580, update 8680, video 8780, ClaudeST 2323, the
+# translate 8480, radio 8580, update 8680, video 8780 (and UDP), backup 8980,
+# net 8799 (UDP and TCP), ClaudeST 2323, the
 # dashboard 8888 and its admin pages 8889
-EXPOSE 143 587 110 8180 2121 30000-30099 8280 8380 8480 8580 8680 8780 8780/udp 2323 8888 8889
+EXPOSE 143 587 110 8180 2121 30000-30099 8280 8380 8480 8580 8680 8780 8780/udp 8980 8799 8799/udp 2323 8888 8889
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

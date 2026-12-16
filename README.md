@@ -123,6 +123,7 @@ In each Atari program, give the Gateway's address and its service's port.
 | `update` | EUpdate | 8680 |
 | `video` | EVideo | 8780 |
 | `backup` | EBackup | 8980 |
+| `net` | NETTEST | 8799, UDP and TCP |
 | `claude` | ClaudeST | 2323 |
 | `dash` | your Mac or PC | 8888, 8889 |
 

@@ -35,6 +35,7 @@ of them.
 | `pdf`    | EConvert and EPDF   | `pdfgate.py` and aerapdf   | 8380                                     |
 | `translate` | EMail, EWeb, EPDF | `translategate.py`        | 8480                                     |
 | `radio`  | EPlay               | `radiogate.py`             | 8580                                     |
+| `net`    | NETTEST             | `netgate.py`, `netbench.py` | 8799, UDP and TCP                       |
 | `claude` | ClaudeST            | ClaudeST's bridge          | 2323                                     |
 | `dash`   | a browser at home   | `dashgate.py`, `dashadmin.py` | 8888, and 8889 for its admin pages    |
 
@@ -532,6 +533,24 @@ Two stations play at once, and ffmpeg runs on one thread with 256 MB, at
 a low priority; a station on the home network needs `--allow-local`. The
 log says which Atari listened to which station's host, for how long and
 how much, never the station's path or the titles.
+
+## net: NETTEST's partner
+
+```
+sudo aera-gateway install net [--allow ATARI_IP]
+```
+
+netgate listens all the time on port 8799, UDP and TCP, for the Atari's
+network test, NETTEST (decided 16 Dec 2026). Run NETTEST on the Atari and
+give it the Gateway's address: there is no need to start netbench.py by
+hand any more. Each run (TCP and UDP both ways, the echo, Linux's own
+counts, and with NETTEST 10 the Atari's own side: its driver, STinG's
+settings, the card's counts and NETTEST's advice) shows in the dashboard's
+Network section, the last 500 kept in /var/lib/netgate. The same section
+shows each app's real speeds of the last day. Only the home network, or
+`--allow`, is answered, and nothing is sent but the answers; a UDP flood
+from the Pi needs a HELLO first, at most 4096 KB/s for 30 s. The log names
+the Atari and the figures, nothing else. `remove net` keeps the runs.
 
 ## dash: the dashboard
 

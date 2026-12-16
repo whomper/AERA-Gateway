@@ -17,7 +17,7 @@ its own:
 
 The settings (docker/compose.yml lists them):
   AERA_SERVICES      "all" (mail only with AERA_MAIL), or some of
-                     mail dav ftp web pdf translate radio update video claude dash
+                     mail dav ftp web pdf translate radio update video backup net claude dash
   AERA_ALLOW         the Ataris' addresses (IP1,IP2); empty: the home network
   AERA_ALLOW_LOCAL   1: dav, ftp, web, radio and video may reach the home network
   AERA_MAIL          "IMAP SMTP[:587] [POP3]": the mail provider's servers
@@ -63,14 +63,15 @@ KEPT = (("eftpgate", "/var/lib/eftpgate", "eftpgate", 0o700),
         ("webgate", "/var/lib/webgate", "webgate", 0o700),
         ("videogate", "/var/lib/videogate", "videogate", 0o700),
         ("backupgate", "/var/lib/backupgate", "backupgate", 0o700),
+        ("netgate", "/var/lib/netgate", "netgate", 0o755),        # (its runs: the dashboard reads them)
         ("dashgate", "/var/lib/dashgate", "dashgate", 0o700),
         ("aera-gateway", "/etc/aera-gateway", "root", 0o755))
 # the services in the installer's order, and each one's unit
 UNITS = {"mail": "emailgate", "dav": "ecalgate", "ftp": "eftpgate", "web": "webgate", "pdf": "pdfgate",
          "translate": "translategate", "radio": "radiogate", "update": "updategate", "video": "videogate",
-         "backup": "backupgate", "dash": "dashgate", "claude": "claude-st"}
+         "backup": "backupgate", "net": "netgate", "dash": "dashgate", "claude": "claude-st"}
 LOCAL = ("dav", "ftp", "web", "radio", "video")         # --allow-local
-VERBOSE = ("dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "dash")
+VERBOSE = ("dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "net", "dash")
 
 
 def say(*words):

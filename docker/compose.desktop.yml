@@ -36,6 +36,8 @@ services:
       - "8780:8780"             # video
       - "8780:8780/udp"         # video's stream (udp=; it sends from 8780)
       - "8980:8980"             # backup
+      - "8799:8799"             # net: NETTEST
+      - "8799:8799/udp"         # NETTEST's UDP tests
       - "2323:2323"             # claude
       - "8888:8888"             # the dashboard: http://localhost:8888/
       - "8889:8889"             # its admin pages, with AERA_DASH_PASSWORD

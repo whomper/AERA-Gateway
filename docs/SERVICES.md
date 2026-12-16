@@ -28,6 +28,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 - [radio: EPlay](#radio-eplay)
 - [update: EUpdate](#update-eupdate)
 - [video: EVideo](#video-evideo)
+- [net: NETTEST's partner](#net-nettests-partner)
 - [claude: ClaudeST](#claude-claudest)
 - [dash: the dashboard](#dash-the-dashboard)
 
@@ -43,6 +44,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `update`    | EUpdate                   | 8680                             | HTTPS to GitHub alone                           |
 | `video`     | EVideo                    | 8780 (and 8780/udp out)          | HTTP and HTTPS to video sites, through yt-dlp   |
 | `backup`    | EBackup                   | 8980                             | nothing: keeps the backups on the Gateway            |
+| `net`       | NETTEST                   | 8799, UDP and TCP                | nothing: answers the Atari's tests              |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
@@ -1465,6 +1467,38 @@ one-letter answers are in ClaudeST's `PROTOCOL.md`.
 - **State:** `/etc/claude-st/claude-st.env` (the settings and the session or
   API key; root and claude-st only) and `/var/lib/claude-st` (chats kept by the
   API backend). An update and a remove keep both.
+
+---
+
+## net: NETTEST's partner
+
+- **What:** netgate, the Pi's side of NETTEST, the Atari's network test,
+  always listening (decided 16 Dec 2026). The protocol is AERA-Atari
+  common's `netbench.py` (version 5), copied here by
+  `tools/sync-netbench.sh` at the commit in `gateway/NETBENCH`; netgate
+  adds the allow rule, the runs and the log.
+- **Port:** 8799, UDP and TCP (NETTEST's own, decided 16 Dec 2026). The
+  installer opens both in ufw when it is on.
+- **The protocol:** netbench's: UDP HELLO, SINK/SINKEND, SOURCE, ECHO/ECHOEND,
+  TCPSTAT, SRCSTAT and REPORT; TCP SINK and SOURCE. Each Atari has its own
+  state; a UDP SOURCE goes only to an address that said HELLO in the last
+  five minutes, at most 4096 KB/s for 30 s, one at a time. Only the home
+  network or `--allow` gets an answer.
+- **A run:** an Atari's tests until 60 s with nothing from it. Its figures go
+  to `/var/lib/netgate/runs.jsonl` (the last 500): the time, the Atari's
+  address, per test the bytes, ms and KB/s each way, the datagrams, Linux's
+  segments sent again, longest wait, RTO and cwnd, and REPORT's keys
+  (netbench's list only: driver, its version, STinG's MSS, window and Delay,
+  the card's counts, NETTEST's verdict codes). Never contents or paths.
+- **The dashboard** reads the runs: its Network section shows each Atari's
+  last run, a chart of its last 30, NETTEST's report and advice, and each
+  app's speeds of the last day, which the services tell it
+  (`aeragate.tell_rate`: the Atari, the way, bytes and ms, nothing else).
+- **Log:** one line a run: "netgate: ATARI_IP ran NETTEST: TCP in N KB/s, ...".
+
+```
+sudo aera-gateway install net [--allow ATARI_IP] [--port N] [-v]
+```
 
 ---
 

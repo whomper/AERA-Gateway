@@ -995,6 +995,57 @@ running backupgate
 rm -rf /srv/aera-backups
 ok "backup"
 
+echo "== net: netgate (NETTEST's partner, decided 16 Dec 2026), a stand-in NETTEST over UDP and TCP"
+"$GW/aera-gateway" install net --allow 127.0.0.1 > "$W/net.out" 2>&1 || { cat "$W/net.out"; fail "install net"; }
+running netgate
+listens 8799
+ss -lun "( sport = :8799 )" | grepq 8799 || fail "netgate doesn't listen on UDP 8799"
+unit_has netgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/netgate.py --port 8799 --allow 127.0.0.1$"
+unit_has netgate "^StateDirectory=netgate"
+python3 - <<'PY'
+import socket
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+u.settimeout(5)
+a = ("127.0.0.1", 8799)
+u.sendto(b"HELLO", a)
+assert u.recvfrom(100)[0].startswith(b"HELLO netbench "), "no HELLO"
+u.sendto(b"SINK", a)
+assert u.recvfrom(100)[0] == b"SINKING"
+for i in range(200):
+    u.sendto(b"D" + bytes(999), a)
+u.sendto(b"SINKEND", a)
+while True:
+    d = u.recvfrom(100)[0]
+    if d.startswith(b"SINKSTAT"):
+        break
+c = socket.create_connection(a, timeout=10)
+c.sendall(b"SINK\n" + bytes(300000))
+c.close()
+u.sendto(b"REPORT driver=AERANEC rwin=4380 verdict=ring_full", a)
+assert u.recvfrom(100)[0] == b"REPORTED"
+print("ok: HELLO, a UDP SINK, a TCP SINK and a REPORT answered")
+PY
+# (a run is kept once its Atari is quiet for a minute)
+i=0
+until [ -s /var/lib/netgate/runs.jsonl ]; do
+  i=$((i + 1)); [ $i -lt 90 ] || { journalctl -u netgate -n 20 --no-pager; fail "netgate kept no run"; }
+  sleep 1
+done
+python3 - <<'PY'
+import json
+[r] = [json.loads(l) for l in open("/var/lib/netgate/runs.jsonl")]
+assert r["atari"] == "127.0.0.1" and r["udp_in"][0]["datagrams"] >= 1 and r["tcp_in"][0]["bytes"] == 300000, r
+assert r["report"] == {"driver": "AERANEC", "rwin": 4380, "verdict": "ring_full"}, r
+print("ok: the run kept, its figures and the Atari's report")
+PY
+journalctl -u netgate --no-pager | grepq "127.0.0.1 ran NETTEST" || fail "netgate's log has no line for the run"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with net"; }
+running netgate
+[ -s /var/lib/netgate/runs.jsonl ] || fail "an update lost netgate's runs"
+"$GW/aera-gateway" remove net
+[ ! -e /etc/systemd/system/netgate.service ] || fail "remove net left its unit"
+ok "net"
+
 echo "== auto-update: a timer runs update-pi.sh --if-new every HOURS (decided 9 Dec 2026)"
 if [ -d "$GW/../.git" ]; then
   "$GW/aera-gateway" auto-update --every 6 > "$W/auto.out" 2>&1 || { cat "$W/auto.out"; fail "auto-update --every 6"; }

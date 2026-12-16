@@ -125,7 +125,7 @@ for _ in range(20):
     time.sleep(1)
 assert d["gateway"]["where"] == "container" and d["gateway"]["version"], d["gateway"]
 assert all(svc[k]["state"] == "running" for k in ("mail", "dav", "ftp", "web", "pdf", "translate", "radio",
-                                                  "update", "video", "backup", "claude")), \
+                                                  "update", "video", "backup", "net", "claude")), \
     [(k, s["state"]) for k, s in svc.items()]
 assert svc["dav"]["total"] >= 1 and svc["web"]["total"] >= 1 and svc["ftp"]["total"] >= 1, \
     [(k, s["total"]) for k, s in svc.items()]
@@ -141,7 +141,7 @@ docker exec -i "$NAME" setpriv --reuid pdfgate --regid pdfgate --init-groups -- 
   || fail "pdfgate's user can't use translategate's local socket"
 ok "translategate's local socket, for pdfgate and webgate"
 
-for u in emailgate ecalgate eftpgate webgate pdfgate translategate radiogate updategate videogate backupgate dashgate claude-st; do
+for u in emailgate ecalgate eftpgate webgate pdfgate translategate radiogate updategate videogate backupgate netgate dashgate claude-st; do
   [ "$(docker exec "$NAME" ps -o user= -C python3,python | grep -cx "$u" || true)" -ge 1 ] \
     || [ "$(docker exec "$NAME" systemctl show -p User --value "$u")" = "$u" ] || fail "$u isn't its own user"
 done
