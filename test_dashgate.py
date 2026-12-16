@@ -282,6 +282,65 @@ class ServicesTest(unittest.TestCase):
         self.assertEqual(dashgate.status(dashgate.Stats(), "", {}, None, {})["gateway"]["where"], "container")
 
 
+SS_OUT = """0      0      192.168.1.20:8780 192.168.1.60:51234
+\t cubic wscale:7,7 rto:204 rtt:0.5/0.25 mss:1448 bytes_sent:2000000 bytes_acked:1990000 bytes_received:300 segs_out:10
+0      0      [::ffff:192.168.1.20]:8980 [::ffff:192.168.1.61]:40000
+\t cubic bytes_acked:1000 bytes_received:5000000 segs_out:3
+0      0      127.0.0.1:8280 127.0.0.1:50000
+\t cubic bytes_acked:99999999 bytes_received:99999999
+0      0      192.168.1.20:22 192.168.1.5:60000
+\t cubic bytes_acked:5 bytes_received:5
+"""
+
+
+class FlowTest(unittest.TestCase):
+    """the speeds now (16 Dec 2026): from the kernel's counts, each way, on the cards"""
+
+    def test_ss_read(self):
+        class R:
+            stdout = SS_OUT
+        got = dashgate.ss_sockets(run=lambda *a, **k: R)
+        self.assertEqual(got[0], (8780, "192.168.1.60", 1990000, 300))
+        self.assertEqual(got[1], (8980, "192.168.1.61", 1000, 5000000))
+        self.assertEqual(len(got), 4)
+
+    def test_speeds(self):
+        clock = [100.0]
+        socks = [[(8980, "192.168.1.61", 1000, 1000000), (8280, "127.0.0.1", 0, 0)]]
+        units = [{"videogate": (10 * 1024 * 1024, 5000000000)}]
+        f = dashgate.Flow(now=lambda: clock[0], ss=lambda: socks[0], units=lambda us: units[0])
+        found = {"backup": {"args": []}, "video": {"args": []}, "web": {"args": []}}
+        f.sample(found)
+        self.assertEqual(f.of("backup"), {})                    # (one count alone says no speed)
+        clock[0] += 2
+        socks[0] = [(8980, "192.168.1.61", 1000 + 2048, 1000000 + 1024 * 1024), (8280, "127.0.0.1", 9999999, 0)]
+        units[0] = {"videogate": (10 * 1024 * 1024 + 446 * 1024, 9000000000)}
+        f.sample(found)
+        self.assertEqual(f.of("backup"), {"down": 1.0, "up": 512.0})
+        self.assertEqual(f.of("video")["down"], 223.0)          # (systemd's count of what videogate sent)
+        self.assertEqual(f.of("video")["up"], 0)                # (not its downloads from the video site)
+        self.assertEqual(f.of("web"), {})                       # (its browser's loopback isn't an Atari)
+        f.idle()
+        self.assertEqual(f.of("backup"), {})
+
+    def test_on_the_cards(self):
+        d = {"gateway": {"now": time.time()}, "services": [
+            {"key": "video", "apps": "EVideo", "state": "running", "since": None, "ports": [8780], "speaks": "x",
+             "today": 1, "total": 1, "trend": [0] * 8, "last": None, "live": 1, "flow": {"down": 223.4, "up": 0.05}},
+            {"key": "backup", "apps": "EBackup", "state": "running", "since": None, "ports": [8980], "speaks": "x",
+             "today": 1, "total": 1, "trend": [0] * 8, "last": None, "live": 0, "flow": {"down": 1.2, "up": 512}},
+            {"key": "mail", "apps": "EMail", "state": "running", "since": None, "ports": [143], "speaks": "x",
+             "today": 1, "total": 1, "trend": [0] * 8, "last": None, "live": 0, "flow": {}}]}
+        html = dashgate.part_services(d)
+        video, backup, mail = html.split('data-key="')[1:]
+        self.assertIn('title="223 KB/s to the Atari"><span aria-hidden="true">\u2193</span> 223</span>', video)
+        self.assertNotIn("\u2191", video)                       # (under 0.1 KB/s: nothing)
+        self.assertIn("\u2193</span> 1.2</span>", backup)
+        self.assertIn("\u2191</span> 512</span>", backup)
+        self.assertNotIn('class="flow', mail)
+        self.assertNotIn("KB/s<", html)                         # (no unit written: the arrows say it)
+
+
 class NetworkTest(unittest.TestCase):
     """the Network section (16 Dec 2026): netgate's runs, each Atari's last
     with its chart, NETTEST's report and verdicts, and the apps' speeds"""

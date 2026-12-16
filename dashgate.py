@@ -294,6 +294,130 @@ def tcp_peers(proc=None):
     return out
 
 
+# what the services move now (decided 16 Dec 2026): from the Pi's own counts,
+# nothing asked of the Ataris or the network. Each TCP connection to a
+# service's port, as the kernel counts its bytes (ss); for a service whose
+# stream to the Atari is UDP, systemd's count of what its unit sent
+# (IPAccounting=yes, the installer's). Sampled every FLOW_EVERY seconds
+# while someone looks at the dashboard
+FLOW_EVERY = 2.0
+FLOW_IDLE = 60.0                    # no page asked for this long: no sampling
+FLOW_UNIT = {"video": ("down",), "net": ("down", "up")}     # ways systemd's own count gives
+SS_BYTES = re.compile(r"\bbytes_(acked|received):(\d+)")
+
+
+def ss_sockets(run=subprocess.run):
+    """[(local port, peer address, bytes sent and acked, bytes received)] of the established TCP connections"""
+    try:
+        r = run(["ss", "-tinH", "state", "established"], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    out, cur = [], None
+    for line in r.stdout.splitlines():
+        if line[:1] not in (" ", "\t"):
+            f = line.split()
+            cur = None
+            if len(f) >= 4:
+                try:
+                    port = int(f[2].rsplit(":", 1)[1])
+                    peer = f[3].rsplit(":", 1)[0].strip("[]")
+                    peer = peer[7:] if peer.startswith("::ffff:") else peer
+                    cur = [port, peer, 0, 0]
+                    out.append(cur)
+                except (ValueError, IndexError):
+                    cur = None
+        elif cur is not None:
+            for k, v in SS_BYTES.findall(line):
+                cur[2 if k == "acked" else 3] = int(v)
+    return [tuple(x) for x in out]
+
+
+def unit_bytes(units, run=subprocess.run):
+    """{unit: (bytes sent, bytes received)} as systemd's IP accounting counts them"""
+    if not units:
+        return {}
+    try:
+        r = run(["systemctl", "show", "-p", "IPEgressBytes", "-p", "IPIngressBytes"] + [u + ".service" for u in units],
+                capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    out = {}
+    for unit, block in zip(units, r.stdout.strip().split("\n\n")):
+        v = dict(ln.split("=", 1) for ln in block.splitlines() if "=" in ln)
+        try:
+            e, i = int(v.get("IPEgressBytes", "")), int(v.get("IPIngressBytes", ""))
+        except ValueError:
+            continue
+        if e < 1 << 62 and i < 1 << 62:         # (systemd's "not set" is the largest number)
+            out[unit] = (e, i)
+    return out
+
+
+class Flow:
+    """KB/s each way now, per service: {key: {"down": to the Atari, "up": from it}}"""
+
+    def __init__(self, now=time.monotonic, ss=ss_sockets, units=unit_bytes):
+        self.now, self.ss, self.units = now, ss, units
+        self.lock = threading.Lock()
+        self.rates = {}
+        self.asked = None
+        self.prev = None            # (time, {socket: (sent, received)}, {unit: (sent, received)})
+
+    def touch(self):
+        self.asked = self.now()
+
+    def wanted(self):
+        return self.asked is not None and self.now() - self.asked < FLOW_IDLE
+
+    def sample(self, found):
+        """found: the services installed, {key: {"args": ...}}"""
+        t = self.now()
+        by_port = {}
+        for key, s in found.items():
+            for p in ports(key, s.get("args")):
+                by_port[p] = key
+        socks = {(p, peer): (a, b) for p, peer, a, b in self.ss()
+                 if p in by_port and not _loopback(peer)}
+        units = {k: BY_KEY[k][1] for k in FLOW_UNIT if k in found}
+        ub = self.units(list(units.values()))
+        prev, self.prev = self.prev, (t, socks, ub)
+        if prev is None or t <= prev[0]:
+            return
+        dt = t - prev[0]
+        moved = collections.defaultdict(lambda: {"down": 0, "up": 0})
+        for (p, peer), (a, b) in socks.items():
+            pa, pb = prev[1].get((p, peer), (0, 0))
+            moved[by_port[p]]["down"] += max(0, a - pa)
+            moved[by_port[p]]["up"] += max(0, b - pb)
+        for key, unit in units.items():
+            if unit in ub and unit in prev[2]:
+                (e, i), (pe, pi) = ub[unit], prev[2][unit]
+                for way, n in (("down", e - pe), ("up", i - pi)):
+                    if way in FLOW_UNIT[key]:
+                        moved[key][way] = max(0, n)
+        with self.lock:
+            self.rates = {k: {w: n / 1024 / dt for w, n in m.items()} for k, m in moved.items()}
+
+    def idle(self):
+        self.prev = None
+        with self.lock:
+            self.rates = {}
+
+    def of(self, key):
+        with self.lock:
+            return dict(self.rates.get(key) or {})
+
+
+def _loopback(addr):
+    try:
+        return ipaddress.ip_address(addr).is_loopback
+    except ValueError:
+        return False
+
+
+FLOW = Flow()
+
+
 class Claude:
     """ClaudeST's connections, counted as the kernel lists them"""
 
@@ -532,6 +656,7 @@ def gateway_version():
 # ---------------------------------------------------------------- the status
 
 def status(stats, host_header="", found=None, started=None, peers=None):
+    FLOW.touch()
     if found is None:
         found = from_systemd()
     peers = tcp_peers() if peers is None else peers
@@ -553,6 +678,7 @@ def status(stats, host_header="", found=None, started=None, peers=None):
                              "total": stats.total[key], "trend": stats.trend(key), "live": len(live),
                              "last": last})
         services[-1]["rate"] = stats.rate_of(key)
+        services[-1]["flow"] = FLOW.of(key)
     with stats.lock:
         ataris = sorted(({"ip": ip, "count": c["count"], "refused": c["refused"],
                           "services": sorted(c["services"]), "last": c["last"], "live": ip in live_ips}
@@ -681,6 +807,22 @@ def part_tiles(d):
         '</section>')
 
 
+def kbs_now(v):
+    return "%.1f" % v if v < 10 else num(v)
+
+
+def flow(s):
+    """what the service moves now, KB/s: down to the Atari, up from it;
+    nothing on a quiet card (decided 16 Dec 2026)"""
+    f, parts = s.get("flow") or {}, []
+    for way, arrow, label in (("down", "\u2193", "to the Atari"), ("up", "\u2191", "from the Atari")):
+        v = f.get(way) or 0
+        if v >= 0.1:
+            parts.append('<span class="fl fl-%s" title="%s KB/s %s"><span aria-hidden="true">%s</span> %s</span>'
+                         % (way, kbs_now(v), label, arrow, kbs_now(v)))
+    return '<span class="flow mono">%s</span>' % " ".join(parts) if parts else ""
+
+
 def part_services(d):
     now, out = d["gateway"]["now"], []
     for s in d["services"]:
@@ -690,13 +832,13 @@ def part_services(d):
             '<button type="button" class="svc%s" data-key="%s" aria-pressed="false">'
             '<span class="row"><span><span class="name">%s</span><span class="small muted">%s</span></span>'
             '<span class="chip %s"%s>%s</span></span>'
-            '<span class="tags"><span class="tag mono">%s</span><span class="tag muted">%s</span></span>'
+            '<span class="tags"><span class="tag mono">%s</span><span class="tag muted">%s</span></span>%s'
             '<span class="nums"><span class="num"><b>%s</b><span class="small muted">today</span></span>'
             '<span class="num"><b>%s</b><span class="small muted">this run</span></span>'
             '<span class="spark">%s</span></span>'
             '<span class="lastline">%s</span></button>' % (
                 " absent" if s["state"] == "not installed" else "", esc(s["key"]), esc(s["key"]), esc(s["apps"]),
-                cls, title, esc(word), esc(" · ".join(str(p) for p in s["ports"])), esc(s["speaks"]),
+                cls, title, esc(word), esc(" · ".join(str(p) for p in s["ports"])), esc(s["speaks"]), flow(s),
                 num(s["today"]), num(s["total"]), spark(s.get("trend") or [0] * 8), esc(last_line(s, now))))
     return '<div class="grid" id="services">%s</div>' % "".join(out)
 
@@ -1064,14 +1206,14 @@ PAGE = """<!doctype html>
 CSS = """
 :root{--bg:#0e1217;--card:#161c23;--soft:#1f2730;--line:#2a3440;--text:#e8edf2;--muted:#9aa7b4;
 --ok:#5fd39a;--okbg:rgba(95,211,154,.14);--warn:#f0b45a;--warnbg:rgba(240,180,90,.15);
---bad:#ff8a7a;--badbg:rgba(255,138,122,.15);--off:#9aa7b4;--offbg:rgba(154,167,180,.12);--accent:#4cc3b5;
+--bad:#ff8a7a;--badbg:rgba(255,138,122,.15);--off:#9aa7b4;--offbg:rgba(154,167,180,.12);--accent:#4cc3b5;--up:#7fb2ea;
 color-scheme:dark}
 :root[data-theme=light]{--bg:#f4f6f8;--card:#fff;--soft:#eef1f4;--line:#dde3e9;--text:#16202a;--muted:#5a6773;
 --ok:#167a4a;--okbg:#dff3e8;--warn:#8a5a00;--warnbg:#fbeed3;--bad:#b3261e;--badbg:#fbe1de;--off:#5a6773;
---offbg:#eef1f4;--accent:#127a6f;color-scheme:light}
+--offbg:#eef1f4;--accent:#127a6f;--up:#2f6fb0;color-scheme:light}
 @media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f4f6f8;--card:#fff;--soft:#eef1f4;
 --line:#dde3e9;--text:#16202a;--muted:#5a6773;--ok:#167a4a;--okbg:#dff3e8;--warn:#8a5a00;--warnbg:#fbeed3;
---bad:#b3261e;--badbg:#fbe1de;--off:#5a6773;--offbg:#eef1f4;--accent:#127a6f;color-scheme:light}}
+--bad:#b3261e;--badbg:#fbe1de;--off:#5a6773;--offbg:#eef1f4;--accent:#127a6f;--up:#2f6fb0;color-scheme:light}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html:not(.js) .js-only{display:none!important}
@@ -1123,6 +1265,8 @@ font-weight:600;white-space:nowrap}
 .tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
 .tag.muted{color:var(--muted)}
 .nums{display:flex;gap:20px;width:100%;align-items:flex-end}
+.flow{display:flex;gap:18px;align-items:baseline;font-size:20px;font-weight:700}
+.fl-down{color:var(--accent)}.fl-up{color:var(--up)}
 .num b{display:block;font-size:20px}
 .spark{flex:1;display:flex;justify-content:flex-end}
 .spark polyline{stroke:var(--accent)}
@@ -1831,6 +1975,18 @@ def main(argv=None):
                 pass
             time.sleep(3)
     threading.Thread(target=poll, daemon=True).start()
+
+    def flows():
+        while True:
+            try:
+                if FLOW.wanted():
+                    FLOW.sample(from_systemd())
+                else:
+                    FLOW.idle()
+            except Exception:       # (the dashboard goes on without the speeds now)
+                pass
+            time.sleep(FLOW_EVERY)
+    threading.Thread(target=flows, daemon=True).start()
     try:
         start_admin(stats)
     except (OSError, ssl.SSLError) as e:
