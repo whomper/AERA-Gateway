@@ -74,10 +74,14 @@ SERVICES = [
     ("update", "updategate", "updategate.py", "EUpdate", "HTTP to GitHub's HTTPS", [8680]),
     ("video", "videogate", "videogate.py", "EVideo", "videos in the Atari's own frames", [8780]),
     ("backup", "backupgate", "backupgate.py", "EBackup", "backups kept as versions", [8980]),
+    ("net", "netgate", "netgate.py", "NETTEST", "the network measured, TCP and UDP", [8799]),
     ("claude", "claude-st", "claude_bridge.py", "ClaudeST", "STinG to claude.ai", [2323]),
 ]
 BY_KEY = {s[0]: s for s in SERVICES}
 FLAGS = {"-v", "--verbose", "--allow-local", "--browser", "--no-allow-local", "--no-verbose", "--no-browser"}
+RATES_KEPT = 500                    # transfers kept per service
+RATE_WINDOW = 24 * 3600             # the dashboard's speeds: the last day's transfers
+RATE_SMALLEST = 64 * 1024           # a transfer this big or bigger says what the speed can be
 HOST_RE = re.compile(r"^[A-Za-z0-9._:\[\]-]{1,253}$")
 
 
@@ -131,6 +135,30 @@ class Stats:
         self.hours = collections.defaultdict(collections.Counter)    # key -> {hour: n}
         self.last = {}
         self.clients = {}
+        self.rates = collections.defaultdict(lambda: collections.deque(maxlen=RATES_KEPT))   # key -> transfers
+
+    def rate(self, key, client, way, nbytes, ms):
+        """a transfer a gateway made (decided 16 Dec 2026): its figures only"""
+        with self.lock:
+            self.rates[key].append({"t": self.now(), "client": client, "way": way, "bytes": nbytes, "ms": ms})
+
+    def rate_of(self, key, since=None):
+        """the transfers of the last RATE_WINDOW seconds, summed each way:
+        {"in"/"out": {"n", "bytes", "ms", "kbs", "best"}}, or {}"""
+        since = self.now() - RATE_WINDOW if since is None else since
+        out = {}
+        with self.lock:
+            rs = [r for r in self.rates.get(key, ()) if r["t"] >= since]
+        for r in rs:
+            w = out.setdefault(r["way"], {"n": 0, "bytes": 0, "ms": 0, "best": 0})
+            w["n"] += 1
+            w["bytes"] += r["bytes"]
+            w["ms"] += r["ms"]
+            if r["bytes"] >= RATE_SMALLEST:      # (a few bytes in a millisecond says nothing of the speed)
+                w["best"] = max(w["best"], int(r["bytes"] / 1.024 / r["ms"]))
+        for w in out.values():
+            w["kbs"] = int(w["bytes"] / 1.024 / w["ms"]) if w["ms"] else 0
+        return out
 
     def seen(self, key, client, ok):
         t = self.now()
@@ -167,6 +195,16 @@ class Stats:
     def take(self, key, uid_name, line):
         """one datagram from a gateway"""
         parts = line.split(" ")
+        if parts[0] == "r" and len(parts) == 5:
+            # (a transfer: "r CLIENT in|out BYTES MS", 16 Dec 2026)
+            try:
+                client = str(ipaddress.ip_address(parts[1]))
+                nbytes, ms = int(parts[3]), int(parts[4])
+            except ValueError:
+                return
+            if parts[2] in ("in", "out") and 0 < nbytes < 1 << 40 and 0 < ms < 1 << 31:
+                self.rate(key, client, parts[2], nbytes, ms)
+            return
         if len(parts) != 3 or parts[0] not in ("c", "t"):
             return
         client = parts[1]
@@ -513,6 +551,7 @@ def status(stats, host_header="", found=None, started=None, peers=None):
                              "since": s.get("since"), "ports": ps, "today": stats.today(key),
                              "total": stats.total[key], "trend": stats.trend(key), "live": len(live),
                              "last": last})
+        services[-1]["rate"] = stats.rate_of(key)
     with stats.lock:
         ataris = sorted(({"ip": ip, "count": c["count"], "refused": c["refused"],
                           "services": sorted(c["services"]), "last": c["last"], "live": ip in live_ips}
