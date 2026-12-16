@@ -1513,7 +1513,12 @@ recent connections (time, Atari, service, the server it went to, connected
 or refused); the settings (who may connect, servers at home, the mail
 servers, the browser, translate's languages, ClaudeST's backend; never a
 password or a key); and the computer's memory, disk, processor load and
-temperature. It follows the computer's light or dark look, and loads nothing
+temperature. A card whose service is moving data shows its speed now, KB/s
+with an arrow each way, ↓ to the Atari and ↑ from it (decided 16 Dec 2026):
+from the Pi's own counts, every two seconds while the page is open, so
+nothing more goes over the network or to the Atari. Each TCP connection to
+the service's port is counted by the kernel (`ss`); video's and net's UDP
+by systemd (`IPAccounting=yes` in their units). It follows the computer's light or dark look, and loads nothing
 from the internet. The page comes filled in, so it reads the same with a
 browser's scripts off (EWeb's default for a site not in its list; decided
 10 Nov 2026) and then refreshes itself every 30 s. With scripts it refreshes

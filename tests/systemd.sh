@@ -1039,6 +1039,10 @@ assert r["report"] == {"driver": "AERANEC", "rwin": 4380, "verdict": "ring_full"
 print("ok: the run kept, its figures and the Atari's report")
 PY
 journalctl -u netgate --no-pager | grepq "127.0.0.1 ran NETTEST" || fail "netgate's log has no line for the run"
+# (systemd counts what netgate sent and received: the dashboard's speeds now, 16 Dec 2026)
+e=$(systemctl show -p IPIngressBytes --value netgate)
+case $e in ''|*[!0-9]*) fail "systemd counts no bytes for netgate ($e)";; esac
+[ "$e" -ge 300000 ] || fail "systemd counted $e bytes into netgate, fewer than were sent"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with net"; }
 running netgate
 [ -s /var/lib/netgate/runs.jsonl ] || fail "an update lost netgate's runs"

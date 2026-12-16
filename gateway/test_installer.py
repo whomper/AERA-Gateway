@@ -1356,7 +1356,7 @@ class ClaudeTest(Base):
         self.assertEqual(self.execstart("videogate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/videogate.py "
                                                       "--port 8780 --allow 192.168.1.60 --aeravid /opt/videogate/bin/aeravid")
         unit = self.unit("videogate")
-        for want in ("User=videogate", "StateDirectory=videogate", "Environment=HOME=/var/lib/videogate",
+        for want in ("User=videogate", "StateDirectory=videogate", "IPAccounting=yes", "Environment=HOME=/var/lib/videogate",
                      "Environment=PATH=/opt/videogate/bin:", "MemoryMax=1024M", "ProtectSystem=strict",
                      "NoNewPrivileges=yes"):
             self.assertIn(want, unit)
@@ -1450,7 +1450,8 @@ class ClaudeTest(Base):
         self.assertEqual(self.execstart("netgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/netgate.py "
                                                     "--port 8799 --allow 192.168.1.60")
         unit = self.unit("netgate")
-        for want in ("User=netgate", "StateDirectory=netgate", "ProtectSystem=strict", "NoNewPrivileges=yes"):
+        for want in ("User=netgate", "StateDirectory=netgate", "IPAccounting=yes", "ProtectSystem=strict",
+                     "NoNewPrivileges=yes"):
             self.assertIn(want, unit)
         for proto in ("tcp", "udp"):
             self.assertIn(("ufw", "allow", "from", "192.168.1.60", "to", "any", "port", "8799", "proto", proto),
