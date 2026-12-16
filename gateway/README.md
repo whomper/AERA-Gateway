@@ -126,7 +126,7 @@ comes back, and `aera-gateway` says so.
 **The automatic update** (decided 9 Dec 2026):
 - `sudo aera-gateway auto-update --every HOURS` sets a timer (1 to 168 hours), first run 15 minutes after the Gateway starts.
 - At each run it calls `update-pi.sh --if-new`. When there is a newer release, it installs it as `update-pi.sh` does, every setting kept and the old gateway back if the new one doesn't answer. Otherwise it changes nothing.
-- It never updates while an Atari is using the Gateway (decided 14 Dec 2026): while any Atari is connected to a service, or a backup has written in the last 15 minutes, it waits and looks again every 10 minutes. After 6 hours still in use, it leaves the update for its next run. `aera-gateway busy` shows what it is waiting for. The dashboard, a browser on it and the Mac's shares don't count: they stay open all day, and an update doesn't cut them.
+- It never updates while an Atari is using the Gateway (decided 14 Dec 2026): while any Atari is connected to a service, or a backup has written in the last 15 minutes, it waits and looks again every 10 minutes. After 6 hours still in use, it leaves the update for its next run. `aera-gateway busy` shows what it is waiting for. The dashboard, a browser on it and the Mac's shares don't count: they stay open all day, and an update doesn't cut them. Nor does a connection with nothing sent or received for 30 minutes: an Atari switched off or reset without closing it leaves it open on the Pi, and the update would wait on it for good (16 Dec 2026).
 - `aera-gateway status` shows it.
 - `journalctl -u aera-gateway-autoupdate` shows what it did.
 - `--every` again changes the interval, and `--off` stops it.
