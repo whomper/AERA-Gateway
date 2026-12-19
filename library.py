@@ -48,6 +48,8 @@ CR_LF = re.compile(r"[\r\n]")
 # characters a PC or a Mac can't take in a name (the share), nor control ones
 NAME_MOST = 127
 VERSIONS_KEPT = 5               # a document's replaced masters kept in the trash (decided 3 Dec 2026)
+TRASH_DAYS = 90                 # what the trash holds longer is removed for good (decided 19 Dec 2026)
+TRASH_EVERY = 86400             # seconds between two looks at it
 NAME_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f\x7f]')
 TOKEN = re.compile(r"[0-9a-f]{16}")
 EDIT_FILE = re.compile(r"/\.aera/edit/([0-9a-f]{16})-([1-9][0-9]{0,2})\.pdf")
@@ -561,11 +563,15 @@ class Library:
         new read into the index; a file still being copied is looked at
         again once it may have settled"""
         self.scanned = 0.0              # (at start: anything missed while eftpgate was off)
+        self.trash_looked = 0.0
         while not stop.is_set():
             try:
                 self.scan_if_due()
                 self.index_waiting(stop)
                 self.read_old_waiting(stop)
+                if time.time() - self.trash_looked > TRASH_EVERY:
+                    self.trash_looked = time.time()
+                    self.trash_expire()
             except (sqlite3.Error, OSError):
                 pass
             if self.wait_for_change(stop) or self.unsettled:
@@ -861,6 +867,32 @@ class Library:
             n += 1
             vp = "%s %d%s" % (stem, n, ext)
         return vp
+
+    def trash_expire(self, days=TRASH_DAYS, now=None):
+        """what has been in the trash more than days days removed for good (a Pi's disk filled with what nobody
+        emptied, 19 Dec 2026): how many"""
+        cutoff = (time.time() if now is None else now) - days * 86400
+        base = os.path.join(self.root, AERA, "trash")
+        n = 0
+        for name, _, _, when, _, _, _ in self.trash_list():
+            if when is None or when >= cutoff:
+                continue
+            p = os.path.join(base, name)
+            with self.lock:
+                try:
+                    if os.path.isdir(p) and not os.path.islink(p):
+                        shutil.rmtree(p)
+                    elif os.path.lexists(p):
+                        os.remove(p)
+                except OSError:
+                    continue
+                self.db.execute("DELETE FROM trash WHERE file = ?", (name,))
+                self.db.execute("DELETE FROM versions WHERE file = ?", (name,))
+                self.db.commit()
+            n += 1
+        if n:
+            self.log("%d item%s left the trash after %d days" % (n, "" if n == 1 else "s", days))
+        return n
 
     def trash_empty(self):
         """everything in the trash removed for good: how many"""
