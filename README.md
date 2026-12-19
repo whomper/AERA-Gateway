@@ -273,8 +273,9 @@ Gateway's address from Options > Settings... > Gateway (`LIBPORT=` in
 EPDF's settings for a port other than 2121). EFTP reaches it by logging
 in as `library`. A JPEG in the Library opens in EPDF as a one-page PDF,
 and can be inserted into another document; other pictures stay as they
-are. Word files (.doc, .docx) open in EPDF too, made PDFs by LibreOffice
-on the Gateway, and their text is found by the Library's search; EConvert and
+are. Word files (.doc, .docx) are kept as they are and open in EPDF too, made
+PDFs by LibreOffice on the Gateway only when EPDF asks for one (then its
+text is found by the Library's search too); EConvert and
 EPDF can send one to the Gateway to convert. `install pdf` installs
 LibreOffice (about 300 MB) for them; `install pdf --no-word` leaves it
 out. A document replaced by a save keeps its last 5 versions in the
