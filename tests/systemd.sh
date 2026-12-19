@@ -178,14 +178,16 @@ journalctl -u webgate-browser --no-pager | grepq "webgatecare: removed" || fail 
 "$GW/aera-gateway" install web --no-browser
 [ ! -e /etc/systemd/system/webgate-browser.service ] || fail "--no-browser left the browser"
 "$GW/aera-gateway" install web --browser
+[ -f /etc/systemd/journald.conf.d/aera-gateway.conf ] || fail "the log's cap isn't there"
 "$GW/aera-gateway" remove web
+[ ! -f /etc/systemd/journald.conf.d/aera-gateway.conf ] || [ -e /etc/systemd/system/ecalgate.service ] || \
+  fail "the log's cap outlived the last gateway"
 for u in webgate webgate-screen webgate-browser webgate-care; do
   [ ! -e /etc/systemd/system/$u.service ] || fail "remove web left $u"
 done
 [ ! -e /etc/systemd/system/webgate-care.timer ] || fail "remove web left the nightly sweep's timer"
 rm /usr/local/bin/chromium
 ok "web --browser"
-[ -f /etc/systemd/journald.conf.d/aera-gateway.conf ] || fail "the log's cap isn't there"
 
 echo "== web: pictures as the Atari's pens, by aerapens behind its socket"
 "$GW/aera-gateway" install web --allow-local
