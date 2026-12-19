@@ -953,6 +953,18 @@ class DavFtpTest(Base):
         self.assertEqual(self.execstart("webgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/webgate.py "
                                                     "--port 8280 --allow 192.168.1.60 --allow-local -v")
 
+    def test_the_code_folder_is_root_s_whatever_the_umask(self):
+        """root jobs run programs from /opt/aera-gateway (19 Dec 2026): not writable by others, even under umask 0"""
+        old = os.umask(0)
+        try:
+            self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        finally:
+            os.umask(old)
+        for d in ("/opt/aera-gateway", "/opt/aera-gateway/webgate-ext"):
+            self.assertEqual(os.stat(self.pi.path(d)).st_mode & 0o777, 0o755, d)
+        for f in ("aeragate.py", "webgate.py", "healthcheck.py"):
+            self.assertEqual(os.stat(self.pi.path("/opt/aera-gateway/" + f)).st_mode & 0o022, 0, f)
+
     def test_the_log_is_capped(self):
         """a Pi's disk filled (19 Dec 2026): journald capped by a drop-in of ours, told once, gone with the last gateway"""
         self.assertEqual(self.run_ag("install", "web"), 0, self.err)
