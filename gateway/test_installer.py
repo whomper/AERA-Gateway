@@ -977,7 +977,7 @@ class DavFtpTest(Base):
         self.assertIn("smartmontools", installed)
         svc = self.pi.read(ag.unit_path("aera-health"))
         for want in ("Type=oneshot", "ExecStart=/usr/bin/python3 /opt/aera-gateway/healthcheck.py", "Nice=19",
-                     "ProtectSystem=strict", "ReadWritePaths=/var/lib/dashgate"):
+                     "ProtectSystem=strict", "StateDirectory=aera-health"):
             self.assertIn(want, svc)
         self.assertNotIn("User=", svc)                                         # (root: the kernel's log, the disks)
         timer = self.pi.read(ag.unit_path("aera-health").replace(".service", ".timer"))

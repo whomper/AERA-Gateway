@@ -1134,6 +1134,23 @@ unit_has dashgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py --p
 unit_has dashgate "^User=dashgate"
 unit_has dashgate "^RuntimeDirectory=aera-dash"
 [ -S /run/aera-dash/events.sock ] || fail "no /run/aera-dash/events.sock"
+# the health line's root job (decided 19 Dec 2026): its program and units root's and not writable by others, and its
+# report, in a folder of root's, root's and readable by all, with counts and words only
+for f in /opt/aera-gateway /opt/aera-gateway/healthcheck.py /etc/systemd/system/aera-health.service \
+         /etc/systemd/system/aera-health.timer; do
+  [ "$(stat -c %U "$f")" = root ] && [ $(( 0$(stat -c %a "$f") & 022 )) = 0 ] || fail "$f isn't root's, or is writable by others"
+done
+systemctl is-enabled --quiet aera-health.timer || fail "the health timer isn't on"
+systemctl start aera-health.service || fail "the health report didn't run"
+[ "$(stat -c '%U %a' /var/lib/aera-health)" = "root 755" ] || fail "/var/lib/aera-health isn't root's 755"
+[ "$(stat -c '%U %a' /var/lib/aera-health/health.json)" = "root 644" ] || fail "health.json isn't root's 644"
+python3 - <<'PY'
+import json
+d = json.load(open("/var/lib/aera-health/health.json"))
+assert set(d) <= {"at", "days", "sd", "fs", "throttled", "smart"}, d
+assert all(isinstance(d[k], int) for k in ("at", "days", "sd", "fs")), d
+print("ok: the health report: root's, counts and words only")
+PY
 systemctl is-active --quiet ecalgate || "$GW/aera-gateway" install dav > /dev/null
 python3 - <<'PY'
 import json, time, urllib.request

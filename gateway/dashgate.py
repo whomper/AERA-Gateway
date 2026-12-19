@@ -96,7 +96,7 @@ class Config:
     units = "/etc/systemd/system"
     smb_conf = "/etc/samba/smb.conf"
     storage = False                     # the Storage section: measured only in the running dashboard (main)
-    health = "/var/lib/dashgate/health.json"      # healthcheck.py's report (aera-health, a root timer)
+    health = "/var/lib/aera-health/health.json"    # healthcheck.py's report (aera-health, a root timer)
     net_runs = "/var/lib/netgate/runs.jsonl"     # netgate's NETTEST runs (16 Dec 2026)
     models = "/opt/translategate/models"
     opt = HERE
