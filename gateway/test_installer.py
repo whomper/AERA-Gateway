@@ -1006,6 +1006,7 @@ class DavFtpTest(Base):
         self.assertEqual(self.run_ag("update"), 0, self.err)
         saved = self.pi.read(ag.SETTINGS_SAVED)
         self.assertIn("install dav", saved)
+        self.assertEqual(os.stat(self.pi.path(ag.SETTINGS_SAVED)).st_mode & 0o777, 0o600)
         self.assertIn("install ftp", saved)
         # words of the gateway's own with no install word are left out (the installer writes them itself) ...
         self.pi.write(ag.unit_path("ecalgate"), self.unit("ecalgate").replace("--port 8180", "--port 8180 --nonsense 1"))

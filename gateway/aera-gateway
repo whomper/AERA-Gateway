@@ -3366,7 +3366,7 @@ def update(pi, o, src=HERE):
         args = ["--from", o.source] if o.source else []
         CLAUDE.install(pi, settings_for(CLAUDE, args))
     try:        # what the set-up is, kept where a backup of /var/lib finds it (no password, no key)
-        pi.write(SETTINGS_SAVED, settings_text(pi, src)[0])
+        pi.write(SETTINGS_SAVED, settings_text(pi, src)[0], 0o600)          # (root's: no one else lists it)
     except OSError:
         pass
     if left:
