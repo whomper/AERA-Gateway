@@ -1021,6 +1021,19 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual((len(fg.seen), len(bg.seen)), (1, 0))
         self.assertEqual(self.lib.doc("/Minutes.docx")["pages"], 1)
 
+    def test_a_docx_has_its_pages_unopened(self):
+        """the page count Word wrote is listed and the words found, though
+        no PDF was made (decided 19 Dec 2026)"""
+        fg, bg = self.word_on()
+        self.put("Report.docx", test_word.docx(["the quarterly figures"], pages=7))
+        self.lib.scan()
+        self.lib.index_waiting()
+        self.assertEqual((len(fg.seen), len(bg.seen)), (0, 0))
+        hit = self.lib.search("/", "quarterly figures", 0, 50)
+        self.assertEqual((hit[1][0][2], hit[1][0][3]), (7, 1))
+        rows, _ = self.lines(self.ftp(), "MLSD /")
+        self.assertIn("AERA.kind=word;AERA.pages=7", next(r for r in rows if r.endswith(" Report.docx")))
+
     def test_a_word_file_that_fails(self):
         """LibreOffice can't read it: PREPARE answers its words (451), and it
         isn't tried again until it changes"""

@@ -498,7 +498,7 @@ sudo aera-gateway install ftp --no-library
   (one at a time, lowest priority; the PDF it makes is thrown away); one
   that fails is marked and tried again when asked, or when it changes.
   MLSD gives it `AERA.kind=word`, and `AERA.pages=N` once its PDF has been
-  made (a .docx's words are on page 1 until then). A
+  made (a .docx: the count Word wrote, its words on page 1, until then). A
   RETR without a variant sends it as it is; with one, PREPARE takes its PDF
   from the cache (`.aera/variants/ID-VER-word.pdf`, gone with its variants
   when it changes) or has it made at once, with 112 lines meanwhile; aerapdf
