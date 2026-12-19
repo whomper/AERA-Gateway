@@ -1149,7 +1149,7 @@ for _ in range(60):
         break
     time.sleep(0.5)
 else:
-    raise SystemExit("FAIL: ecalgate's version isn't told by its process: %r" % svc["dav"].get("version"))
+    raise SystemExit("FAIL: ecalgate's version isn't told by its process: %r %r" % (svc["dav"], d["gateway"]))
 assert d["gateway"]["where"] == "systemd" and d["gateway"]["version"], d["gateway"]
 assert d["ataris"] and d["ataris"][0]["ip"] == "127.0.0.1", d["ataris"]
 page = urllib.request.urlopen("http://127.0.0.1:8888/", timeout=30)
