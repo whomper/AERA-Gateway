@@ -260,3 +260,16 @@ class RealLibreOffice(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DocxTextTest(unittest.TestCase):
+    def test_words_read_as_they_stand(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "a.docx")
+            with open(p, "wb") as f:
+                f.write(docx(["the committee met", "Tom &amp; Jerry"]))
+            self.assertEqual(word.docx_text(p), "the committee met\nTom & Jerry")
+            with open(p, "wb") as f:
+                f.write(b"not a zip")
+            self.assertIsNone(word.docx_text(p))

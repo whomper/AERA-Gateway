@@ -956,12 +956,29 @@ class LibraryTest(unittest.TestCase):
         d = self.lib.doc("/Minutes.docx")
         self.assertEqual((d["kind"], d["pages"], d["conv"]), ("word", None, 0))
         self.assertEqual((len(bg.seen), len(fg.seen)), (0, 0))             # (nothing made on its own)
-        self.assertEqual(self.lib.search("/", "harbour wall", 0, 50)[0], 0)
+        # a .docx is searchable as it was stored: its words read here, no PDF made
+        hit = self.lib.search("/", "harbour wall", 0, 50)
+        self.assertEqual((hit[0], hit[1][0][4]), (1, "/Minutes.docx"))
+        self.assertIn("\x02harbour\x03", hit[1][0][5])
+        self.assertFalse(os.path.exists(self.lib.word_pdf(self.lib.doc("/Minutes.docx"))))
+        # a .doc only LibreOffice reads: once, in the background, and its PDF not kept
+        body = lambda: self.lib.db.execute("SELECT count(*) FROM text WHERE doc = ? AND page = 1",
+                                           (self.lib.doc("/Old.doc")["id"],)).fetchone()[0]
+        self.assertEqual(body(), 0)
+        self.lib.read_old_waiting(threading.Event())
+        self.assertEqual((len(bg.seen), len(fg.seen)), (1, 0))
+        old = self.lib.doc("/Old.doc")
+        self.assertEqual((old["pages"], old["conv"]), (1, 1))
+        self.assertFalse(os.path.exists(self.lib.word_pdf(old)))
+        self.assertEqual(body(), 1)                                         # (its words in the index)
+        self.lib.read_old_waiting(threading.Event())
+        self.assertEqual(len(bg.seen), 1)                                   # (not again)
+        bg.seen.clear()
         f = self.ftp()
         rows, _ = self.lines(f, "MLSD /")
         row = {r.split("; ", 1)[1]: r.split("; ", 1)[0] for r in rows}
         self.assertIn("AERA.id=%d;AERA.ver=1;AERA.kind=word;" % d["id"], row["Minutes.docx"])
-        self.assertNotIn("AERA.pages", row["Minutes.docx"])
+        self.assertNotIn("AERA.pages", row["Minutes.docx"])     # (its pages known once it has been opened)
         self.assertNotIn("AERA.", row["Not one.doc"])
         with open(os.path.join(self.root, "Minutes.docx"), "rb") as g:
             self.assertEqual(self.get(f, "RETR /Minutes.docx"), g.read())
