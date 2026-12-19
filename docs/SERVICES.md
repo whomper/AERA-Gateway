@@ -490,15 +490,15 @@ sudo aera-gateway install ftp --no-library
 - **A Word file** (`.doc` with OLE's bytes, or `.docx` that is a zip with
   `word/document.xml`; decided 3 Dec 2026) is a document of its own where
   aera-word is installed (`install pdf` without `--no-word`), whatever
-  `--library-other` says; without it, a plain file. Every Word file is made
-  a PDF in the background by aera-word's background socket, one at a time
-  at the lowest priority, and that PDF's text is indexed (its pages found
-  by SITE SEARCH); one that fails is marked and not tried again until it
-  changes. MLSD gives it `AERA.kind=word`, and `AERA.pages=N` once made. A
+  `--library-other` says; without it, a plain file. It is stored as it
+  came, and nothing is made from it on its own (decided 19 Dec 2026): its
+  PDF is made only when EPDF asks (PREPARE), and then that PDF's text is
+  indexed (its pages found by SITE SEARCH); one that fails is marked and
+  tried again when asked, or when it changes. MLSD gives it
+  `AERA.kind=word`, and `AERA.pages=N` once made. A
   RETR without a variant sends it as it is; with one, PREPARE takes its PDF
   from the cache (`.aera/variants/ID-VER-word.pdf`, gone with its variants
-  when it changes) or has it made at once, before any background work
-  (which gives way, LibreOffice stopped), with 112 lines meanwhile; aerapdf
+  when it changes) or has it made at once, with 112 lines meanwhile; aerapdf
   then makes the variant as for any PDF. When it can't:
   `451 no LibreOffice on the Gateway`, `451 LibreOffice couldn't read it`,
   `451 the Word file took too long`. A STOR or SITE EDIT over it is refused
@@ -527,7 +527,7 @@ sudo aera-gateway install ftp --no-library
   request at most.
 - **Log (7.3):** who logged in and what was done (stored, prepared,
   searched, moved to the trash, a Word file made a PDF and how long it
-  took, how many Word files wait), never a path, a name or the words
+  took), never a path, a name or the words
   searched for.
 - **Needs:** standard Python 3 and SQLite's FTS5 (both Python's own);
   `install pdf`'s aerapdf, pdftext and pdfedit in `/opt/aera-gateway-pdf`.

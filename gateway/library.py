@@ -561,44 +561,10 @@ class Library:
             try:
                 self.scan_if_due()
                 self.index_waiting(stop)
-                self.convert_waiting(stop)
             except (sqlite3.Error, OSError):
                 pass
             if self.wait_for_change(stop) or self.unsettled:
                 self.scanned = 0.0      # (due now)
-
-    def convert_waiting(self, stop):
-        """the Word files not yet made PDFs, made one at a time at the
-        lowest priority (aera-word-bg), each PDF kept in the cache as
-        PREPARE's and its text indexed; one that fails is marked and not
-        tried again until it changes (decided 3 Dec 2026). Gives way to a
-        document someone waits for; the tree checked between two"""
-        if not self.word_on():
-            return
-        told = False
-        while not stop.is_set():
-            if told:
-                self.scan_if_due()      # (what's new is indexed between two, not after them all)
-                self.index_waiting(stop)
-            with self.lock:
-                left = self.db.execute("SELECT count(*) FROM docs WHERE kind = 'word' AND plain = 0 "
-                                       "AND conv = 0").fetchone()[0]
-                r = self.db.execute("SELECT id FROM docs WHERE kind = 'word' AND plain = 0 AND conv = 0 "
-                                    "ORDER BY id LIMIT 1").fetchone()
-            if r is None:
-                if told:
-                    self.log("no Word file left to make a PDF")
-                return
-            if not told:
-                self.log("%d Word file%s in the Library to make PDFs" % (left, "" if left == 1 else "s"))
-                told = True
-            d = self.doc(doc_id=r[0])
-            try:
-                self.word_master(d, background=True, stop=stop)
-            except wordmod.PutOff:
-                return                  # (again on the next round)
-            except LibError:
-                pass                    # (marked: not tried again until it changes)
 
     def wait_for_change(self, stop, seconds=30):
         """True when the tree changed (and has been quiet QUIET seconds);
