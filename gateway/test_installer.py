@@ -1408,6 +1408,8 @@ class ClaudeTest(Base):
         timer = self.pi.read("/etc/systemd/system/videogate-update.timer")
         self.assertIn("OnCalendar=daily\n", timer)
         self.assertIn(("systemctl", "enable", "--now", "videogate-update.timer"), self.pi.cmds)
+        # and the tools made current at once, in the background, at every install and update
+        self.assertIn(("systemctl", "start", "--no-block", "videogate-update.service"), self.pi.cmds)
         self.assertIn(("chown", "videogate-update", self.pi.path("/opt/videogate/bin")), self.pi.cmds)
         # an update: the settings, the tools and aeravid kept (no fetch, no build)
         self.assertEqual(self.run_ag("install", "video", "--allow-local"), 0, self.err)

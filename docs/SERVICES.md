@@ -1516,7 +1516,12 @@ recent connections (time, Atari, service, the server it went to, connected
 or refused); the settings (who may connect, servers at home, the mail
 servers, the browser, translate's languages, ClaudeST's backend; never a
 password or a key); and the computer's memory, disk, processor load and
-temperature. A card whose service is moving data shows its speed now, KB/s
+temperature. Each card has its service's version beside its name, as the running process itself reports it
+(aeragate tells the dashboard "v SCRIPT VERSION" every minute, from the VERSION of the program that was
+started, so no gateway needs changing), against the one the Gateway installed; red, with the reason on hover,
+when it differs, when the unit runs a program of its own outside the Gateway's folder, or when a running gateway
+never says (it has not restarted since its update). The Version tile names the services that differ (decided
+19 Dec 2026). A card whose service is moving data shows its speed now, KB/s
 with an arrow each way, ↓ to the Atari and ↑ from it (decided 16 Dec 2026):
 from the Pi's own counts, every two seconds while the page is open, so
 nothing more goes over the network or to the Atari. Each TCP connection to

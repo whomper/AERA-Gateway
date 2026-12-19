@@ -1140,6 +1140,16 @@ for _ in range(20):
 assert svc["dav"]["state"] == "running" and svc["dav"]["since"], svc["dav"]
 assert svc["dav"]["total"] >= 1, svc["dav"]          # told by ecalgate, in its own sandbox
 assert svc["radio"]["state"] == "not installed", svc["radio"]
+# its version, told by the running process itself (decided 19 Dec 2026): within seconds, the installed one
+for _ in range(60):
+    d = json.loads(urllib.request.urlopen("http://127.0.0.1:8888/status.json", timeout=30).read())
+    svc = {s["key"]: s for s in d["services"]}
+    if (svc["dav"].get("version") or {}).get("state") == "ok" and svc["dav"]["version"]["version"] == \
+            svc["dav"]["version"]["installed"]:
+        break
+    time.sleep(0.5)
+else:
+    raise SystemExit("FAIL: ecalgate's version isn't told by its process: %r" % svc["dav"].get("version"))
 assert d["gateway"]["where"] == "systemd" and d["gateway"]["version"], d["gateway"]
 assert d["ataris"] and d["ataris"][0]["ip"] == "127.0.0.1", d["ataris"]
 page = urllib.request.urlopen("http://127.0.0.1:8888/", timeout=30)
