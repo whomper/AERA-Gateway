@@ -192,7 +192,7 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.9"
+VERSION = "1.10"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
@@ -209,6 +209,11 @@ SNDBUF = 32 * 1024                  # the Atari's connection's send buffer (1.7:
 # the Gateway has waited at its most ahead for a while
 STEPS = [(0, 1.0), (4, 1.0), (8, 1.0), (12, 0.8), (16, 0.8), (20, 2 / 3), (24, 0.5), (24, 0.4), (24, 1 / 3),
          (24, 0.25)]
+# (1.10, decided 19 Dec 2026: the quality follows the link: two finer steps before the first, thresholds 2 and
+# 5 where the format's own is 8, which a Falcon's owner saw as patches and lines at 240x144, 12 fps, with the
+# link idle: a stream starts at the finest and steps down as the lead falls, as it always has, and steps up
+# again where the link has room; mono's own is 0: no finer step)
+FINE_STEPS = [(-6, 1.0), (-3, 1.0)]
 STEP_DOWN_LEAD = 1.5                # seconds ahead of the picture, falling, under which it steps down
 STEP_EVERY = 2.0                    # seconds between steps down
 STEP_UP_AFTER = 8.0                 # seconds at its most ahead before a step up
@@ -1699,7 +1704,8 @@ class Handler(BaseHTTPRequestHandler):
         frame = pw * ph * 3
         base = BASE_THRESH.get(fmt, 8)
         thresh = base
-        step, keep_acc = 0, 0.0         # STEPS' place; the frames kept, evenly
+        steps = (FINE_STEPS if base else []) + STEPS
+        step, keep_acc = 0, 0.0         # steps' place; the frames kept, evenly
         lead_at = []                    # (time, seconds ahead of the picture) each half second
         step_at = top_since = None      # when it last stepped; since when it waits at its most ahead
         steps_log = []
@@ -1768,15 +1774,15 @@ class Handler(BaseHTTPRequestHandler):
                         top_since = top_since or now
                     else:
                         top_since = None
-                    if (shown and lead < STEP_DOWN_LEAD and falling and step < len(STEPS) - 1 and
+                    if (shown and lead < STEP_DOWN_LEAD and falling and step < len(steps) - 1 and
                             (step_at is None or now - step_at >= STEP_EVERY)):
                         step, step_at = step + 1, now
                         steps_log.append("%.0f s: %d" % (pts, step))
                     elif step and top_since and now - top_since >= STEP_UP_AFTER and now - (step_at or 0) >= STEP_UP_AFTER:
                         step, step_at, top_since = step - 1, now, now
                         steps_log.append("%.0f s: %d" % (pts, step))
-                    thresh = base + STEPS[step][0]
-                keep_acc += STEPS[step][1]
+                    thresh = base + steps[step][0]
+                keep_acc += steps[step][1]
                 if keep_acc < 1 and shown:
                     continue
                 keep_acc -= 1
