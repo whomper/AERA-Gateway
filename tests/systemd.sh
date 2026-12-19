@@ -171,13 +171,18 @@ PY
 "$GW/aera-gateway" update
 unit_has webgate "--browser$"
 running webgate-browser
+# the browser's disk kept small (decided 19 Dec 2026): a sweep before each start, a nightly restart
+unit_has webgate-browser "--disk-cache-size=268435456"
+systemctl is-enabled --quiet webgate-care.timer || fail "the browser's nightly sweep isn't enabled"
+journalctl -u webgate-browser --no-pager | grepq "webgatecare: removed" || fail "the browser started without its sweep"
 "$GW/aera-gateway" install web --no-browser
 [ ! -e /etc/systemd/system/webgate-browser.service ] || fail "--no-browser left the browser"
 "$GW/aera-gateway" install web --browser
 "$GW/aera-gateway" remove web
-for u in webgate webgate-screen webgate-browser; do
+for u in webgate webgate-screen webgate-browser webgate-care; do
   [ ! -e /etc/systemd/system/$u.service ] || fail "remove web left $u"
 done
+[ ! -e /etc/systemd/system/webgate-care.timer ] || fail "remove web left the nightly sweep's timer"
 rm /usr/local/bin/chromium
 ok "web --browser"
 
