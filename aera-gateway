@@ -2744,13 +2744,12 @@ class Dash(Gateway):
         pi.write(unit_path(self.HEALTH), "\n".join([
             "[Unit]", "Description=the computer's health, as counts, for the dashboard (healthcheck.py)", "",
             "[Service]", "Type=oneshot", "ExecStart=/usr/bin/python3 %s/healthcheck.py" % OPT,
-            "Nice=19", "IOSchedulingClass=idle", "ProtectSystem=strict", "ReadWritePaths=%s" % self.STATE,
+            "Nice=19", "IOSchedulingClass=idle", "ProtectSystem=strict", "StateDirectory=aera-health",
             "ProtectHome=yes", "PrivateTmp=yes", "NoNewPrivileges=yes", ""]))
         pi.write(unit_path(self.HEALTH).replace(".service", ".timer"), "\n".join([
             "[Unit]", "Description=the computer's health, every half hour", "",
             "[Timer]", "OnBootSec=3min", "OnUnitActiveSec=30min", "",
             "[Install]", "WantedBy=timers.target", ""]))
-        pi.makedirs(self.STATE)
         pi.run("systemctl", "daemon-reload")
         pi.run("systemctl", "enable", "--now", self.HEALTH + ".timer", out="hide")
         pi.run("systemctl", "start", "--no-block", self.HEALTH + ".service", check=False, out="hide", errors=False)
@@ -2801,6 +2800,7 @@ class Dash(Gateway):
         pi.remove(unit_path(self.HEALTH))
         pi.remove(unit_path(self.HEALTH).replace(".service", ".timer"))
         pi.run("systemctl", "daemon-reload")
+        pi.rmtree("/var/lib/aera-health")
         pi.rmtree(self.STATE)
 
     def tell(self, ns, ip):

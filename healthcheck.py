@@ -6,7 +6,9 @@
 every half hour by a root timer of the dashboard's (aera-health), because the
 kernel's log and the disks' own reports need more than dashgate, which stays
 an ordinary user. It writes one small file of counts and words, never a path,
-a file name or a line of the log:
+a file name or a line of the log, into a folder of root's that dashgate only
+reads (/var/lib/aera-health: dashgate's own folder would let it plant a link
+where root writes):
 
     {"at": 1766000000, "sd": 3, "fs": 0, "throttled": {"now": false, "was": true},
      "smart": [{"device": "sda", "ok": true}], "days": 7}
@@ -26,7 +28,7 @@ import sys
 import time
 
 DAYS = 7
-OUT = "/var/lib/dashgate/health.json"
+OUT = "/var/lib/aera-health/health.json"        # root's folder (StateDirectory): dashgate only reads it
 
 SD = re.compile(r"mmc\d|mmcblk|mmc_rescan|mmc_blk", re.I)
 SD_BAD = re.compile(r"timeout|timed out|error|blocked for more than|stuck|reset|CRC|retry|failed", re.I)
@@ -94,9 +96,16 @@ def collect(now=None, ask_run=run):
 
 
 def write(path, data):
+    """the report, whole or not at all, owned by whoever runs this (root) and readable by all: counts and words only.
+    The folder is root's, so nobody else can put a link where this writes; a link there is refused all the same"""
     tmp = path + ".tmp"
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(tmp, "w") as f:
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    with os.fdopen(fd, "w") as f:
         json.dump(data, f, separators=(",", ":"))
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)

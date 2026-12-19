@@ -68,6 +68,29 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(data, {"at": 1, "days": 7, "sd": 0, "fs": 0})
 
 
+class SafetyTest(unittest.TestCase):
+    def test_a_planted_link_is_not_followed(self):
+        """root writes the report: a link left where it writes must not take it anywhere else"""
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        victim = os.path.join(d, "victim")
+        with open(victim, "w") as f:
+            f.write("precious")
+        out = os.path.join(d, "health.json")
+        os.symlink(victim, out + ".tmp")
+        hc.write(out, {"at": 1})
+        with open(victim) as f:
+            self.assertEqual(f.read(), "precious")
+        with open(out) as f:
+            self.assertEqual(json.load(f), {"at": 1})
+        self.assertFalse(os.path.islink(out))
+
+    def test_the_report_has_only_counts_and_words(self):
+        data = hc.collect(now=1.0, ask_run=lambda cmd, timeout=60: "mmc0: timeout\n/dev/secret/path\n")
+        self.assertTrue(set(data) <= {"at", "days", "sd", "fs", "throttled", "smart"}, data)
+        self.assertNotIn("secret", json.dumps(data))
+
+
 class LineTest(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.mkdtemp()
