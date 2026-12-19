@@ -792,6 +792,10 @@ print("ok: the Languages page's request, its job and the models in place")
 PY
 [ -e /opt/translategate/models/he_en/model/model.bin ] || fail "the job didn't put he>en in place"
 [ "$(stat -c %U /opt/translategate/models/he_en)" = translategate ] || fail "the job's models aren't translategate's"
+for _ in $(seq 30); do      # (the job restarts it a moment after the page answered: not at that instant)
+  journalctl -u translategate --no-pager | grepq "starting again with them" && break
+  sleep 1
+done
 journalctl -u translategate --no-pager | grepq "starting again with them" || fail "translategate didn't start again"
 rm -rf /etc/systemd/system/translategate-langs.service.d /srv/tl-fake
 systemctl daemon-reload
