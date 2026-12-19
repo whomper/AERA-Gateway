@@ -82,6 +82,18 @@ def docx_text(path):
     return text or None
 
 
+def docx_pages(path):
+    """the page count Word wrote in a .docx (docProps/app.xml), or None: an
+    estimate until EPDF has opened it and its PDF says"""
+    try:
+        with zipfile.ZipFile(path) as z:
+            xml = z.read("docProps/app.xml")[:65536].decode("utf-8", "replace")
+    except (zipfile.BadZipFile, OSError, KeyError, RuntimeError, NotImplementedError, ValueError):
+        return None
+    m = re.search(r"<Pages>\s*(\d{1,4})\s*</Pages>", xml)
+    return int(m.group(1)) or None if m else None
+
+
 def word_file(path):
     """a Word document by its bytes alone, whatever its name (pdfgate's
     body)"""

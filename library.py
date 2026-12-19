@@ -513,9 +513,10 @@ class Library:
         if word and not os.path.exists(made):
             made = None
         got = None if picture or (word and not made) else self.tools.index(made or real)
-        native = None
+        native = written = None
         if word and not made and real.lower().endswith(".docx"):
             native = wordmod.docx_text(real)        # (its words read here: no PDF made for the index)
+            written = wordmod.docx_pages(real)      # (the pages Word counted, until its PDF says)
         locked = got == LOCKED
         if picture:
             # (a JPEG: one page, indexed by its name alone; decided 3 Dec 2026)
@@ -523,7 +524,7 @@ class Library:
         elif word:
             # (a Word file: by its name until LibreOffice has made it a PDF,
             # then by that PDF's pages; decided 3 Dec 2026)
-            pages, kind, title, texts = (None, "word", "", [native] if native else []) if got is None or locked else \
+            pages, kind, title, texts = (written if native else None, "word", "", [native] if native else []) if got is None or locked else \
                 (got[0], "word", got[2], got[3])
         elif got is None or locked:
             # (a protected master: indexed by its name alone, no text and no
