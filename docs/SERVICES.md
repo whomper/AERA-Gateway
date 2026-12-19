@@ -1532,7 +1532,12 @@ sets for each set, 5 by default, and stops at its `--reserve`; the Library's cac
 days; the browser's cache is capped and swept at every start; journald is capped at 200 MB by the Gateway).
 Measured with `du` at the lowest CPU and disk priority, one folder at a time, at most once an hour and only
 while the page is looked at; sizes and paths only. A browser that failed (5 crashes in 5 minutes) or is restarting
-says so on the web card. Each TCP connection to
+says so on the web card. A **Health** line above Storage (decided 19 Dec 2026, after a failing SD card damaged a
+Pi's programs) says what the computer itself reports: the kernel's SD-card stalls and file-system or disk errors of
+the last 7 days, the Pi's under-voltage flags, each disk's own SMART verdict (`smartmontools`, installed with
+`install dash`), and any service that keeps restarting. They come from `healthcheck.py`, run every half hour as
+root by the `aera-health` timer because the kernel's log and the disks need it and dashgate stays an ordinary
+user; it writes counts and words only, never a path or a line of the log, to `/var/lib/dashgate/health.json`. Each TCP connection to
 the service's port is counted by the kernel (`ss`); video's and net's UDP
 by systemd (`IPAccounting=yes` in their units). It follows the computer's light or dark look, and loads nothing
 from the internet. The page comes filled in, so it reads the same with a

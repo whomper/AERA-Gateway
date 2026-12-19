@@ -72,7 +72,9 @@ sessions stay as they are.)
   adds ffmpeg, gcc to build aeravid, yt-dlp's standalone ARM build (checked against its
   SHA2-256SUMS, in `/opt/videogate/bin`) and Deno, both kept current by a
   daily `yt-dlp -U` timer run as their own user, a failed update keeping
-  the old file (5 Dec 2026). No other packages on the Pi. Jellyfin (port
+  the old file (5 Dec 2026); `install dash` adds smartmontools, for the disks'
+  own health on the dashboard's health line (19 Dec 2026). No other packages
+  on the Pi. Jellyfin (port
   8096) runs on the Pi but isn't the Gateway's (decided 6 Dec 2026,
   AERA-Atari standards/LIBRARY.md): the installer, `update-pi.sh` and the
   Docker image never install, update or remove it or its port, and it is

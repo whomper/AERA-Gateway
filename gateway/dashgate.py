@@ -96,6 +96,7 @@ class Config:
     units = "/etc/systemd/system"
     smb_conf = "/etc/samba/smb.conf"
     storage = False                     # the Storage section: measured only in the running dashboard (main)
+    health = "/var/lib/dashgate/health.json"      # healthcheck.py's report (aera-health, a root timer)
     net_runs = "/var/lib/netgate/runs.jsonl"     # netgate's NETTEST runs (16 Dec 2026)
     models = "/opt/translategate/models"
     opt = HERE
@@ -514,7 +515,7 @@ def from_systemd(run=subprocess.run):
         units.append((key, user))
     if units:
         try:
-            r = run(["systemctl", "show", "-p", "ActiveState", "-p", "ActiveEnterTimestampMonotonic"] +
+            r = run(["systemctl", "show", "-p", "ActiveState", "-p", "ActiveEnterTimestampMonotonic", "-p", "NRestarts"] +
                     [u + ".service" for _, u in units], capture_output=True, text=True, timeout=10)
             blocks = r.stdout.strip().split("\n\n")
         except (OSError, subprocess.SubprocessError):
@@ -525,6 +526,8 @@ def from_systemd(run=subprocess.run):
             state = v.get("ActiveState", "")
             out[key]["state"] = {"active": "running", "activating": "starting", "reloading": "running",
                                  "deactivating": "stopping"}.get(state, "stopped")
+            n = v.get("NRestarts", "0")
+            out[key]["restarts"] = int(n) if n.isdigit() else 0
             mono = v.get("ActiveEnterTimestampMonotonic", "0")
             if out[key]["state"] == "running" and mono.isdigit() and int(mono) and boot:
                 out[key]["since"] = boot + int(mono) / 1e6
@@ -591,6 +594,54 @@ def media_shares():
 
 
 METER = storage.Meter()
+HEALTH_STALE = 2 * 3600             # a report older than this is said to be old
+
+
+def health_of(found, now=None):
+    """the health line (19 Dec 2026): [{"level": ok|warn|bad, "text"}] from healthcheck.py's report and from the
+    services' own restarts, or None when there is neither; counts and words only"""
+    now = time.time() if now is None else now
+    lines, have = [], False
+    try:
+        with open(Config.health) as f:
+            rep = json.load(f)
+        have = isinstance(rep, dict)
+    except (OSError, ValueError):
+        rep = {}
+    if have:
+        days = rep.get("days", 7)
+        sd, fs = int(rep.get("sd") or 0), int(rep.get("fs") or 0)
+        if fs:
+            lines.append({"level": "bad", "text": "The kernel reports %d file-system or disk error%s in the last %d "
+                          "days: back up now, then check the disk." % (fs, "" if fs == 1 else "s", days)})
+        if sd:
+            lines.append({"level": "bad" if sd >= 10 else "warn", "text": "The kernel reports %d SD-card stall%s or "
+                          "error%s in the last %d days. Back up, then replace the card (an SSD on USB is better)." % (
+                              sd, "" if sd == 1 else "s", "" if sd == 1 else "s", days)})
+        t = rep.get("throttled") or {}
+        if t.get("now"):
+            lines.append({"level": "bad", "text": "The Pi is under-voltage now: check its power supply."})
+        elif t.get("was"):
+            lines.append({"level": "warn", "text": "The Pi has been under-voltage since it started: check its power "
+                                                   "supply (it can corrupt an SD card)."})
+        for d in rep.get("smart") or []:
+            if not d.get("ok"):
+                lines.append({"level": "bad", "text": "Disk %s reports that it is failing (SMART): back up now." %
+                              str(d.get("device", ""))[:16]})
+        if now - (rep.get("at") or 0) > HEALTH_STALE:
+            lines.append({"level": "warn", "text": "The health report is more than 2 hours old "
+                                                   "(systemctl status aera-health.timer)."})
+    for key, s in found.items():
+        name = BY_KEY[key][1] if key in BY_KEY else key
+        if s.get("state") == "stopped" and s.get("restarts", 0) >= 3:
+            lines.append({"level": "bad", "text": "%s stopped after %d restarts." % (name, s["restarts"])})
+        elif s.get("restarts", 0) >= 3 and s.get("state") == "running":
+            lines.append({"level": "warn", "text": "%s has restarted %d times since it started." % (name, s["restarts"])})
+    if not lines and have:
+        d = rep.get("smart") or []
+        lines.append({"level": "ok", "text": "No trouble seen: no disk errors in the kernel's log for %d days%s." % (
+            rep.get("days", 7), ", %s healthy" % ", ".join(str(x.get("device", "")) for x in d) if d else "")})
+    return lines or None
 
 
 def storage_of(found):
@@ -809,6 +860,7 @@ def status(stats, host_header="", found=None, started=None, peers=None):
         "computer": computer(),
         "network": network(stats),
         "storage": storage_of(found),
+        "health": health_of(found),
     }
 
 
@@ -1229,6 +1281,19 @@ def part_meters(d):
     return '<div id="meters" class="list">%s</div>' % "".join(out)
 
 
+def part_health(d):
+    """the health line (19 Dec 2026): the kernel's disk trouble, the Pi's power, the disks' own verdict, services that
+    keep restarting; amber or red lines, or one green one"""
+    lines = d.get("health")
+    if not lines:
+        return '<section id="health" hidden></section>'
+    cls = "bad" if any(x["level"] == "bad" for x in lines) else "warn" if any(x["level"] == "warn" for x in lines) \
+        else "ok"
+    items = "".join('<li class="hl %s">%s</li>' % (x["level"], esc(x["text"])) for x in lines)
+    return ('<section id="health" class="card pad health %s" aria-labelledby="hl-h"><h2 id="hl-h">Health</h2>'
+            '<ul class="hls">%s</ul></section>' % (cls, items))
+
+
 def part_storage(d):
     """the Storage section (19 Dec 2026): the disk's free space with a warning from 85% (red from 95%), and
     each service's folders, size, and whether it cleans itself"""
@@ -1299,7 +1364,7 @@ def page(d):
         "accent": ACCENT, "admin": part_admin(d), "overall": part_overall(d), "updated": esc("updated " + when(d["gateway"]["now"])),
         "tiles": part_tiles(d), "services": part_services(d), "events": part_events(d),
         "ataris": part_ataris(d), "settings": part_settings(d), "meters": part_meters(d),
-        "network": part_network(d), "storage": part_storage(d)}
+        "network": part_network(d), "storage": part_storage(d), "health": part_health(d)}
 
 
 PAGE = """<!doctype html>
@@ -1344,6 +1409,7 @@ PAGE = """<!doctype html>
     %(services)s
   </section>
   <section class="card pad" aria-labelledby="net-h"><h2 id="net-h">Network</h2>%(network)s</section>
+  %(health)s
   %(storage)s
   <section class="card table-card" aria-labelledby="act-h">
     <div class="table-head">
@@ -1432,7 +1498,7 @@ border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px
 font-weight:600;white-space:nowrap}
 .chip::before{width:7px;height:7px}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
-.ver{font-size:13px;font-weight:700;color:var(--muted);margin:0 8px 0 2px;font-variant-numeric:tabular-nums}.ver.bad{color:var(--bad)}.warnbar{background:var(--warnbg);border:1px solid var(--warn);color:var(--warn);padding:10px 14px;border-radius:10px;font-weight:600;margin:8px 0 12px}.warnbar.bad{background:var(--badbg);border-color:var(--bad);color:var(--bad)}.stor{width:100%;border-collapse:collapse;font-size:14px;margin:14px 0 8px}.stor th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid var(--line)}.stor td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.num2{font-weight:700;white-space:nowrap}.hotn{color:var(--bad)}.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
+.ver{font-size:13px;font-weight:700;color:var(--muted);margin:0 8px 0 2px;font-variant-numeric:tabular-nums}.ver.bad{color:var(--bad)}.hls{list-style:none;margin:6px 0 0;padding:0}.hl{padding:6px 0 6px 22px;position:relative;font-size:14px}.hl:before{content:"";position:absolute;left:4px;top:13px;width:9px;height:9px;border-radius:50%}.hl.ok:before{background:var(--ok)}.hl.warn:before{background:var(--warn)}.hl.bad:before{background:var(--bad)}.hl.bad{color:var(--bad);font-weight:600}.warnbar{background:var(--warnbg);border:1px solid var(--warn);color:var(--warn);padding:10px 14px;border-radius:10px;font-weight:600;margin:8px 0 12px}.warnbar.bad{background:var(--badbg);border-color:var(--bad);color:var(--bad)}.stor{width:100%;border-collapse:collapse;font-size:14px;margin:14px 0 8px}.stor th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid var(--line)}.stor td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.num2{font-weight:700;white-space:nowrap}.hotn{color:var(--bad)}.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
 .tag.muted{color:var(--muted)}
 .nums{display:flex;gap:20px;width:100%;align-items:flex-end}
 .flow{display:flex;gap:18px;align-items:baseline;font-size:20px;font-weight:700}
@@ -1490,7 +1556,7 @@ JS = r"""
   // puts the new parts in place (never as markup: DOMParser, then nodes),
   // picks out one service's activity, and keeps the light or dark look
   var pick = null, root = document.documentElement;
-  var PARTS = ["overall", "updated", "tiles", "services", "network", "storage", "events", "ataris", "settings", "meters"];
+  var PARTS = ["overall", "updated", "tiles", "services", "network", "health", "storage", "events", "ataris", "settings", "meters"];
   root.className += " js";
   function $(id) { return document.getElementById(id); }
 

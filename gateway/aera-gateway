@@ -68,7 +68,7 @@ OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
          "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py",
-         "backupgate.py", "netgate.py", "netbench.py", "webgatecare.py", "storage.py")
+         "backupgate.py", "netgate.py", "netbench.py", "webgatecare.py", "storage.py", "healthcheck.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 # the Docker image (docker/Dockerfile) is made by this installer's own
@@ -2652,6 +2652,8 @@ class Dash(Gateway):
     REQUESTS = STATE + "/admin"
     RESULTS = "/var/lib/dashgate-admin"
     UNITS_ADMIN = ("dashgate-admin.path", "dashgate-admin.service")
+    HEALTH = "aera-health"              # a root timer: the kernel's log and the disks' reports, as counts (19 Dec 2026)
+    packages = ("smartmontools",)       # the disks' own health (decided 19 Dec 2026), for the dashboard's health line
 
     def options(self, ap):
         ap.add_argument("--allow", action="append", metavar="IP",
@@ -2736,8 +2738,26 @@ class Dash(Gateway):
             "TimeoutStartSec=1800", ""])
         return {self.UNITS_ADMIN[0]: path, self.UNITS_ADMIN[1]: svc}
 
+    def health_on(self, pi):
+        """the half-hourly health report (healthcheck.py) the dashboard's health line reads: a root job, because the
+        kernel's log and the disks' reports need it, and dashgate stays an ordinary user"""
+        pi.write(unit_path(self.HEALTH), "\n".join([
+            "[Unit]", "Description=the computer's health, as counts, for the dashboard (healthcheck.py)", "",
+            "[Service]", "Type=oneshot", "ExecStart=/usr/bin/python3 %s/healthcheck.py" % OPT,
+            "Nice=19", "IOSchedulingClass=idle", "ProtectSystem=strict", "ReadWritePaths=%s" % self.STATE,
+            "ProtectHome=yes", "PrivateTmp=yes", "NoNewPrivileges=yes", ""]))
+        pi.write(unit_path(self.HEALTH).replace(".service", ".timer"), "\n".join([
+            "[Unit]", "Description=the computer's health, every half hour", "",
+            "[Timer]", "OnBootSec=3min", "OnUnitActiveSec=30min", "",
+            "[Install]", "WantedBy=timers.target", ""]))
+        pi.makedirs(self.STATE)
+        pi.run("systemctl", "daemon-reload")
+        pi.run("systemctl", "enable", "--now", self.HEALTH + ".timer", out="hide")
+        pi.run("systemctl", "start", "--no-block", self.HEALTH + ".service", check=False, out="hide", errors=False)
+
     def before_start(self, pi):
         ns = self.ns
+        self.health_on(pi)
         if not ns.admin_port:
             self.admin_off(pi, password=self.no_admin)
             return
@@ -2777,6 +2797,10 @@ class Dash(Gateway):
 
     def after_remove(self, pi):
         self.admin_off(pi, password=True)
+        pi.run("systemctl", "disable", "--now", self.HEALTH + ".timer", check=False, out="hide", errors=False)
+        pi.remove(unit_path(self.HEALTH))
+        pi.remove(unit_path(self.HEALTH).replace(".service", ".timer"))
+        pi.run("systemctl", "daemon-reload")
         pi.rmtree(self.STATE)
 
     def tell(self, ns, ip):
@@ -2848,7 +2872,11 @@ def need_packages(pi, gw):
             need.append(package)
     if "ffmpeg" in gw.packages and not pi.which("ffmpeg"):
         need.append("ffmpeg")
+    if "smartmontools" in gw.packages and not pi.which("smartctl"):
+        need.append("smartmontools")        # the disks' own health, for the dashboard's health line (19 Dec 2026)
     if need:
+        if "smartmontools" in need:
+            heading("Installing smartmontools, for the disks' own health on the dashboard")
         if "ffmpeg" in need:
             heading("Installing ffmpeg, for the videos" if gw.key == "video" else
                     "Installing ffmpeg, for the stations that don't send MP3")
@@ -2888,8 +2916,56 @@ def retire_spotify(pi):
     say("spotgate removed, with its player, its Spotify sign-in and port %s." % RETIRED_PORT)
 
 
+# program files that fail dpkg's own check (decided 19 Dec 2026: a failing SD card damaged Chromium and Python's
+# library, and the browser crashed at each start). A service whose programs are damaged is left as it is, and says
+# so; Python's own is said at the end of an update.
+PROGRAMS = {"web": ("chromium", "chromium-common", "chromium-browser", "xvfb", "xdotool"), "video": ("ffmpeg",)}
+CORE = ("python3", "python3-minimal", "libpython3*")
+VERIFY_LINE = re.compile(r"^(\S+)\s+(c\s+)?(/.*)$")
+
+
+def damaged(pi, packages):
+    """{package: [paths]}: the program files and libraries of these packages that fail dpkg --verify (settings, and
+    what lives under /etc and /var, are not counted); nothing where dpkg isn't"""
+    if IMAGE:
+        return {}
+    r = pi.run("dpkg-query", "-W", "-f=${Package}\n", *packages, check=False, out="keep", errors=False)
+    out = {}
+    for name in sorted(set((r.stdout or "").split())):
+        text = pi.run("dpkg", "--verify", name, check=False, out="keep", errors=False).stdout or ""
+        bad = []
+        for line in text.splitlines():
+            m = VERIFY_LINE.match(line.strip())
+            if not m or m.group(2) or m.group(3).startswith(("/etc/", "/var/", "/usr/share/doc/")):
+                continue
+            if m.group(1) == "missing" or "5" in m.group(1)[:9]:
+                bad.append(m.group(3))
+        if bad:
+            out[name] = bad
+    return out
+
+
+def damaged_words(found):
+    """one line about the damaged packages"""
+    return "; ".join("%s (%s%s)" % (name, ", ".join(paths[:2]), ", ..." if len(paths) > 2 else "")
+                     for name, paths in sorted(found.items()))
+
+
+def check_programs(pi, gw):
+    """Failed, with what to do, when a program this service runs is damaged"""
+    packages = PROGRAMS.get(gw.key)
+    if not packages:
+        return
+    found = damaged(pi, packages)
+    if found:
+        raise Failed("%s is left as it is: a program file it runs is damaged: %s. A failing SD card or disk can do "
+                     "that. Reinstall: sudo apt-get install --reinstall %s" % (
+                         gw.name, damaged_words(found), " ".join(sorted(found))))
+
+
 def install_gateway(pi, gw, o, src=HERE):
     retire_spotify(pi)
+    check_programs(pi, gw)
     ns, old_unit, old_script = gw.current(pi, src)
     if ns is None:
         ns = gw.parse(src, ["x", "y"] if gw.key == "mail" else [])
@@ -3265,9 +3341,21 @@ def update(pi, o, src=HERE):
     if not todo and not CLAUDE.installed(pi):
         say("No AERA gateway is installed on this computer: nothing to update.")
         return
+    core = damaged(pi, CORE)
+    if core:
+        say("A program file of Python is damaged: %s. The gateways run on it, and a failing SD card or disk can do "
+            "that: back up, then reinstall: sudo apt-get install --reinstall %s" % (
+                damaged_words(core), " ".join(sorted(core))))
+    left = []
     for g in todo:
         heading("Updating %s (%s)" % (g.key, g.name))
-        install_gateway(pi, g, settings_for(g, []), src)
+        try:
+            install_gateway(pi, g, settings_for(g, []), src)
+        except Failed as e:
+            if not str(e).startswith(g.name + " is left as it is"):
+                raise
+            say(str(e))
+            left.append(g.key)
     if CLAUDE.on_cable(pi):
         # (its bridge left as it is, on its cable: it goes on with the ClaudeST
         # before 2.3; said on the output, so a script's update shows it too)
@@ -3277,6 +3365,12 @@ def update(pi, o, src=HERE):
         heading("Updating claude (claude-st)")
         args = ["--from", o.source] if o.source else []
         CLAUDE.install(pi, settings_for(CLAUDE, args))
+    try:        # what the set-up is, kept where a backup of /var/lib finds it (no password, no key)
+        pi.write(SETTINGS_SAVED, settings_text(pi, src)[0])
+    except OSError:
+        pass
+    if left:
+        raise Failed("Not updated: %s (a program file it runs is damaged: see above); the others are." % ", ".join(left))
 
 
 def install_all(pi, o, src=HERE):
@@ -3509,6 +3603,90 @@ def auto_update(pi, o, src=HERE):
         "To stop it: sudo %s auto-update --off" % PROG)
 
 
+SETTINGS_SAVED = "/var/lib/aera-gateway/settings.txt"      # what `settings` said at the last update (decided 19 Dec 2026)
+
+
+def install_words(svc, args):
+    """a unit's arguments (the gateway's own) as the words `install` reads: what install has no word for (a port range
+    it sets itself, the gateway's own defaults) is left out, as the installer writes it again by itself"""
+    ap = argparse.ArgumentParser(add_help=False)
+    svc.options(ap)
+    known = ap._option_string_actions
+    out, i = [], 0
+    while i < len(args):
+        a = args[i]
+        if not a.startswith("-") or a == "-":
+            out.append(a)               # (a server of the mail gateway)
+            i += 1
+            continue
+        act = known.get(a.split("=", 1)[0])
+        takes = 0 if act is not None and act.nargs == 0 else 1
+        if "=" in a:
+            takes = 0
+        stop = i + 1 + takes
+        if act is not None:
+            out += args[i:stop]
+        i = stop if (act is not None or takes == 0 or (i + 1 < len(args) and not args[i + 1].startswith("-"))) \
+            else i + 1
+    return out
+
+
+def settings_commands(pi, src=HERE):
+    """[(key, [words of the install command], note)] of every service installed here, as it is set up now: from each
+    unit's ExecStart (what an update reads back), the shares in Samba's file, the ClaudeST settings file; never a
+    password or a key. note: what must be given again"""
+    out = []
+    for gw in GATEWAYS:
+        if not gw.installed(pi):
+            continue
+        _, args = exec_args(pi.read(gw.unit_file()) or "", gw.script)
+        words = ["install", gw.key] + install_words(gw, list(args or []))
+        note = ""
+        if gw.key == "ftp":
+            for name, folder in sorted(gw.media_now(pi).items()):
+                words += ["--media", "%s=%s" % (name, folder)]
+            if gw.library_shared(pi):
+                words += ["--share"]
+            tm = gw.tm_now(pi)
+            if tm:
+                words += ["--timemachine", tm[0]] + (["--timemachine-size", str(tm[1])] if tm[1] else [])
+                note = "Time Machine's password is asked again: add --timemachine-password"
+            if pi.exists(gw.LIBRARY_PASSWORD):
+                note = (note + "; " if note else "") + "the Library's password is asked again: add --library-password"
+        if gw.key == "dash" and pi.exists(DASH.PASSWORD):
+            note = "the admin pages' password is asked again: add --password"
+        out.append((gw.key, words, note))
+    if CLAUDE.installed(pi) and not CLAUDE.on_cable(pi):
+        args = CLAUDE.get_var(pi, "CLAUDE_ST_ARGS")
+        out.append(("claude", ["install", "claude"] + shlex.split(args), "the claude.ai key is set again: sudo %s "
+                                                                       "set-key" % PROG))
+    return out
+
+
+def settings_text(pi, src=HERE, check=False):
+    """what `aera-gateway settings` says: a command a service, and with check, whether each parses as the installer
+    reads it (so that a restore can be proven); (text, ok)"""
+    lines, ok = ["# AERA-Gateway %s: the install commands of this computer's set-up (decided 19 Dec 2026)" % VERSION,
+                 "# no password or key is printed; the notes say what is asked again"], True
+    for key, words, note in settings_commands(pi, src):
+        lines.append("sudo %s %s" % (PROG, " ".join(shlex.quote(w) for w in words)))
+        if note:
+            lines.append("#   " + note)
+        if check:
+            svc = next((g for g in GATEWAYS + [CLAUDE] if g.key == key), None)
+            try:
+                if key != "claude":
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        settings_for(svc, words[2:])
+            except SystemExit:
+                lines.append("#   CAN'T BE REPLAYED: the installer doesn't read these words")
+                ok = False
+    hours = auto_hours(pi)
+    if hours:
+        lines.append("sudo %s auto-update --every %d" % (PROG, hours))
+    return "\n".join(lines) + "\n", ok
+
+
 def settings_for(svc, argv):
     ap = argparse.ArgumentParser(prog="aera-gateway install " + svc.key)
     svc.options(ap)
@@ -3543,6 +3721,10 @@ def main(argv=None, pi=None):
                 raise Failed("Please run with sudo.")
             auto_update(pi, o)
             return 0
+        if cmd == "settings":
+            text, ok = settings_text(pi, check="--check" in rest)
+            sys.stdout.write(text)
+            return 0 if ok else 1
         if cmd == "busy":
             # (for update-pi.sh --if-new: 0 and what, while an Atari uses the Gateway; 1 when nothing)
             what = busy(pi)

@@ -732,3 +732,17 @@ aerapens behind its socket, and checks the claude recipe against
 ClaudeST's own `pi/install.sh`. `tests/snap.sh` sets up web with the
 browser on Ubuntu with the real Chromium snap, and takes a page and a
 live view picture through it.
+
+## Settings, and damaged program files (decided 19 Dec 2026)
+
+`aera-gateway settings` prints the `aera-gateway install ...` command of every service installed here, read from
+the units, Samba's shares and ClaudeST's settings file: no password or key is printed, and a note says which are
+asked again (`--library-password`, `--timemachine-password`, `--password`, `set-key`). With `--check` it also
+proves that the installer reads each command, so a rebuild on a new disk can be checked before it is needed. Each
+update keeps the same text in `/var/lib/aera-gateway/settings.txt`, where a backup of `/var/lib` finds it.
+
+Before an update or an install, the installer runs dpkg's own check (`dpkg --verify`, read-only, program files and
+libraries only, never settings) on Chromium, Xvfb, xdotool and ffmpeg for the services that run them. A service
+whose program file is damaged (a failing SD card or disk does that) is left as it is, with the package to
+reinstall, instead of crashing in a loop; the others are updated. A damaged Python is said at the start of an
+update.
