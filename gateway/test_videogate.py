@@ -423,7 +423,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.9, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.10, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -437,6 +437,9 @@ def main():
             known[home] = dict(known[page])
             with open(os.path.join(work, "known.json"), "w") as f:
                 json.dump(known, f)
+        import videogate as vg_steps
+        check([8 + t for t, _ in vg_steps.FINE_STEPS + vg_steps.STEPS][:4] == [2, 5, 8, 12],
+              "the quality follows the link: a stream starts at threshold 2, then 5, 8 (the format's own), 12")
         s, ct, b = g.get("/info?" + q(url=url))
         lines = dict(l.split("\t", 1) for l in b.decode("utf-8").splitlines())
         check(s == 200 and lines.get("width") == "480" and lines.get("duration") == "4" and lines.get("live") == "0",
