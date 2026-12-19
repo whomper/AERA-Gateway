@@ -375,7 +375,8 @@ class VersionTest(unittest.TestCase):
     def test_the_same_is_ok(self):
         self.stats.take("video", "videogate", "v videogate.py 1.9")
         v = self.judge("video", "videogate.py")
-        self.assertEqual((v["version"], v["state"], v["why"]), ("1.9", "ok", ""))
+        self.assertEqual((v["version"], v["told"], v["state"], v["why"]), ("1.9", "1.9", "ok", ""))
+        self.assertIsNone(self.judge("backup", "backupgate.py")["told"])     # (said nothing yet: the file's)
 
     def test_a_process_on_its_old_code_differs(self):
         self.stats.take("backup", "backupgate", "v backupgate.py 1.6")      # (the file now says 1.7)

@@ -1144,8 +1144,8 @@ assert svc["radio"]["state"] == "not installed", svc["radio"]
 for _ in range(60):
     d = json.loads(urllib.request.urlopen("http://127.0.0.1:8888/status.json", timeout=30).read())
     svc = {s["key"]: s for s in d["services"]}
-    if (svc["dav"].get("version") or {}).get("state") == "ok" and svc["dav"]["version"]["version"] == \
-            svc["dav"]["version"]["installed"]:
+    v = svc["dav"].get("version") or {}
+    if v.get("state") == "ok" and v.get("told") and v["told"] == v.get("installed"):
         break
     time.sleep(0.5)
 else:

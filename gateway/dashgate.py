@@ -703,7 +703,7 @@ def version_of(stats, key, script_name, found, now):
     with stats.lock:
         told = (stats.versions.get((key, script_name)) or (None,))[0]
     running = s.get("state") == "running"
-    out = {"version": told or installed, "installed": installed, "state": "ok", "why": ""}
+    out = {"version": told or installed, "told": told, "installed": installed, "state": "ok", "why": ""}
     if own:
         out.update(state="differs", why="runs a program of its own (outside the Gateway's folder): sudo aera-gateway update")
     elif running and told and installed and told != installed:
