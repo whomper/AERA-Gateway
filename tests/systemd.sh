@@ -537,7 +537,8 @@ PY
 smbclient //127.0.0.1/Library -N -m SMB3 -c "put /tmp/aera-minutes.docx Shared/Minutes.docx" > /dev/null || fail "a .docx through the share"
 python3 - <<'PY'
 import ftplib, time
-for _ in range(180):            # (found, then made a PDF in the background, its text indexed)
+# stored as it came: found by its words at once, no PDF made (decided 19 Dec 2026)
+for _ in range(60):
     f = ftplib.FTP()
     f.connect("127.0.0.1", 2121, timeout=60)
     f.login("library", "tea at four")
@@ -546,12 +547,34 @@ for _ in range(180):            # (found, then made a PDF in the background, its
     f.retrlines("SITE SEARCH 0 50 harbour committee", found.append)
     f.quit()
     row = next((r for r in rows if r.endswith(" Minutes.docx")), "")
-    if "AERA.kind=word;AERA.pages=1" in row and any(r.split("\t")[4] == "/Shared/Minutes.docx" for r in found):
+    if "AERA.kind=word" in row and any(r.split("\t")[4] == "/Shared/Minutes.docx" for r in found):
         break
     time.sleep(1)
 else:
-    raise SystemExit("FAIL: a Word file in the Library wasn't made a PDF and indexed in 3 minutes: %r" % row)
-print("ok: a .docx in the Library made a PDF in the background, its text found by SITE SEARCH")
+    raise SystemExit("FAIL: a Word file in the Library wasn't found by its words within a minute: %r" % row)
+assert "AERA.pages" not in row, row
+print("ok: a .docx in the Library found by SITE SEARCH as it was stored, no PDF made")
+# its PDF made when EPDF asks (PREPARE LATER: made in the background, then its pages known)
+f = ftplib.FTP()
+f.connect("127.0.0.1", 2121, timeout=60)
+f.login("library", "tea at four")
+f.sendcmd("SITE VARIANT pages=mono")
+assert f.sendcmd("SITE PREPARE LATER /Shared/Minutes.docx").startswith("200"), "prepare later"
+f.quit()
+for _ in range(180):
+    f = ftplib.FTP()
+    f.connect("127.0.0.1", 2121, timeout=60)
+    f.login("library", "tea at four")
+    rows = []
+    f.retrlines("MLSD /Shared", rows.append)
+    f.quit()
+    row = next((r for r in rows if r.endswith(" Minutes.docx")), "")
+    if "AERA.kind=word;AERA.pages=1" in row:
+        break
+    time.sleep(1)
+else:
+    raise SystemExit("FAIL: a Word file in the Library wasn't made a PDF when asked, in 3 minutes: %r" % row)
+print("ok: a .docx in the Library made a PDF when asked")
 PY
 id -nG eftpgate | grepq -w aera-word-users || fail "eftpgate isn't in aera-word-users"
 journalctl -u eftpgate --no-pager | grepq "made a Word file a PDF" || fail "no log line for the Word file"
