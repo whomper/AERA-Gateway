@@ -491,11 +491,14 @@ sudo aera-gateway install ftp --no-library
   `word/document.xml`; decided 3 Dec 2026) is a document of its own where
   aera-word is installed (`install pdf` without `--no-word`), whatever
   `--library-other` says; without it, a plain file. It is stored as it
-  came, and nothing is made from it on its own (decided 19 Dec 2026): its
-  PDF is made only when EPDF asks (PREPARE), and then that PDF's text is
-  indexed (its pages found by SITE SEARCH); one that fails is marked and
-  tried again when asked, or when it changes. MLSD gives it
-  `AERA.kind=word`, and `AERA.pages=N` once made. A
+  came, and no PDF is kept from it on its own (decided 19 Dec 2026): its
+  PDF is made only when EPDF asks (PREPARE). It is searchable all the same:
+  a .docx's words are read by the Library itself (its paragraphs, notes
+  included), and an old .doc is read once in the background by aera-word
+  (one at a time, lowest priority; the PDF it makes is thrown away); one
+  that fails is marked and tried again when asked, or when it changes.
+  MLSD gives it `AERA.kind=word`, and `AERA.pages=N` once its PDF has been
+  made (a .docx's words are on page 1 until then). A
   RETR without a variant sends it as it is; with one, PREPARE takes its PDF
   from the cache (`.aera/variants/ID-VER-word.pdf`, gone with its variants
   when it changes) or has it made at once, with 112 lines meanwhile; aerapdf

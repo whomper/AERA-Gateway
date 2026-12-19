@@ -6,7 +6,9 @@ files are Word documents, and the conversion through aera-word's socket,
 one at a time, a document someone waits for before the Library's
 background work."""
 
+import html
 import os
+import re
 import socket
 import threading
 import time
@@ -48,6 +50,36 @@ def is_word(path, name=None):
             return "word/document.xml" in z.namelist()
     except (zipfile.BadZipFile, OSError):
         return False
+
+
+TEXT_MOST = 4 << 20             # the text read from one document (bytes of XML: 50 MB unpacked at most)
+_PARA = re.compile(r"</w:p>|<w:br\b[^>]*/>|<w:cr\b[^>]*/>")
+_TAB = re.compile(r"<w:tab\b[^>]*/>")
+_TAG = re.compile(r"<[^>]*>")
+
+
+def docx_text(path):
+    """the words of a .docx as they stand (word/document.xml and its notes),
+    paragraphs on their own lines, read here without LibreOffice (decided 19
+    Dec 2026: a Word file is searchable as it was stored, its PDF made only
+    when EPDF asks); None when it isn't one that can be read"""
+    out = []
+    try:
+        with zipfile.ZipFile(path) as z:
+            for name in ("word/document.xml", "word/footnotes.xml", "word/endnotes.xml"):
+                try:
+                    info = z.getinfo(name)
+                except KeyError:
+                    continue
+                if info.file_size > (50 << 20):
+                    continue
+                xml = z.read(name)[:TEXT_MOST].decode("utf-8", "replace")
+                xml = _PARA.sub("\n", _TAB.sub("\t", xml))
+                out.append(html.unescape(_TAG.sub("", xml)))
+    except (zipfile.BadZipFile, OSError, RuntimeError, NotImplementedError, ValueError):
+        return None
+    text = "\n".join(out).strip()
+    return text or None
 
 
 def word_file(path):
