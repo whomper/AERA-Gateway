@@ -55,6 +55,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import aeragate  # noqa: E402
 import dashadmin  # noqa: E402
+import storage  # noqa: E402
 
 aeragate.DASH_SOCKET = ""           # (its own visitors aren't the Ataris')
 
@@ -94,6 +95,7 @@ class Config:
     container_file = "/run/systemd/container"
     units = "/etc/systemd/system"
     smb_conf = "/etc/samba/smb.conf"
+    storage = False                     # the Storage section: measured only in the running dashboard (main)
     net_runs = "/var/lib/netgate/runs.jsonl"     # netgate's NETTEST runs (16 Dec 2026)
     models = "/opt/translategate/models"
     opt = HERE
@@ -526,6 +528,18 @@ def from_systemd(run=subprocess.run):
             mono = v.get("ActiveEnterTimestampMonotonic", "0")
             if out[key]["state"] == "running" and mono.isdigit() and int(mono) and boot:
                 out[key]["since"] = boot + int(mono) / 1e6
+    if "web" in out and os.path.exists(os.path.join(Config.units, "webgate-browser.service")):
+        # the Gateway's browser (a system unit; a snap's is webgate's own user's): failed after its start limit
+        # (5 starts in 5 minutes) or restarting is a fault the card says (19 Dec 2026)
+        try:
+            r = run(["systemctl", "show", "-p", "ActiveState", "-p", "SubState", "-p", "NRestarts",
+                     "webgate-browser.service"], capture_output=True, text=True, timeout=10)
+            v = dict(ln.split("=", 1) for ln in r.stdout.splitlines() if "=" in ln)
+            n = v.get("NRestarts", "0")
+            out["web"]["browser"] = {"state": v.get("ActiveState", ""), "sub": v.get("SubState", ""),
+                                     "restarts": int(n) if n.isdigit() else 0}
+        except (OSError, subprocess.SubprocessError):
+            pass
     return out
 
 
@@ -564,6 +578,37 @@ def timemachine():
         return None
     g = re.search(r"^   fruit:time machine max size = (\d+)G$", conf[m.end():], re.M)
     return m.group(1), int(g.group(1)) if g else None
+
+
+def media_shares():
+    """{name: folder} of the media folders shared by Samba"""
+    try:
+        with open(Config.smb_conf) as f:
+            conf = f.read()
+    except OSError:
+        return {}
+    return dict(re.findall(r"^\[([^\]\n]+)\]\n   comment = AERA media\n   path = ([^\n]+)$", conf, re.M))
+
+
+METER = storage.Meter()
+
+
+def storage_of(found):
+    """the Storage section's figures: the disks, the warning, each service's folder and size; None when not
+    wanted (Config.storage) or nothing to show"""
+    if not Config.storage:
+        return None
+    rows = storage.plan(found, (timemachine() if "ftp" in found else None, media_shares() if "ftp" in found else {}))
+    if not rows:
+        return None
+    METER.look(rows)
+    answered, at, busy = METER.answer(rows)
+    ds = storage.disks(["/"] + [p for r in rows for p in r["paths"]])
+    reserve = storage.arg((found.get("backup") or {}).get("args"), "--reserve", "1024") if "backup" in found else None
+    return {"disks": ds, "level": storage.level(storage.worst(ds)), "banner": storage.banner(ds, reserve),
+            "rows": [{"label": r["label"], "paths": r["paths"], "note": r["note"], "bytes": n, "grows": r["grows"]}
+                     for r, n in answered],
+            "measured": at, "measuring": busy}
 
 
 def settings(found):
@@ -741,6 +786,8 @@ def status(stats, host_header="", found=None, started=None, peers=None):
         services[-1]["rate"] = stats.rate_of(key)
         services[-1]["flow"] = FLOW.of(key)
         services[-1]["version"] = version_of(stats, key, script, found, time.time())
+        if s.get("browser"):
+            services[-1]["browser"] = s["browser"]
     with stats.lock:
         ataris = sorted(({"ip": ip, "count": c["count"], "refused": c["refused"],
                           "services": sorted(c["services"]), "last": c["last"], "live": ip in live_ips}
@@ -761,6 +808,7 @@ def status(stats, host_header="", found=None, started=None, peers=None):
         "settings": settings(found),
         "computer": computer(),
         "network": network(stats),
+        "storage": storage_of(found),
     }
 
 
@@ -887,6 +935,18 @@ def flow(s):
     return '<span class="flow mono">%s</span>' % " ".join(parts) if parts else ""
 
 
+def browser_tag(b):
+    """the Gateway's browser, when it is a fault: failed (gave up after repeated crashes) or restarting"""
+    if not b:
+        return ""
+    if b.get("state") == "failed":
+        return '<span class="tag bad" title="webgate-browser gave up after repeated crashes: sudo journalctl -u ' \
+               'webgate-browser">browser failed: it keeps crashing</span>'
+    if b.get("state") == "activating" and b.get("sub") == "auto-restart":
+        return '<span class="tag bad">browser restarting, %d times</span>' % b.get("restarts", 0)
+    return ""
+
+
 def vtag(v):
     """a service's version beside its name: red, with the reason on hover, when it differs"""
     if not v or not v.get("version"):
@@ -910,14 +970,14 @@ def part_services(d):
             '<button type="button" class="svc%s" data-key="%s" aria-pressed="false">'
             '<span class="row"><span><span class="name">%s</span>%s<span class="small muted">%s</span></span>'
             '<span class="chip %s"%s>%s</span></span>'
-            '<span class="tags"><span class="tag mono">%s</span><span class="tag muted">%s</span></span>%s'
+            '<span class="tags"><span class="tag mono">%s</span><span class="tag muted">%s</span>%s</span>%s'
             '<span class="nums"><span class="num"><b>%s</b><span class="small muted">today</span></span>'
             '<span class="num"><b>%s</b><span class="small muted">this run</span></span>'
             '<span class="spark">%s</span></span>'
             '<span class="lastline">%s</span></button>' % (
                 " absent" if s["state"] == "not installed" else "", esc(s["key"]), esc(s["key"]), vtag(s.get("version")),
                 esc(s["apps"]),
-                cls, title, esc(word), esc(" · ".join(str(p) for p in s["ports"])), esc(s["speaks"]), flow(s),
+                cls, title, esc(word), esc(" · ".join(str(p) for p in s["ports"])), esc(s["speaks"]), browser_tag(s.get("browser")), flow(s),
                 num(s["today"]), num(s["total"]), spark(s.get("trend") or [0] * 8), esc(last_line(s, now))))
     return '<div class="grid" id="services">%s</div>' % "".join(out)
 
@@ -1169,6 +1229,36 @@ def part_meters(d):
     return '<div id="meters" class="list">%s</div>' % "".join(out)
 
 
+def part_storage(d):
+    """the Storage section (19 Dec 2026): the disk's free space with a warning from 85% (red from 95%), and
+    each service's folders, size, and whether it cleans itself"""
+    st = d.get("storage")
+    if not st:
+        return '<section id="storage" hidden></section>'
+    out = ['<h2 id="st-h">Storage</h2>']
+    if st["banner"]:
+        out.append('<div class="warnbar %s" role="status">%s</div>' % (st["level"], esc(st["banner"])))
+    for dk in st["disks"]:
+        out.append('<div class="meter-top"><span class="muted">%s</span><b>%s free of %s</b></div>%s' % (
+            esc("This disk" if len(st["disks"]) == 1 else dk["path"]), esc(size(dk["free"])), esc(size(dk["total"])),
+            bar(dk["pct"])))
+    total = max((dk["total"] for dk in st["disks"]), default=0)
+    rows = []
+    for r in st["rows"]:
+        n = r["bytes"]
+        hot = n is not None and total and n * 4 > total
+        rows.append('<tr><td><b>%s</b></td><td class="mono small">%s</td><td class="num2%s">%s</td>'
+                    '<td class="small muted">%s</td></tr>' % (
+                        esc(r["label"]), esc(", ".join(r["paths"])), " hotn" if hot else "",
+                        esc(size(n)) if n is not None else "\u2026", esc(r["note"])))
+    out.append('<table class="stor"><thead><tr><th>Service</th><th>Where</th><th>Uses</th>'
+               '<th>Cleans itself?</th></tr></thead><tbody>%s</tbody></table>' % "".join(rows))
+    when_ = ("measured %s (about every hour while this page is open)" % esc(when(st["measured"], d["gateway"]["now"]))
+             if st["measured"] else "measuring\u2026 a large folder takes a while")
+    out.append('<div class="small muted">%s</div>' % when_)
+    return '<section id="storage" class="card pad" aria-labelledby="st-h">%s</section>' % "".join(out)
+
+
 def part_admin(d):
     """Configure: the admin pages, in a window of their own; how to turn
     them on, when they aren't (decided 28 Nov 2026)"""
@@ -1209,7 +1299,7 @@ def page(d):
         "accent": ACCENT, "admin": part_admin(d), "overall": part_overall(d), "updated": esc("updated " + when(d["gateway"]["now"])),
         "tiles": part_tiles(d), "services": part_services(d), "events": part_events(d),
         "ataris": part_ataris(d), "settings": part_settings(d), "meters": part_meters(d),
-        "network": part_network(d)}
+        "network": part_network(d), "storage": part_storage(d)}
 
 
 PAGE = """<!doctype html>
@@ -1254,6 +1344,7 @@ PAGE = """<!doctype html>
     %(services)s
   </section>
   <section class="card pad" aria-labelledby="net-h"><h2 id="net-h">Network</h2>%(network)s</section>
+  %(storage)s
   <section class="card table-card" aria-labelledby="act-h">
     <div class="table-head">
       <h2 id="act-h">Recent activity <span class="muted normal" id="filter-word">&middot; every service</span></h2>
@@ -1341,7 +1432,7 @@ border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px
 font-weight:600;white-space:nowrap}
 .chip::before{width:7px;height:7px}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
-.ver{font-size:13px;font-weight:700;color:var(--muted);margin:0 8px 0 2px;font-variant-numeric:tabular-nums}.ver.bad{color:var(--bad)}.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
+.ver{font-size:13px;font-weight:700;color:var(--muted);margin:0 8px 0 2px;font-variant-numeric:tabular-nums}.ver.bad{color:var(--bad)}.warnbar{background:var(--warnbg);border:1px solid var(--warn);color:var(--warn);padding:10px 14px;border-radius:10px;font-weight:600;margin:8px 0 12px}.warnbar.bad{background:var(--badbg);border-color:var(--bad);color:var(--bad)}.stor{width:100%;border-collapse:collapse;font-size:14px;margin:14px 0 8px}.stor th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid var(--line)}.stor td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.num2{font-weight:700;white-space:nowrap}.hotn{color:var(--bad)}.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
 .tag.muted{color:var(--muted)}
 .nums{display:flex;gap:20px;width:100%;align-items:flex-end}
 .flow{display:flex;gap:18px;align-items:baseline;font-size:20px;font-weight:700}
@@ -1399,7 +1490,7 @@ JS = r"""
   // puts the new parts in place (never as markup: DOMParser, then nodes),
   // picks out one service's activity, and keeps the light or dark look
   var pick = null, root = document.documentElement;
-  var PARTS = ["overall", "updated", "tiles", "services", "network", "events", "ataris", "settings", "meters"];
+  var PARTS = ["overall", "updated", "tiles", "services", "network", "storage", "events", "ataris", "settings", "meters"];
   root.className += " js";
   function $(id) { return document.getElementById(id); }
 
@@ -2066,6 +2157,7 @@ def main(argv=None):
                 pass
             time.sleep(FLOW_EVERY)
     threading.Thread(target=flows, daemon=True).start()
+    Config.storage = True
     try:
         start_admin(stats)
     except (OSError, ssl.SSLError) as e:

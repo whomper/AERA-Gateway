@@ -948,6 +948,22 @@ class DavFtpTest(Base):
         self.assertEqual(self.execstart("webgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/webgate.py "
                                                     "--port 8280 --allow 192.168.1.60 --allow-local -v")
 
+    def test_the_log_is_capped(self):
+        """a Pi's disk filled (19 Dec 2026): journald capped by a drop-in of ours, told once, gone with the last gateway"""
+        self.assertEqual(self.run_ag("install", "web"), 0, self.err)
+        conf = self.pi.read(ag.JOURNAL_DROPIN)
+        for want in ("SystemMaxUse=200M", "RuntimeMaxUse=50M", "MaxRetentionSec=1month"):
+            self.assertIn(want, conf)
+        told = [c for c in self.pi.cmds if c == ("systemctl", "restart", "systemd-journald")]
+        self.assertEqual(len(told), 1)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertEqual(len([c for c in self.pi.cmds if c == ("systemctl", "restart", "systemd-journald")]), 1)
+        self.assertEqual(self.run_ag("install", "dav"), 0, self.err)
+        self.assertEqual(self.run_ag("remove", "web"), 0, self.err)
+        self.assertIsNotNone(self.pi.read(ag.JOURNAL_DROPIN))               # (dav is still here)
+        self.assertEqual(self.run_ag("remove", "dav"), 0, self.err)
+        self.assertIsNone(self.pi.read(ag.JOURNAL_DROPIN))
+
     def test_web_browser(self):
         self.pi.write("/proc/meminfo", "MemTotal:        3884136 kB\nMemFree: 1 kB\n")
         self.assertEqual(self.run_ag("install", "web", "--browser"), 0, self.err)

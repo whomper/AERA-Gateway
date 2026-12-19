@@ -1306,6 +1306,30 @@ class LibraryTest(unittest.TestCase):
     def trash(self, f):
         return [r.split("\t") for r in self.lines(f, "SITE TRASH LIST 0 50")[0]]
 
+    def test_the_trash_is_emptied_after_90_days(self):
+        """what nobody emptied would fill a Pi's disk (19 Dec 2026): items older than 90 days go for good,
+        younger ones and the restore of those stay"""
+        f = self.ftp()
+        f.delete("/Letter.pdf")
+        self.store(f, "/Manuals/Profibuch.pdf", pdf("ein neues Buch"), 1)       # (a replaced master, too)
+        rows = self.trash(f)
+        self.assertEqual(len(rows), 2)
+        base = os.path.join(self.root, ".aera", "trash")
+        old = [r[0] for r in rows if r[6] == "/Letter.pdf"][0]
+        young = [r[0] for r in rows if r[6] == "/Manuals/Profibuch.pdf"][0]
+        with self.lib.lock:                                          # (the Letter went in 100 days ago)
+            self.lib.db.execute("UPDATE trash SET at = ? WHERE file = ?", (time.time() - 100 * 86400, old))
+            self.lib.db.commit()
+        self.assertEqual(self.lib.trash_expire(), 1)
+        self.assertFalse(os.path.exists(os.path.join(base, old)))
+        self.assertTrue(os.path.exists(os.path.join(base, young)))
+        self.assertEqual([r[0] for r in self.trash(f)], [young])
+        self.assertEqual(self.lib.trash_expire(), 0)
+        self.assertEqual(self.lib.db.execute("SELECT count(*) FROM trash WHERE file = ?", (old,)).fetchone()[0], 0)
+        # a day 91 ahead takes the other too, and a folder with it
+        self.assertEqual(self.lib.trash_expire(now=time.time() + 91 * 86400), 1)
+        self.assertEqual(self.trash(f), [])
+
     def test_trash_list_restore_empty(self):
         f = self.ftp()
         letter = self.lib.doc("/Letter.pdf")

@@ -525,7 +525,8 @@ sudo aera-gateway install ftp --no-library
   id, version, when, pages, size and the path it had); `SITE TRASH
   RESTORE NAME` puts one back as a new version of its id (`226 restored
   ID VER PATH`; "NAME 2" when its name is another's, at the top when its
-  folder is gone); `SITE TRASH EMPTY` removes it all for good; and
+  folder is gone); `SITE TRASH EMPTY` removes it all for good, and what has been there over 90
+  days goes by itself, looked at once a day (decided 19 Dec 2026); and
   `RETR /.aera/trash/NAME` sends one as it is. Each list sends 50 lines a
   request at most.
 - **Log (7.3):** who logged in and what was done (stored, prepared,
@@ -1524,7 +1525,14 @@ never says (it has not restarted since its update). The Version tile names the s
 19 Dec 2026). A card whose service is moving data shows its speed now, KB/s
 with an arrow each way, ↓ to the Atari and ↑ from it (decided 16 Dec 2026):
 from the Pi's own counts, every two seconds while the page is open, so
-nothing more goes over the network or to the Atari. Each TCP connection to
+nothing more goes over the network or to the Atari. Below the Network section is **Storage**
+(decided 19 Dec 2026, after a Pi's disk filled): the disk's free space with a warning from 85% full (red from
+95%), then each service's folders, what they use and whether it cleans itself (the backup store keeps every old
+version and stops at its `--reserve`; the Library's cache is capped at 1 GB and its trash is emptied after 90
+days; the browser's cache is capped and swept at every start; journald is capped at 200 MB by the Gateway).
+Measured with `du` at the lowest CPU and disk priority, one folder at a time, at most once an hour and only
+while the page is looked at; sizes and paths only. A browser that failed (5 crashes in 5 minutes) or is restarting
+says so on the web card. Each TCP connection to
 the service's port is counted by the kernel (`ss`); video's and net's UDP
 by systemd (`IPAccounting=yes` in their units). It follows the computer's light or dark look, and loads nothing
 from the internet. The page comes filled in, so it reads the same with a

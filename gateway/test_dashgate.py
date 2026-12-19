@@ -635,7 +635,7 @@ class PageTest(unittest.TestCase):
         status, r, body = self.get("/status.json")
         self.assertEqual(status, 200)
         d = json.loads(body)
-        self.assertEqual(sorted(d), ["ataris", "computer", "events", "gateway", "network", "services", "settings"])
+        self.assertEqual(sorted(d), ["ataris", "computer", "events", "gateway", "network", "services", "settings", "storage"])
         self.assertEqual([s["key"] for s in d["services"]],
                          ["mail", "dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "net",
                       "claude"])

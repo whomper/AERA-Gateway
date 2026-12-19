@@ -185,6 +185,7 @@ done
 [ ! -e /etc/systemd/system/webgate-care.timer ] || fail "remove web left the nightly sweep's timer"
 rm /usr/local/bin/chromium
 ok "web --browser"
+[ -f /etc/systemd/journald.conf.d/aera-gateway.conf ] || fail "the log's cap isn't there"
 
 echo "== web: pictures as the Atari's pens, by aerapens behind its socket"
 "$GW/aera-gateway" install web --allow-local
@@ -1154,6 +1155,8 @@ for _ in range(60):
     time.sleep(0.5)
 else:
     raise SystemExit("FAIL: ecalgate's version isn't told by its process: %r %r" % (svc["dav"], d["gateway"]))
+st = d.get("storage")                  # the Storage section (decided 19 Dec 2026): disks, and a row for the logs
+assert st and st["disks"] and any(r["label"] == "logs" for r in st["rows"]), st
 assert d["gateway"]["where"] == "systemd" and d["gateway"]["version"], d["gateway"]
 assert d["ataris"] and d["ataris"][0]["ip"] == "127.0.0.1", d["ataris"]
 page = urllib.request.urlopen("http://127.0.0.1:8888/", timeout=30)

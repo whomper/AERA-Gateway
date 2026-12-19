@@ -59,7 +59,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "2.6"                          # AERA-Gateway's release: the Release workflow tags it vX.Y
+VERSION = "2.7"                          # AERA-Gateway's release: the Release workflow tags it vX.Y
 HERE = os.path.dirname(os.path.realpath(__file__))
 PROG = sys.argv[0] if sys.argv[0].endswith("aera-gateway") else "aera-gateway"   # as typed, for advice
 OPT = "/opt/aera-gateway"                   # the gateways' code on the Pi
@@ -68,7 +68,7 @@ OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
          "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py",
-         "backupgate.py", "netgate.py", "netbench.py", "webgatecare.py")
+         "backupgate.py", "netgate.py", "netbench.py", "webgatecare.py", "storage.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 # the Docker image (docker/Dockerfile) is made by this installer's own
@@ -2795,6 +2795,21 @@ BACKUP_SVC = Backup()
 GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, Net(), DASH]
 
 
+JOURNAL_DROPIN = "/etc/systemd/journald.conf.d/aera-gateway.conf"
+JOURNAL_CONF = ("# AERA-Gateway (decided 19 Dec 2026: a Pi's disk filled): the log kept small. Remove with "
+                "aera-gateway remove of the last gateway.\n[Journal]\nSystemMaxUse=200M\nRuntimeMaxUse=50M\n"
+                "MaxRetentionSec=1month\n")
+
+
+def journal_cap(pi):
+    """the system's log capped (200 MB on disk, a month), when it isn't already; journald told to read it"""
+    if pi.read(JOURNAL_DROPIN) == JOURNAL_CONF:
+        return
+    pi.makedirs(os.path.dirname(JOURNAL_DROPIN))
+    pi.write(JOURNAL_DROPIN, JOURNAL_CONF)
+    pi.run("systemctl", "restart", "systemd-journald", check=False, out="hide", errors=False)
+
+
 def put_files(pi, src):
     """This copy's gateways to OPT, the old ones kept aside: returns
     (undo, done)."""
@@ -2889,6 +2904,7 @@ def install_gateway(pi, gw, o, src=HERE):
         pi.run("useradd", "--system", "--no-create-home", *(["--home-dir", gw.home] if gw.home else []),
                "--shell", "/usr/sbin/nologin", gw.name)
     undo, done = put_files(pi, src)
+    journal_cap(pi)
     pi.write(gw.unit_file(), gw.unit(ns, carried(old_unit)))
     pi.run("systemctl", "daemon-reload")
     pi.run("systemctl", "enable", gw.name + ".service", out="hide")
@@ -2931,6 +2947,9 @@ def remove_gateway(pi, gw):
     gw.after_remove(pi)
     if not any(g.installed(pi) for g in GATEWAYS):
         pi.rmtree(OPT)
+        if pi.exists(JOURNAL_DROPIN):
+            pi.remove(JOURNAL_DROPIN)
+            pi.run("systemctl", "restart", "systemd-journald", check=False, out="hide", errors=False)
     say(gw.removed)
 
 
