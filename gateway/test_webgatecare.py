@@ -38,8 +38,15 @@ class SweepTest(unittest.TestCase):
         put(self.profile, "Default/IndexedDB/site/1", 7000)
         put(self.home, "Downloads/big.iso", 20000)
         put(self.home, ".cache/fontconfig/a", 300)
+        # a crash loop's leavings: a metrics file a start under the profile, the crash reports under HOME/.config
+        for i in range(3):
+            put(self.profile, "BrowserMetrics/BrowserMetrics-%d.pma" % i, 4 << 20)
+        put(self.home, ".config/chromium/Crash Reports/pending/x.dmp", 1 << 20)
+        put(self.home, ".config/systemd/user/webgate-browser.service", 100)        # (the snap's unit: stays)
         rebuilt, storage, left = wc.sweep(self.profile, self.home)
-        self.assertEqual(rebuilt, 5000 + 3000 + 4000 + 9000 + 2000 + 20000 + 300)
+        self.assertEqual(rebuilt, 5000 + 3000 + 4000 + 9000 + 2000 + 20000 + 300 + (12 << 20) + (1 << 20))
+        self.assertFalse(os.path.exists(os.path.join(self.home, ".config/chromium/Crash Reports")))
+        self.assertTrue(os.path.exists(os.path.join(self.home, ".config/systemd/user/webgate-browser.service")))
         self.assertEqual(storage, 0)                               # (under the cap: a site's storage stays)
         for p in ("Default/Cache", "Default/Code Cache", "Default/Service Worker/CacheStorage", "Crashpad/reports",
                   "BrowserMetrics-1.pma"):
@@ -89,10 +96,13 @@ class DailyTest(unittest.TestCase):
         runs = []
         wc.connected = lambda port: False
         self.assertTrue(wc.daily(8280, "webgate-browser", run=lambda cmd, check: runs.append(cmd)))
-        self.assertEqual(runs, [["systemctl", "restart", "webgate-browser.service"]])
+        # (one that gave up after its start limit is reset first, and tried again)
+        self.assertEqual(runs, [["systemctl", "reset-failed", "webgate-browser.service"],
+                                ["systemctl", "restart", "webgate-browser.service"]])
         runs.clear()
         wc.daily(8280, "webgate-browser", "webgate", run=lambda cmd, check: runs.append(cmd))
-        self.assertEqual(runs, [["systemctl", "--user", "-M", "webgate@", "restart", "webgate-browser.service"]])
+        self.assertEqual(runs, [["systemctl", "--user", "-M", "webgate@", "reset-failed", "webgate-browser.service"],
+                                ["systemctl", "--user", "-M", "webgate@", "restart", "webgate-browser.service"]])
 
     def test_left_for_tomorrow_when_one_is_connected(self):
         runs = []

@@ -970,6 +970,9 @@ class DavFtpTest(Base):
                      "ExecStartPre=-/usr/bin/python3 /opt/aera-gateway/webgatecare.py sweep "
                      "--profile /var/lib/webgate/browser --home /var/lib/webgate"):
             self.assertIn(want, browser)
+        # a crash loop gives up (5 starts in 5 minutes) instead of filling the disk with a dump a start
+        for u in (browser, screen):
+            self.assertIn("StartLimitIntervalSec=300\nStartLimitBurst=5\n", u)
         self.assertTrue(self.pi.exists("/opt/aera-gateway/webgatecare.py"))
         care, timer = self.unit("webgate-care"), self.pi.read(ag.unit_path("webgate-care").replace(".service", ".timer"))
         self.assertIn("ExecStart=/usr/bin/python3 /opt/aera-gateway/webgatecare.py daily --port 8280 "
@@ -1024,6 +1027,7 @@ class DavFtpTest(Base):
         self.assertNotIn("User=", browser)
         self.assertTrue(self.pi.exists(common + "/webgate-ext/manifest.json"))
         self.assertIn("--disk-cache-size=268435456", browser)
+        self.assertIn("StartLimitIntervalSec=300\nStartLimitBurst=5\n", browser)
         self.assertIn("ExecStartPre=-/usr/bin/python3 /opt/aera-gateway/webgatecare.py sweep --profile "
                       "%s/browser --home /var/lib/webgate" % common, browser)
         self.assertIn("webgatecare.py daily --port 8280 --unit webgate-browser --user webgate\n",
