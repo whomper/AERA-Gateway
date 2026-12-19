@@ -1452,11 +1452,16 @@ class Web(Gateway):
                 "--window-position=0,0", "--window-size=1024,768", "about:blank"]
         sweep = "ExecStartPre=-/usr/bin/python3 %s/webgatecare.py sweep --profile %s --home %s" % (
             OPT, unit_word(self.profile(pi)), self.home)
+        # a fault gives up and says so (5 starts in 5 minutes), not a loop that fills the disk with a crash
+        # dump and a metrics file a start (2,104 restarts in a night, decided 19 Dec 2026); webgate-care tries
+        # again each night
+        limit = ["StartLimitIntervalSec=300", "StartLimitBurst=5"]
         common = ["User=" + self.name, "Restart=always", "RestartSec=5",
                   "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes"]
         screen = "\n".join([
             "[Unit]", "Description=webgate's screen for the Gateway's browser (EWeb's snapshots and live view)",
-            "After=%s.service" % self.name, "JoinsNamespaceOf=%s.service" % self.name, "",
+            "After=%s.service" % self.name, "JoinsNamespaceOf=%s.service" % self.name] + limit + [
+            "",
             "[Service]",
             # tall enough for live view's window: EWeb's page width, three of its screens (webgate-ext sizes it)
             "ExecStart=%s %s -screen 0 1280x3072x24 -nolisten tcp" % (pi.which("Xvfb") or "/usr/bin/Xvfb",
@@ -1470,14 +1475,14 @@ class Web(Gateway):
             # confinement is its sandbox, and the screen is reached by its
             # abstract socket
             return screen, "\n".join([
-                "[Unit]", "Description=The Gateway's browser for EWeb (Ubuntu's Chromium snap, out through webgate only)",
-                "", "[Service]", "Environment=DISPLAY=" + self.DISPLAY, wait,
+                "[Unit]", "Description=The Gateway's browser for EWeb (Ubuntu's Chromium snap, out through webgate only)"]
+                + limit + ["", "[Service]", "Environment=DISPLAY=" + self.DISPLAY, wait,
                 "ExecStart=" + " ".join(unit_word(w) for w in args), "Restart=always", "RestartSec=5",
                 "", "[Install]", "WantedBy=default.target", ""])
         browser = "\n".join([
             "[Unit]", "Description=The Gateway's browser for EWeb (Chromium, out through webgate only)",
             "Requires=%s.service" % self.SCREEN, "After=%s.service %s.service" % (self.SCREEN, self.name),
-            "JoinsNamespaceOf=%s.service" % self.name, "",
+            "JoinsNamespaceOf=%s.service" % self.name] + limit + ["",
             "[Service]",
             "Environment=DISPLAY=" + self.DISPLAY, "Environment=HOME=/var/lib/webgate", "StateDirectory=webgate",
             wait,               # (the screen may take a moment)

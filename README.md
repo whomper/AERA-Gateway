@@ -392,7 +392,9 @@ and a timer restarts the browser at about 04:30 each night (not while an
 Atari is connected). The sweep removes what the browser rebuilds (caches,
 downloads, crash dumps) and, if the profile is still over 1 GB, the sites'
 own storage (Service Worker, IndexedDB, File System); the cookies and
-sign-ins stay. The log says how much went, never a name.
+sign-ins stay. The log says how much went, never a name. A browser that keeps crashing
+gives up after 5 starts in 5 minutes (a crash loop once left a dump and a metrics file a start, 25 GB
+in a night) and is tried again by the nightly timer.
 
 On Ubuntu (Lubuntu and the like, a laptop as the gateway), Chromium is
 a snap, which snapd starts only from its user's own systemd: there the

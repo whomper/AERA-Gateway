@@ -42,7 +42,8 @@ REBUILT = (
 # a site's own storage: removed only past the cap (a sign-in may live in it)
 SITE_STORAGE = ("Default/Service Worker", "Default/IndexedDB", "Default/File System", "Default/databases")
 # in the browser's home, rebuilt or not wanted at all
-HOME_REMOVED = ("Downloads", ".cache")
+HOME_REMOVED = ("Downloads", ".cache", ".config/chromium/Crash Reports", ".config/chromium/Crashpad",
+                ".config/chromium/BrowserMetrics")
 
 
 def size_of(path):
@@ -128,8 +129,9 @@ def daily(port, unit, user=None, run=subprocess.run):
     if connected(port):
         print("webgatecare: an Atari is connected: the browser is left for tomorrow")
         return False
-    cmd = ["systemctl"] + (["--user", "-M", user + "@"] if user else []) + ["restart", unit + ".service"]
-    run(cmd, check=False)
+    ctl = ["systemctl"] + (["--user", "-M", user + "@"] if user else [])
+    run(ctl + ["reset-failed", unit + ".service"], check=False)      # (one that gave up is tried again tonight)
+    run(ctl + ["restart", unit + ".service"], check=False)
     print("webgatecare: the browser restarted")
     return True
 
