@@ -447,14 +447,52 @@ class AnnounceTest(unittest.TestCase):
         real = sys.modules["__main__"]
         sys.modules["__main__"] = Main
         try:
-            aeragate.announce_version()
+            self.assertTrue(aeragate.announce_version())
             Main.VERSION = "x y"                    # (not a version)
-            aeragate.announce_version()
+            self.assertFalse(aeragate.announce_version())
             Main.VERSION, Main.__file__ = "2.5", "/usr/local/bin/aera-gateway"      # (not a program of ours)
-            aeragate.announce_version()
+            self.assertFalse(aeragate.announce_version())
         finally:
             sys.modules["__main__"] = real
         self.assertEqual(sent, ["v videogate.py 1.9"])
+
+    def test_the_first_report_comes_at_once_and_a_failed_send_is_swallowed(self):
+        """not after a minute: as soon as the program has its VERSION; and nothing a send does stops the loop"""
+        sent, calls = [], []
+        old = aeragate.tell_dash
+        self.addCleanup(setattr, aeragate, "tell_dash", old)
+
+        def tell(line):
+            calls.append(line)
+            if len(calls) == 1:
+                raise OSError("no socket")             # (the first send fails: swallowed by the loop)
+            sent.append(line)
+        aeragate.tell_dash = tell
+
+        class Main:
+            __file__ = "/opt/aera-gateway/ecalgate.py"
+        real = sys.modules["__main__"]
+        sys.modules["__main__"] = Main
+        slept = []
+        real_sleep = aeragate.time.sleep
+
+        def sleep(n):
+            slept.append(n)
+            if n == aeragate.ANNOUNCE_EVERY:
+                raise SystemExit                        # (the minute's wait reached: the test ends the loop)
+            if len(slept) == 2:
+                Main.VERSION = "1.1"                    # (set a moment after the import)
+            real_sleep(0)
+        aeragate.time.sleep = sleep
+        try:
+            with self.assertRaises(SystemExit):
+                aeragate._announce_loop()
+        finally:
+            aeragate.time.sleep = real_sleep
+            sys.modules["__main__"] = real
+        self.assertEqual(sent, ["v ecalgate.py 1.1"])
+        self.assertEqual(slept[-1], aeragate.ANNOUNCE_EVERY)
+        self.assertLess(sum(slept[:-1]), 2)             # (well under the minute)
 
 
 class NetworkTest(unittest.TestCase):
