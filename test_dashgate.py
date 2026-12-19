@@ -341,6 +341,121 @@ class FlowTest(unittest.TestCase):
         self.assertNotIn("KB/s<", html)                         # (no unit written: the arrows say it)
 
 
+class VersionTest(unittest.TestCase):
+    """each service's version (19 Dec 2026): what its running process tells, against what is installed"""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.old = dashgate.Config.opt
+        dashgate.Config.opt = self.dir
+        self.addCleanup(setattr, dashgate.Config, "opt", self.old)
+        for name, v in (("videogate.py", "1.9"), ("backupgate.py", "1.7"), ("webgate.py", "1.0")):
+            with open(os.path.join(self.dir, name), "w") as f:
+                f.write('# x\nVERSION = "%s"                # y\n' % v)
+        self.clock = [1000.0]
+        self.stats = dashgate.Stats(now=lambda: self.clock[0])
+
+    def found(self, **since):
+        f = {}
+        for key, script in (("video", "videogate.py"), ("backup", "backupgate.py"), ("web", "webgate.py")):
+            f[key] = {"state": "running", "since": since.get(key, 900.0), "args": [],
+                      "script": "%s/%s" % (self.dir, script)}
+        return f
+
+    def judge(self, key, script, now=1000.0, found=None):
+        return dashgate.version_of(self.stats, key, script, found or self.found(), now)
+
+    def test_a_process_tells_its_version(self):
+        self.stats.take("video", "videogate", "v videogate.py 1.9")
+        self.stats.take("video", "videogate", "v ../../etc 1.9")            # (not a program's name)
+        self.stats.take("video", "videogate", "v videogate.py 1.9;x")       # (not a version)
+        self.assertEqual(self.stats.versions, {("video", "videogate.py"): ("1.9", 1000.0)})
+
+    def test_the_same_is_ok(self):
+        self.stats.take("video", "videogate", "v videogate.py 1.9")
+        v = self.judge("video", "videogate.py")
+        self.assertEqual((v["version"], v["state"], v["why"]), ("1.9", "ok", ""))
+
+    def test_a_process_on_its_old_code_differs(self):
+        self.stats.take("backup", "backupgate", "v backupgate.py 1.6")      # (the file now says 1.7)
+        v = self.judge("backup", "backupgate.py")
+        self.assertEqual((v["version"], v["state"]), ("1.6", "differs"))
+        self.assertIn("runs v1.6, v1.7 is installed: restart it (sudo systemctl restart backupgate)", v["why"])
+
+    def test_one_that_never_says_is_not_restarted(self):
+        self.clock[0] = 2000.0
+        v = self.judge("web", "webgate.py", now=2000.0)                     # (running since before, 1000 s of dashboard)
+        self.assertEqual((v["version"], v["state"]), ("1.0", "silent"))     # (the file's, until it says)
+        self.assertIn("not restarted since its update", v["why"])
+        # just started: it has its moment to say
+        v = self.judge("web", "webgate.py", now=2000.0, found=self.found(web=1990.0))
+        self.assertEqual(v["state"], "ok")
+        # a stopped service isn't judged
+        f = self.found()
+        f["web"]["state"] = "stopped"
+        self.assertEqual(self.judge("web", "webgate.py", now=2000.0, found=f)["state"], "ok")
+
+    def test_a_program_of_its_own_differs(self):
+        f = self.found()
+        own = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, own, True)
+        with open(os.path.join(own, "webgate.py"), "w") as g:
+            g.write('VERSION = "0.9"\n')
+        f["web"]["script"] = os.path.join(own, "webgate.py")
+        self.stats.take("web", "webgate", "v webgate.py 0.9")
+        v = self.judge("web", "webgate.py", found=f)
+        self.assertEqual((v["version"], v["state"]), ("0.9", "differs"))
+        self.assertIn("a program of its own", v["why"])
+
+    def test_claude_and_absent_services_have_none(self):
+        self.assertIsNone(dashgate.version_of(self.stats, "claude", "claude_bridge.py", {"claude": {"state": "running"}},
+                                              1000.0))
+        self.assertIsNone(self.judge("mail", "emailgate.py"))
+
+    def test_on_the_page(self):
+        self.stats.take("video", "videogate", "v videogate.py 1.9")
+        self.stats.take("backup", "backupgate", "v backupgate.py 1.6")
+        self.clock[0] = 2000.0
+        d = dashgate.status(self.stats, "", self.found(), None, {})
+        by = {s["key"]: s for s in d["services"]}
+        self.assertEqual(by["video"]["version"]["state"], "ok")
+        self.assertEqual(dashgate.differing(d), ["web", "backup"])
+        html = dashgate.part_services(d)
+        self.assertIn('<span class="name">video</span><span class="ver" title="the version it runs">v 1.9</span>', html)
+        self.assertIn('<span class="name">backup</span><span class="ver bad" title="runs v1.6', html)
+        self.assertIn("2 services differ: web, backup", dashgate.part_tiles(d))
+        self.stats.take("backup", "backupgate", "v backupgate.py 1.7")
+        self.stats.take("web", "webgate", "v webgate.py 1.0")
+        d = dashgate.status(self.stats, "", self.found(), None, {})
+        self.assertEqual(dashgate.differing(d), [])
+        self.assertIn("all services on this release", dashgate.part_tiles(d))
+        back = {x["key"]: x for x in json.loads(json.dumps(d))["services"]}
+        self.assertEqual(back["video"]["version"]["state"], "ok")                       # (in /status.json too)
+
+class AnnounceTest(unittest.TestCase):
+    def test_a_gateway_says_its_script_and_version(self):
+        sent = []
+        old = aeragate.tell_dash
+        aeragate.tell_dash = sent.append
+        self.addCleanup(setattr, aeragate, "tell_dash", old)
+
+        class Main:
+            VERSION = "1.9"
+            __file__ = "/opt/aera-gateway/videogate.py"
+        real = sys.modules["__main__"]
+        sys.modules["__main__"] = Main
+        try:
+            aeragate.announce_version()
+            Main.VERSION = "x y"                    # (not a version)
+            aeragate.announce_version()
+            Main.VERSION, Main.__file__ = "2.5", "/usr/local/bin/aera-gateway"      # (not a program of ours)
+            aeragate.announce_version()
+        finally:
+            sys.modules["__main__"] = real
+        self.assertEqual(sent, ["v videogate.py 1.9"])
+
+
 class NetworkTest(unittest.TestCase):
     """the Network section (16 Dec 2026): netgate's runs, each Atari's last
     with its chart, NETTEST's report and verdicts, and the apps' speeds"""

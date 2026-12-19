@@ -137,6 +137,8 @@ class Stats:
         self.last = {}
         self.clients = {}
         self.rates = collections.defaultdict(lambda: collections.deque(maxlen=RATES_KEPT))   # key -> transfers
+        self.versions = {}                  # key -> (script, version, when) a gateway's process told (19 Dec 2026)
+        self.born = now()
 
     def rate(self, key, client, way, nbytes, ms):
         """a transfer a gateway made (decided 16 Dec 2026): its figures only"""
@@ -196,6 +198,12 @@ class Stats:
     def take(self, key, uid_name, line):
         """one datagram from a gateway"""
         parts = line.split(" ")
+        if parts[0] == "v" and len(parts) == 3:
+            # (a gateway's own process saying which program and version it runs: "v SCRIPT VERSION")
+            if re.fullmatch(r"[A-Za-z0-9_-]{1,40}\.py", parts[1]) and re.fullmatch(r"[0-9][0-9A-Za-z.+-]{0,15}", parts[2]):
+                with self.lock:
+                    self.versions[(key, parts[1])] = (parts[2], self.now())
+            return
         if parts[0] == "r" and len(parts) == 5:
             # (a transfer: "r CLIENT in|out BYTES MS", 16 Dec 2026)
             try:
@@ -441,6 +449,18 @@ def argv_after(words, script):
     return None
 
 
+def unit_script(text, script):
+    """the path of the program a unit starts (its ExecStart's word named script), or ''"""
+    for line in (text or "").splitlines():
+        if line.startswith("ExecStart="):
+            try:
+                words = shlex.split(line[len("ExecStart="):].lstrip("-@:+!"))
+            except ValueError:
+                return ""
+            return next((w for w in words if os.path.basename(w) == script), "")
+    return ""
+
+
 def unit_args(text, script):
     for line in (text or "").splitlines():
         if line.startswith("ExecStart="):
@@ -487,7 +507,8 @@ def from_systemd(run=subprocess.run):
             text = slurp(path)
         except OSError:
             continue
-        out[key] = {"state": "stopped", "since": None, "args": unit_args(text, script)}
+        out[key] = {"state": "stopped", "since": None, "args": unit_args(text, script),
+                    "script": unit_script(text, script)}
         units.append((key, user))
     if units:
         try:
@@ -653,6 +674,46 @@ def gateway_version():
         return ""
 
 
+# ---------------------------------------------------------------- versions (19 Dec 2026)
+
+VERSION_LINE = re.compile(r'^VERSION = "([0-9][0-9A-Za-z.+-]{0,15})"', re.M)
+SILENT_AFTER = 150          # seconds a running gateway may go without telling its version
+
+
+def file_version(path):
+    """the VERSION a program's file says, or None"""
+    try:
+        m = VERSION_LINE.search(slurp(path))
+    except OSError:
+        return None
+    return m.group(1) if m else None
+
+
+def version_of(stats, key, script_name, found, now):
+    """what the dashboard says of a service's version: {"version", "state": ok | differs | silent, "why"} or
+    None. The version is the one the running process told (aeragate.announce_version); it differs from the
+    one the Gateway installed, or the unit runs a copy of its own, or the process never says (a gateway
+    started before this report existed: not restarted since the update)"""
+    s = found.get(key) or {}
+    if not s or key == "claude":
+        return None
+    path = s.get("script") or ""
+    own = bool(path) and os.path.dirname(path) != Config.opt
+    installed = file_version(path if own else os.path.join(Config.opt, script_name))
+    with stats.lock:
+        told = (stats.versions.get((key, script_name)) or (None,))[0]
+    running = s.get("state") == "running"
+    out = {"version": told or installed, "installed": installed, "state": "ok", "why": ""}
+    if own:
+        out.update(state="differs", why="runs a program of its own (outside the Gateway's folder): sudo aera-gateway update")
+    elif running and told and installed and told != installed:
+        out.update(state="differs", why="runs v%s, v%s is installed: restart it (sudo systemctl restart %s)" % (
+            told, installed, BY_KEY[key][1]))
+    elif running and not told and installed and now - max(stats.born, s.get("since") or 0) > SILENT_AFTER:
+        out.update(state="silent", why="not restarted since its update: it doesn't say its version yet")
+    return out
+
+
 # ---------------------------------------------------------------- the status
 
 def status(stats, host_header="", found=None, started=None, peers=None):
@@ -679,6 +740,7 @@ def status(stats, host_header="", found=None, started=None, peers=None):
                              "last": last})
         services[-1]["rate"] = stats.rate_of(key)
         services[-1]["flow"] = FLOW.of(key)
+        services[-1]["version"] = version_of(stats, key, script, found, time.time())
     with stats.lock:
         ataris = sorted(({"ip": ip, "count": c["count"], "refused": c["refused"],
                           "services": sorted(c["services"]), "last": c["last"], "live": ip in live_ips}
@@ -792,6 +854,7 @@ def part_overall(d):
 
 def part_tiles(d):
     g = d["gateway"]
+    bad = differing(d)
     total = sum(s["total"] for s in d["services"])
     today = sum(s["today"] for s in d["services"])
     tiles = [("Running for", span(g["now"] - g["since"]) if g["since"] else "–", "",
@@ -800,7 +863,8 @@ def part_tiles(d):
              ("Gateway address", g["address"] or "–", " mono",
               "in a Docker container" if g["where"] == "container" else g["model"]),
              ("Version", g["version"] or "–", "",
-              "the Docker image" if g["where"] == "container" else "installed with aera-gateway")]
+              ("%d service%s differ: %s" % (len(bad), "" if len(bad) == 1 else "s", ", ".join(bad)) if bad else
+               "the Docker image" if g["where"] == "container" else "all services on this release"))]
     return ('<section id="tiles" class="tiles" aria-label="This Gateway">' + "".join(
         '<div class="card tile"><div class="label">%s</div><div class="big%s">%s</div>'
         '<div class="small muted">%s</div></div>' % (esc(a), b2, esc(b), esc(c)) for a, b, b2, c in tiles) +
@@ -823,6 +887,20 @@ def flow(s):
     return '<span class="flow mono">%s</span>' % " ".join(parts) if parts else ""
 
 
+def vtag(v):
+    """a service's version beside its name: red, with the reason on hover, when it differs"""
+    if not v or not v.get("version"):
+        return ""
+    bad = v["state"] != "ok"
+    return '<span class="ver%s" title="%s">v %s</span>' % (" bad" if bad else "", esc(v["why"] or "the version it runs"),
+                                                          esc(v["version"]))
+
+
+def differing(d):
+    """the services whose version is wrong, by key"""
+    return [s["key"] for s in d["services"] if (s.get("version") or {}).get("state") in ("differs", "silent")]
+
+
 def part_services(d):
     now, out = d["gateway"]["now"], []
     for s in d["services"]:
@@ -830,14 +908,15 @@ def part_services(d):
         title = ' title="since %s"' % esc(when(s["since"], now)) if s.get("since") and s["state"] == "running" else ""
         out.append(
             '<button type="button" class="svc%s" data-key="%s" aria-pressed="false">'
-            '<span class="row"><span><span class="name">%s</span><span class="small muted">%s</span></span>'
+            '<span class="row"><span><span class="name">%s</span>%s<span class="small muted">%s</span></span>'
             '<span class="chip %s"%s>%s</span></span>'
             '<span class="tags"><span class="tag mono">%s</span><span class="tag muted">%s</span></span>%s'
             '<span class="nums"><span class="num"><b>%s</b><span class="small muted">today</span></span>'
             '<span class="num"><b>%s</b><span class="small muted">this run</span></span>'
             '<span class="spark">%s</span></span>'
             '<span class="lastline">%s</span></button>' % (
-                " absent" if s["state"] == "not installed" else "", esc(s["key"]), esc(s["key"]), esc(s["apps"]),
+                " absent" if s["state"] == "not installed" else "", esc(s["key"]), esc(s["key"]), vtag(s.get("version")),
+                esc(s["apps"]),
                 cls, title, esc(word), esc(" · ".join(str(p) for p in s["ports"])), esc(s["speaks"]), flow(s),
                 num(s["today"]), num(s["total"]), spark(s.get("trend") or [0] * 8), esc(last_line(s, now))))
     return '<div class="grid" id="services">%s</div>' % "".join(out)
@@ -1262,7 +1341,7 @@ border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px
 font-weight:600;white-space:nowrap}
 .chip::before{width:7px;height:7px}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
-.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
+.ver{font-size:13px;font-weight:700;color:var(--muted);margin:0 8px 0 2px;font-variant-numeric:tabular-nums}.ver.bad{color:var(--bad)}.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
 .tag.muted{color:var(--muted)}
 .nums{display:flex;gap:20px;width:100%;align-items:flex-end}
 .flow{display:flex;gap:18px;align-items:baseline;font-size:20px;font-weight:700}
