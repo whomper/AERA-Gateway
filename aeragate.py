@@ -125,22 +125,33 @@ def announce_version():
     (decided 19 Dec 2026): what the running process itself says (the
     VERSION of the script it was started as), not what a file says, so that
     a gateway left running its old code shows. Nothing when the process has
-    no VERSION. "v SCRIPT VERSION"."""
+    no VERSION. "v SCRIPT VERSION". True if it was sent."""
     main = sys.modules.get("__main__")
     version = getattr(main, "VERSION", None)
     script = os.path.basename(str(getattr(main, "__file__", "") or ""))
     if isinstance(version, str) and VERSION_RE.fullmatch(version) and re.fullmatch(r"[A-Za-z0-9_-]{1,40}\.py", script):
         tell_dash("v %s %s" % (script, version))
+        return True
+    return False
 
 
 def _announce_loop():
-    time.sleep(3)                       # (its VERSION is set once it has been imported)
-    while True:
+    """the first report as soon as the program has its VERSION (it is set a moment after this module is
+    imported: looked for every 0.2 s, for 20 s), then every minute; a failed send is swallowed, and the
+    thread (a daemon) goes with the process"""
+    for _ in range(100):
         try:
-            announce_version()
+            if announce_version():
+                break
         except Exception:               # noqa: BLE001 (never the gateway's trouble)
             pass
+        time.sleep(0.2)
+    while True:
         time.sleep(ANNOUNCE_EVERY)
+        try:
+            announce_version()
+        except Exception:               # noqa: BLE001
+            pass
 
 
 threading.Thread(target=_announce_loop, name="announce-version", daemon=True).start()
