@@ -219,18 +219,33 @@ json.dump(v, sys.stdout)
 
 class Gate:
     def __init__(self, work, args, env=None, script=None):
-        """script: another videogate.py (an older Gateway's, with aeragate.py beside it)"""
-        self.port = free_port()
-        self.p = subprocess.Popen([sys.executable, script or os.path.join(HERE, "videogate.py"), "--bind", "127.0.0.1",
-                                   "--port", str(self.port), "--yt-dlp", os.path.join(work, "yt-dlp"),
-                                   "--aeravid", AERAVID] + args, stderr=open(os.path.join(work, "gate.log"), "a"),
-                                  env=env)
-        for _ in range(100):
+        """script: another videogate.py (an older Gateway's, with aeragate.py beside it).
+        The port is one free_port() found and let go, so another process can take it before
+        the Gateway binds (a CI runner's, 19 Dec 2026: a Gateway that never listened, then
+        'Connection refused' 11 s on): a Gateway that has exited is started again on another
+        port, up to 4 times, and its log said if none stays."""
+        for attempt in range(4):
+            self.port = free_port()
+            log = os.path.join(work, "gate.log")
+            self.p = subprocess.Popen([sys.executable, script or os.path.join(HERE, "videogate.py"), "--bind", "127.0.0.1",
+                                       "--port", str(self.port), "--yt-dlp", os.path.join(work, "yt-dlp"),
+                                       "--aeravid", AERAVID] + args, stderr=open(log, "a"), env=env)
+            for _ in range(100):
+                if self.p.poll() is not None:
+                    break
+                try:
+                    socket.create_connection(("127.0.0.1", self.port), 0.2).close()
+                    return
+                except OSError:
+                    time.sleep(0.1)
+            if self.p.poll() is None:
+                return		# (alive, not listening yet: the first request says so)
             try:
-                socket.create_connection(("127.0.0.1", self.port), 0.2).close()
-                break
+                tail = open(log).read()[-400:]
             except OSError:
-                time.sleep(0.1)
+                tail = ""
+            sys.stderr.write("videogate on port %d exited (%s), started again: %s\n" % (self.port, self.p.returncode, tail))
+        raise RuntimeError("videogate would not stay up on 4 ports: see " + log)
 
     def get(self, path, timeout=60):
         try:
