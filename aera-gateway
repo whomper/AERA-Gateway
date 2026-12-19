@@ -2846,6 +2846,11 @@ def put_files(pi, src):
     pi.write("%s/VERSION" % new, VERSION + "\n")          # (what the dashboard shows)
     for f in sorted(glob.glob(os.path.join(src, EXT, "*"))):
         pi.copy(f, "%s/%s/%s" % (new, EXT, os.path.basename(f)), 0o644)
+    # the folder root's and nobody else's to write, whatever the umask of whoever runs the installer (root jobs run
+    # programs from it, decided 19 Dec 2026)
+    for d in (new, "%s/%s" % (new, EXT)):
+        if pi.exists(d):
+            os.chmod(pi.path(d), 0o755)
     had = pi.exists(OPT)
     if had:
         pi.rename(OPT, old)
