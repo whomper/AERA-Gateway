@@ -79,7 +79,8 @@ def plan(found, shares=None, exists=os.path.exists):
         store = arg(found["backup"].get("args"), "--store", "/var/lib/backupgate")
         reserve = arg(found["backup"].get("args"), "--reserve", "1024")
         add("backup", "backup", [store],
-            "keeps every old version; writes stop when %s MB are left" % reserve, grows=True)
+            "keeps up to the Versions number set in EBackup (5 by default) of each set; writes stop when %s MB are "
+            "left; a set no longer backed up is never pruned" % reserve, grows=True)
     if tm:
         add("ftp", "ftp \u00b7 Time Machine", [tm[0]],
             "a Mac's backups, capped at %d GB" % tm[1] if tm[1] else

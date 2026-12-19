@@ -21,6 +21,7 @@ class PlanTest(unittest.TestCase):
         by = {r["label"]: r for r in rows}
         self.assertEqual(by["backup"]["paths"], ["/srv/backup"])
         self.assertIn("2048 MB", by["backup"]["note"])
+        self.assertIn("Versions number set in EBackup (5 by default)", by["backup"]["note"])
         self.assertTrue(by["backup"]["grows"])
         self.assertIn("capped at 500 GB", by["ftp \u00b7 Time Machine"]["note"])
         self.assertFalse(by["ftp \u00b7 Time Machine"]["grows"])
