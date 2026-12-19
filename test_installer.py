@@ -965,6 +965,17 @@ class DavFtpTest(Base):
                      '"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"', "--disable-quic",
                      "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"):
             self.assertIn(want, browser)
+        # its disk kept small (decided 19 Dec 2026): the caches' sizes, a sweep before every start, a nightly restart
+        for want in ("--disk-cache-size=268435456", "--media-cache-size=67108864",
+                     "ExecStartPre=-/usr/bin/python3 /opt/aera-gateway/webgatecare.py sweep "
+                     "--profile /var/lib/webgate/browser --home /var/lib/webgate"):
+            self.assertIn(want, browser)
+        self.assertTrue(self.pi.exists("/opt/aera-gateway/webgatecare.py"))
+        care, timer = self.unit("webgate-care"), self.pi.read(ag.unit_path("webgate-care").replace(".service", ".timer"))
+        self.assertIn("ExecStart=/usr/bin/python3 /opt/aera-gateway/webgatecare.py daily --port 8280 "
+                      "--unit webgate-browser\n", care)
+        self.assertIn("OnCalendar=*-*-* 04:30:00", timer)
+        self.assertIn(("systemctl", "enable", "--now", "webgate-care.timer"), self.pi.cmds)
         self.assertTrue(self.pi.exists("/opt/aera-gateway/webgate-ext/manifest.json"))
         self.assertIn(("systemctl", "restart", "webgate-browser.service"), self.pi.cmds)
         self.assertIn("the Gateway's browser", self.out)
@@ -981,6 +992,8 @@ class DavFtpTest(Base):
         self.assertNotIn("DISPLAY", self.unit("webgate"))
         self.assertIsNone(self.unit("webgate-browser"))
         self.assertIsNone(self.unit("webgate-screen"))
+        self.assertIsNone(self.unit("webgate-care"))
+        self.assertFalse(self.pi.exists(ag.unit_path("webgate-care").replace(".service", ".timer")))
         self.run_ag("install", "web", "--browser")
         self.assertEqual(self.run_ag("remove", "web"), 0, self.err)
         self.assertIsNone(self.unit("webgate-browser"))
@@ -1010,6 +1023,11 @@ class DavFtpTest(Base):
             self.assertIn(want, browser)
         self.assertNotIn("User=", browser)
         self.assertTrue(self.pi.exists(common + "/webgate-ext/manifest.json"))
+        self.assertIn("--disk-cache-size=268435456", browser)
+        self.assertIn("ExecStartPre=-/usr/bin/python3 /opt/aera-gateway/webgatecare.py sweep --profile "
+                      "%s/browser --home /var/lib/webgate" % common, browser)
+        self.assertIn("webgatecare.py daily --port 8280 --unit webgate-browser --user webgate\n",
+                      self.unit("webgate-care"))
         self.assertIn(("chown", "-R", "webgate:webgate", common + "/webgate-ext"), self.pi.cmds)
         self.assertIn(("systemctl", "--user", "-M", "webgate@", "restart", "webgate-browser.service"), self.pi.cmds)
         self.assertIn("The Gateway's browser (Chromium", self.out)

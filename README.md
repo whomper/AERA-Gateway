@@ -385,6 +385,15 @@ through webgate, so the home-network rule holds for it too: nothing at
 home without `--allow-local`, whatever a name's answer says, and no
 files from the Gateway. `install web --no-browser` turns it off again.
 
+The browser's disk is kept small (decided 19 Dec 2026: a profile once
+reached 28 GB): Chromium's cache is capped at 256 MB and its media cache
+at 64 MB, and `webgatecare.py` sweeps before every start of the browser,
+and a timer restarts the browser at about 04:30 each night (not while an
+Atari is connected). The sweep removes what the browser rebuilds (caches,
+downloads, crash dumps) and, if the profile is still over 1 GB, the sites'
+own storage (Service Worker, IndexedDB, File System); the cookies and
+sign-ins stay. The log says how much went, never a name.
+
 On Ubuntu (Lubuntu and the like, a laptop as the gateway), Chromium is
 a snap, which snapd starts only from its user's own systemd: there the
 browser runs as webgate's user service (`systemctl --user -M webgate@

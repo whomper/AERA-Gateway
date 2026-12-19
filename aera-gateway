@@ -59,7 +59,7 @@ import sys
 import tempfile
 import time
 
-VERSION = "2.4"                          # AERA-Gateway's release: the Release workflow tags it vX.Y
+VERSION = "2.5"                          # AERA-Gateway's release: the Release workflow tags it vX.Y
 HERE = os.path.dirname(os.path.realpath(__file__))
 PROG = sys.argv[0] if sys.argv[0].endswith("aera-gateway") else "aera-gateway"   # as typed, for advice
 OPT = "/opt/aera-gateway"                   # the gateways' code on the Pi
@@ -68,7 +68,7 @@ OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
          "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py",
-         "backupgate.py", "netgate.py", "netbench.py")
+         "backupgate.py", "netgate.py", "netbench.py", "webgatecare.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 # the Docker image (docker/Dockerfile) is made by this installer's own
@@ -1337,6 +1337,8 @@ class Web(Gateway):
     # the Gateway's browser (--browser): Chromium full screen in a screen of
     # its own, going out through webgate (127.0.0.1), as user webgate
     SCREEN, BROWSER = "webgate-screen", "webgate-browser"
+    CARE = "webgate-care"                   # the nightly restart that runs the browser's sweep
+    CACHE_BYTES, MEDIA_BYTES = 256 << 20, 64 << 20
     DISPLAY = ":99"
     PROFILE = "/var/lib/webgate/browser"
     home = "/var/lib/webgate"
@@ -1445,7 +1447,11 @@ class Web(Gateway):
                 # and it resolves nothing itself: names go to webgate as they are
                 "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--disable-quic",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+                # its disk kept small (decided 19 Dec 2026: a profile reached 28 GB); webgatecare.py sweeps the rest
+                "--disk-cache-size=%d" % self.CACHE_BYTES, "--media-cache-size=%d" % self.MEDIA_BYTES,
                 "--window-position=0,0", "--window-size=1024,768", "about:blank"]
+        sweep = "ExecStartPre=-/usr/bin/python3 %s/webgatecare.py sweep --profile %s --home %s" % (
+            OPT, unit_word(self.profile(pi)), self.home)
         common = ["User=" + self.name, "Restart=always", "RestartSec=5",
                   "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes"]
         screen = "\n".join([
@@ -1458,6 +1464,7 @@ class Web(Gateway):
             "NoNewPrivileges=yes"] + common + ["", "[Install]", "WantedBy=multi-user.target", ""])
         wait = ("ExecStartPre=/bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10; do xdotool getdisplaygeometry >/dev/null "
                 "2>&1 && exit 0; sleep 1; done; exit 1'")
+        wait = sweep + "\n" + wait
         if snap:
             # webgate's own systemd starts it (snapd's rule); the snap's
             # confinement is its sandbox, and the screen is reached by its
@@ -1509,7 +1516,25 @@ class Web(Gateway):
             pi.run(*user, "restart", self.BROWSER + ".service", check=False)
         else:
             pi.run("systemctl", "restart", self.BROWSER + ".service", check=False)
-        say("The Gateway's browser (Chromium, in webgate's own screen) is running for EWeb's snapshots and live view.")
+        self.care_on(pi, ns, snap)
+        say("The Gateway's browser (Chromium, in webgate's own screen) is running for EWeb's snapshots and live view.",
+            "Its disk is kept small: caches 256 MB and 64 MB, swept at every start and every night at about 04:30 "
+            "(never the sign-ins).")
+
+    def care_on(self, pi, ns, snap):
+        """the nightly restart of the browser, which runs its sweep (webgatecare.py)"""
+        pi.write(unit_path(self.CARE), "\n".join([
+            "[Unit]", "Description=webgate's browser restarted at night, which sweeps its disk (webgatecare.py)", "",
+            "[Service]", "Type=oneshot",
+            "ExecStart=/usr/bin/python3 %s/webgatecare.py daily --port %s --unit %s%s" % (
+                OPT, ns.port, self.BROWSER, " --user " + self.name if snap else ""),
+            "Nice=10", ""]))
+        pi.write(unit_path(self.CARE).replace(".service", ".timer"), "\n".join([
+            "[Unit]", "Description=webgate's browser swept every night", "",
+            "[Timer]", "OnCalendar=*-*-* 04:30:00", "RandomizedDelaySec=20min", "Persistent=true", "",
+            "[Install]", "WantedBy=timers.target", ""]))
+        pi.run("systemctl", "daemon-reload")
+        pi.run("systemctl", "enable", "--now", self.CARE + ".timer", out="hide")
 
     def snap_ready(self, pi):
         """webgate as snapd wants the user it starts Chromium for: its home
@@ -1539,6 +1564,11 @@ class Web(Gateway):
             pi.run(*user, "disable", "--now", self.BROWSER + ".service", check=False, out="hide", errors=False)
             pi.remove(self.SNAP_UNIT)
             pi.run("loginctl", "disable-linger", self.name, check=False, errors=False)
+        if pi.exists(unit_path(self.CARE)) or pi.exists(unit_path(self.CARE).replace(".service", ".timer")):
+            pi.run("systemctl", "disable", "--now", self.CARE + ".timer", check=False, out="hide", errors=False)
+            pi.remove(unit_path(self.CARE))
+            pi.remove(unit_path(self.CARE).replace(".service", ".timer"))
+            pi.run("systemctl", "daemon-reload")
         if not pi.exists(unit_path(self.BROWSER)) and not pi.exists(unit_path(self.SCREEN)):
             return
         for u in (self.BROWSER, self.SCREEN):
