@@ -547,7 +547,7 @@ def main():
         fr = [p for p in pk if p[0] in "VQT"]
         ts = [p for p in fr if p[0] == "T"]
         check(s == 200 and whole and fr and all(p[0] in "VT" for p in fr), "tiles=1: a stream of V and T frames (%d)" % len(fr))
-        check(ts and ts[0][1] == 3 and fr[0][0] == "V" and fr.index(ts[0]) > 40 and all(p[0] == "T" for p in fr[fr.index(ts[0]):]),
+        check(ts and ts[0][1] == 3 and fr[0][0] == "V" and fr.index(ts[0]) >= 40 and all(p[0] == "T" for p in fr[fr.index(ts[0]):]),
               "tiles=1, the gauge's verdict said tiles: V frames, then T from the 41st on, the first whole with the book cleared (%d T)" % len(ts))
         s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250, tiles=2))
         check(s == 400, "tiles=2: 400")
