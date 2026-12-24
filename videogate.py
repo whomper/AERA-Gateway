@@ -50,6 +50,8 @@ beside this file). The Atari only copies. The protocol is EVideo's
         col   screen (the default), grey, or bw (black and white)
         tenc  latin1 (the default) or utf8: the title's encoding; utf8 marks
               the head (its flags' bit 0) and keeps every script (Hebrew)
+        tiles 1: the 8 x 8 tiles' frames (T) for st4, f6 and f8, where the gauge says
+              they serve the film (1.12; a height of a multiple of 8)
         vq    1: the codebook's frames (Q) for st4, f6, f8 and tc16, the
               others' V as ever (decided 12 Dec 2026, docs/FRAMESTUDY.md);
               an older service ignores it and sends V
@@ -103,6 +105,12 @@ beside this file). The Atari only copies. The protocol is EVideo's
            P  u16 first pen, u16 count, count x R, G, B
            V  u32 time in ms from `at`, u16 runs, the runs (flag 1: the
               whole picture)
+           T  (tiles=1, 1.12) the 8 x 8 tiles' frame, where the gauge says they
+              serve the film: u32 time, u16 n, n new tiles (u16 book number
+              of 2048, 8 rows of one byte a plane), then for each column of
+              tiles and chunk of 32 rows a u32 mask (set: unchanged) and a u16
+              number for each clear bit (DESIGN.md 3.2). Flag 1 the whole
+              picture, flag 2 the book cleared
            Q  (vq=1) as V, but each run's groups a u16 each: under 0x8000
               the book's group of that number; 0x8000 | N the group's
               bytes follow, shown and put in the book as N (a book of
@@ -192,11 +200,14 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.10"
+VERSION = "1.12"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
+WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
+WINDOW_FRAMES = 12                  # of the frames of that window, evenly (aeravid's "W")
 PAL_SIZE = {"st2": 4, "st4": 16, "f6": 64, "f8": 256, "c8": 64}
 VQ_FORMATS = ("st4", "f6", "f8", "tc16")   # the codebook's (vq=1)
+TILE_FORMATS = ("st4", "f6", "f8")          # (1.12) the tiles' (tiles=1)
 VQ_CLEAR_S = 5                      # the book cleared each so many seconds of the video
 BASE_THRESH = {"mono": 0}           # the rest 8: videnc.py's defaults
 LEAD = 2.0                          # seconds sent ahead: the preroll
@@ -1263,10 +1274,10 @@ def num(v, default=0):
         return default
 
 
-def fit(sw, sh, w, h, par):
+def fit(sw, sh, w, h, par, mult8=False):
     """the picture inside w x h screen pixels, the video's shape kept on a
     screen whose pixel is par wide (its width over its height): (pw, ph),
-    pw a multiple of 16"""
+    pw a multiple of 16 (ph too a multiple of 8 for the tiles' frames: 1.12, 8 x 8 tiles)"""
     if sw <= 0 or sh <= 0:
         return w, h
     shape = sw / sh                  # what the picture is, wide over high
@@ -1277,6 +1288,8 @@ def fit(sw, sh, w, h, par):
         ph = pw * par / shape
     pw = max(16, int(pw) // 16 * 16)
     ph = max(8, min(h, int(round(ph))))
+    if mult8:
+        ph = max(8, min(h // 8 * 8, int(round(ph / 8.0)) * 8))
     return pw, ph
 
 
@@ -1429,10 +1442,14 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "vq: 0 or 1")
         vq = vq == "1" and fmt in VQ_FORMATS
         udp = int(number("udp", 1, 65535, 0)) if q.get("udp") else 0
-        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp
+        tiles = q.get("tiles", "0")
+        if tiles not in ("0", "1"):
+            raise Refused(400, "tiles: 0 or 1")
+        tiles = tiles == "1" and fmt in TILE_FORMATS
+        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles
 
     def play(self, q):
-        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp = self.params(q)
+        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles = self.params(q)
         jf = "jf" in q
         if jf:
             url, host = None, "Jellyfin"
@@ -1462,7 +1479,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 info = probe_kept(url, h, stop, snd is not None)
                 info["_fresh"] = lambda: probe_kept(url, h, None, snd is not None, fresh=True)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc, vq, udp)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc, vq, udp, tiles)
         except Refused:
             raise
         except OSError:
@@ -1486,7 +1503,7 @@ class Handler(BaseHTTPRequestHandler):
             tell(self.client_address[0], "out", sent[1], int((time.time() - t0) * 1000))
 
     def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None, snd=None,
-               tenc="latin1", vq=False, udp=0):
+               tenc="latin1", vq=False, udp=0, tiles=False):
         media = media_of(info)
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
@@ -1496,7 +1513,7 @@ class Handler(BaseHTTPRequestHandler):
         sound = sound_of(info, media) if snd else None
         if sound and sound != media and "_jf" not in info:
             checked_url(sound)
-        pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par)
+        pw, ph = fit(num(info.get("width")), num(info.get("height")), w, h, par, tiles)
         live = bool(info.get("is_live"))
         dur = 0 if live else int(max(0, num(info.get("duration")) - at) * 1000)
         title = utf8(info.get("title") or "") if tenc == "utf8" else latin1(info.get("title") or "").encode("latin-1")
@@ -1587,6 +1604,12 @@ class Handler(BaseHTTPRequestHandler):
         if col == "bw" and fmt in PAL_SIZE:
             pal = b"\0\0\0" + b"\xff\xff\xff" * (PAL_SIZE[fmt] - 1)
         args = [Config.aeravid, fmt, str(pw), str(ph)] + (["--vq"] if vq else []) + ["--band", str(BAND)]
+        if tiles:
+            args += ["--tiles", "auto"]       # (T frames where aeravid's gauge says they serve this film)
+        # (1.12: would 8 x 8 tiles serve this film better than the groups? aeravid's gauge, a report in the log)
+        gauge = [""]
+        if fmt in PAL_SIZE:
+            args.append("--gauge")
         if pal:
             fd, palfile = tempfile.mkstemp(prefix="videogate-pal-")
             os.write(fd, pal)
@@ -1714,13 +1737,32 @@ class Handler(BaseHTTPRequestHandler):
         start = None
         waited = [0.0, 0.0]             # seconds waiting on ffmpeg, and on the Atari: which was the limit
         why = "ended"
+        # (1.11: a palette for each scene: the next 2 s read ahead, aeravid's palette chosen from them: "W", a
+        # sample of the window's frames, before them; aeravid puts a new one in where it is much nearer)
+        wlen = max(4, min(32, int(round(WINDOW_S * fps)))) if fmt in PAL_SIZE and not pal and col == "screen" else 0
+        ahead_q = []
         try:
             while True:
                 if stop is not None and stop.is_set():
                     why = "another video asked for"
                     break
                 t0 = time.time()
-                fr = read_exactly(dec.stdout, frame)
+                if wlen:
+                    if not ahead_q:
+                        for _ in range(wlen):
+                            f1 = read_exactly(dec.stdout, frame)
+                            if len(f1) < frame:
+                                break
+                            ahead_q.append(f1)
+                        if len(ahead_q) >= 2:
+                            npick = min(WINDOW_FRAMES, len(ahead_q))
+                            pick = [ahead_q[k * len(ahead_q) // npick] for k in range(npick)]
+                            enc.stdin.write(b"W" + bytes([len(pick)]) + b"".join(pick))
+                            enc.stdin.flush()
+                        ahead_q.reverse()
+                    fr = ahead_q.pop() if ahead_q else b""
+                else:
+                    fr = read_exactly(dec.stdout, frame)
                 if start is not None:
                     w = time.time() - t0
                     waited[0] += w
@@ -1789,7 +1831,7 @@ class Handler(BaseHTTPRequestHandler):
                 t0 = time.time()
                 # (vq: the book cleared at each 5 s of the video, where the Atari keeps a picture)
                 block = int((at + pts) // VQ_CLEAR_S)
-                clear = vq and block != last_block
+                clear = (vq or tiles) and block != last_block
                 last_block = block
                 whole = bool(sink and sink.take_refresh())     # (udp: a frame lost too late: a whole picture)
                 if stop is not None and sink and stop.is_set():
@@ -1802,8 +1844,11 @@ class Handler(BaseHTTPRequestHandler):
                     p = read_packet(enc.stdout)
                     if p is None:
                         raise Refused(502, "the encoder stopped")
+                    if p[0] == "G":
+                        gauge[0] = p[2].decode("latin-1")     # (a report: not the Atari's)
+                        continue
                     send(packet(p[0], p[2], p[1]))
-                    if p[0] in ("V", "Q"):
+                    if p[0] in ("V", "Q", "T"):
                         break
                 self.wfile.flush()
                 waited[1] += time.time() - t0
@@ -1884,6 +1929,8 @@ class Handler(BaseHTTPRequestHandler):
         # frames left out behind real time, and where the time went: a slow Gateway (ffmpeg's decoding,
         # its load) or the Atari's reading (the network and the Atari)
         stepped = (", stepped to %d (%s)" % (step, ", ".join(steps_log[-6:]))) if steps_log else ""
+        if gauge[0]:
+            stepped += ", 8x8 tiles gauge: " + gauge[0]
         if late:
             try:
                 load = " %.1f" % os.getloadavg()[0]
