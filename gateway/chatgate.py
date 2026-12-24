@@ -90,8 +90,21 @@ def read_secret(path=None):
     return normal(text) if valid_secret(text) else None
 
 
-def proof(secret, label, first, second):
-    return hmac.new(secret.encode(), ("%s:%s:%s" % (label, first, second)).encode(), hashlib.sha256).hexdigest()
+def proof(secret, label, network, first, second):
+    """HMAC-SHA256 of "label:network:first:second" with the secret as the key, lower-case hex (PROTOCOL 3.2: the
+    network's name is in both proofs, so one network's exchange is no use for another)"""
+    return hmac.new(secret.encode(), ("%s:%s:%s:%s" % (label, network, first, second)).encode(),
+                    hashlib.sha256).hexdigest()
+
+
+def parse_caps(text):
+    """the client's capabilities: key=value pairs joined by ;, keys lower case, what is not known is ignored"""
+    caps = {}
+    for part in (text or "").split(";"):
+        k, eq, v = part.partition("=")
+        if eq and k.strip():
+            caps[k.strip().lower()] = v.strip()
+    return caps
 
 
 # ---------------------------------------------------------------- framing
@@ -161,33 +174,12 @@ class Lockout:
             self.fails.pop(addr, None)
 
 
-# ---------------------------------------------------------------- the backends
+# ---------------------------------------------------------------- the networks
 
-class Backend:
-    """a chat network behind the service: asked for its first lines once a connection has passed AUTH and for each
-    verb after (handle returns False for a verb it does not know)"""
-    name = ""
-
-    def opening(self, conn):
-        return []
-
-    def handle(self, conn, verb, fields):
-        return False
-
-
-class SignalBackend(Backend):
-    """signal-cli behind the service (EChat's docs/GATEWAY-SIGNAL.md): not connected yet. Until signal-cli's
-    JSON-RPC socket is there, it says so (X 502) and nothing else"""
-    name = "signal"
-    socket_path = "/run/chat-signal/socket"
-
-    def opening(self, conn):
-        if not os.path.exists(self.socket_path):
-            return [("X", "502", "-", "signal-cli is not running")]
-        return [("A", "UNLINKED")]
-
-
-BACKENDS = {"signal": SignalBackend}
+def networks():
+    """the networks a HELLO may name: a backend each, the same interface (opening, handle, attach, detach)"""
+    import chatsignal
+    return {"signal": chatsignal.SignalNetwork}
 
 
 # ---------------------------------------------------------------- a connection
@@ -197,6 +189,16 @@ class Gate:
         self.lockout = Lockout()
         self.open = 0
         self.lock = threading.Lock()
+        self.factories = networks()
+        self.nets = {}                  # the backends made so far, one a network
+
+    def network(self, name):
+        with self.lock:
+            net = self.nets.get(name)
+            if net is None:
+                net = self.nets[name] = self.factories[name](self, os.path.join(Config.state, name))
+                net.max_put, net.max_photo = MAX_PUT, MAX_PHOTO
+            return net
 
     def connection(self, conn, addr):
         host = addr[0]
@@ -230,13 +232,56 @@ class Session:
     def __init__(self, gate, conn, host):
         self.gate, self.conn, self.host = gate, conn, host
         self.buf, self.dropping = b"", False
-        self.backend = None
+        self.net = None
         self.told_unknown = False
         self.authed = False
         self.lines = []             # the times of the lines in the last 10 s (the rate limit)
+        self.wlock = threading.Lock()
+        self.caps = {}
+        self.picture = "jpeg"
+        self.maxpic = (640, 400)
+        self.pals = {}              # PAL's palettes by their CRC
+        self.open_chat = None
+        self.last_list = 0.0
+        self.pic_queue = 0
+        self.close_after = False
+        self.skip_block = 0
 
     def send(self, *fields):
-        self.conn.sendall(make_line(*fields))
+        """one line, from this connection's thread or another's (events); a connection that is gone is no error"""
+        try:
+            with self.wlock:
+                self.conn.sendall(make_line(*fields))
+        except OSError:
+            pass
+
+    def send_block(self, fields, data):
+        """a line whose last field is the byte count, the block and its LF, together"""
+        try:
+            with self.wlock:
+                self.conn.sendall(make_line(*fields) + data + b"\n")
+        except OSError:
+            pass
+
+    def read_block(self, n, timeout):
+        """the n raw bytes of a block and its LF, or None when they do not come in time"""
+        end = time.monotonic() + timeout
+        while len(self.buf) < n + 1:
+            left = end - time.monotonic()
+            if left <= 0:
+                return None
+            self.conn.settimeout(left)
+            try:
+                data = self.conn.recv(65536)
+            except OSError:
+                return None
+            if not data:
+                return None
+            self.buf += data
+        block, self.buf = self.buf[:n], self.buf[n:]
+        if self.buf[:1] == b"\n":
+            self.buf = self.buf[1:]
+        return block
 
     def read(self, timeout):
         """the fields of the next line; "long" (a line over 4096 bytes, dropped up to its LF), "bad" (not UTF-8),
@@ -273,8 +318,7 @@ class Session:
             self.buf += data
 
     def run(self):
-        left = self.gate.lockout.left(self.host)
-        if left:
+        if self.gate.lockout.left(self.host):
             return                      # (locked out: no answer to that address for the seconds)
         got = self.read(HELLO_WAIT)
         while got == "long" or got == "bad":
@@ -288,17 +332,27 @@ class Session:
             return
         if not HEX32.fullmatch(cnonce):
             return
-        factory = BACKENDS.get(network)
-        secret = read_secret()
-        if factory is None or secret is None:
-            self.send("X", "404" if secret else "500", "HELLO", "no such network" if secret else "no pairing secret")
+        self.caps = parse_caps(got[5] if len(got) > 5 else "")
+        if self.caps.get("charset", "utf8") != "utf8":
+            self.send("X", "426", "HELLO", "charset utf8 only")
             return
+        if network not in self.gate.factories:
+            self.send("X", "421", "HELLO", ",".join(sorted(self.gate.factories)))
+            return
+        secret = read_secret()
+        if secret is None:
+            self.send("X", "500", "HELLO", "no pairing secret")
+            return
+        self.picture = "pens" if self.caps.get("picture") == "pens" else "jpeg"
+        m = re.fullmatch(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})", self.caps.get("maxpic", ""))
+        if m:
+            self.maxpic = (int(m.group(1)), int(m.group(2)))
         gnonce = secrets.token_hex(16)
-        self.send("C", PROTOCOL, VERSION, gnonce, proof(secret, "gw1", cnonce, gnonce))
+        self.send("C", PROTOCOL, VERSION, gnonce, proof(secret, "gw1", network, cnonce, gnonce))
         got = self.read(HELLO_WAIT)
         if not isinstance(got, list) or got[0] != "AUTH" or len(got) < 2:
             return
-        want = proof(secret, "at1", gnonce, cnonce)
+        want = proof(secret, "at1", network, gnonce, cnonce)
         if not hmac.compare_digest(got[1].encode("utf-8", "replace"), want.encode()):
             wait = self.gate.lockout.failed(self.host)
             if wait:
@@ -310,17 +364,21 @@ class Session:
             return
         self.gate.lockout.passed(self.host)
         self.authed = True
-        self.backend = factory()
-        self.send("OK", PROTOCOL, MAX_LINE, MAX_TEXT, MAX_PUT, MAX_PHOTO, QR_LIFE)
-        for line in self.backend.opening(self):
-            self.send(*line)
-        say("%s: connected (%s)" % (self.host, network))
-        self.loop()
+        self.net = self.gate.network(network)
+        self.send("OK", PROTOCOL, MAX_LINE, MAX_TEXT, MAX_PUT, MAX_PHOTO, QR_LIFE,
+                  "net=%s;caps=%s;gw=%s" % (network, self.net.caps, VERSION))
+        try:
+            for line in self.net.join(self):
+                self.send(*line)
+            say("%s: connected (%s)" % (self.host, network))
+            self.loop()
+        finally:
+            self.net.detach(self)
         say("%s: closed" % self.host)
 
     def loop(self):
         idle = 0.0
-        while True:
+        while not self.close_after:
             t0 = time.monotonic()
             got = self.read(5)
             if got is None:
@@ -338,17 +396,21 @@ class Session:
             now = time.time()
             self.lines = [t for t in self.lines if now - t < 10] + [now]
             if len(self.lines) > 30:
-                self.send("X", "429", verb, "too many requests")
+                self.send("X", "429", verb[:20], "too many requests")
                 self.send("Z", "10", "Too many requests")
                 continue
             if verb == "PING":
                 self.send("p")
             elif verb == "BYE":
                 return
-            elif not self.backend.handle(self, verb, got[1:]):
+            elif not self.net.handle(self, verb, got[1:]):
                 if not self.told_unknown:
                     self.told_unknown = True
                     self.send("X", "405", verb[:20], "unknown verb")
+            if self.skip_block:
+                n, self.skip_block = self.skip_block, 0
+                if n > MAX_PUT or self.read_block(n, 30) is None:
+                    return
 
 
 # ---------------------------------------------------------------- serving

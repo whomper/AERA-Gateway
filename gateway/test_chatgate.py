@@ -12,6 +12,10 @@ import time
 import unittest
 
 import chatgate as cg
+import chatsignal
+
+
+from fakesignal import FakeSignal  # noqa: E402
 
 
 class Wire:
@@ -56,7 +60,9 @@ class Base(unittest.TestCase):
         self.secret = cg.normal(cg.make_secret())
         with open(os.path.join(self.dir, "secret"), "w") as f:
             f.write(self.secret + "\n")
-        cg.BACKENDS["signal"].socket_path = os.path.join(self.dir, "socket")
+        self.sock = os.path.join(self.dir, "socket")
+        chatsignal.SignalNetwork.socket_path = self.sock
+        chatsignal.SignalNetwork.retry = 0.2
         self.gate = cg.Gate()
         self.srv = socket.socket()
         self.srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -68,6 +74,8 @@ class Base(unittest.TestCase):
         self.addCleanup(self.srv.close)
 
     def restore(self):
+        for net in self.gate.nets.values():
+            net.shutdown()
         cg.Config.state, cg.Config.allow, cg.Config.bind, cg.Config.port, cg.HELLO_WAIT, cg.IDLE = self.saved
 
     def accept(self):
@@ -83,17 +91,17 @@ class Base(unittest.TestCase):
         self.addCleanup(w.close)
         return w
 
-    def hello(self, w, network="signal", cnonce=None, secret=None):
+    def hello(self, w, network="signal", cnonce=None, caps=None):
         """HELLO through C: (cnonce, the C line)"""
         cnonce = cnonce or secrets.token_hex(16)
-        w.send("HELLO", "1", network, "0.9", cnonce)
+        w.send("HELLO", "1", network, "0.9", cnonce, *([caps] if caps else []))
         return cnonce, w.line()
 
-    def passed(self, w, secret=None):
+    def passed(self, w, secret=None, caps=None):
         secret = secret or self.secret
-        cnonce, c = self.hello(w)
+        cnonce, c = self.hello(w, caps=caps)
         self.assertEqual(c[0], "C", c)
-        w.send("AUTH", cg.proof(secret, "at1", c[3], cnonce))
+        w.send("AUTH", cg.proof(secret, "at1", "signal", c[3], cnonce))
         return cnonce, c
 
 
@@ -105,6 +113,18 @@ class FramingTest(unittest.TestCase):
         self.assertEqual(cg.split_line(b"M\ta\\tb\t\tx\\ny"), ["M", "a\tb", "", "x\ny"])
         self.assertIsNone(cg.split_line(b"\xff\xfe"))
         self.assertEqual(cg.unesc("a\\qb"), "a\\qb")                  # (nothing else is an escape)
+
+    def test_the_fixed_vectors_of_the_protocol(self):
+        """PROTOCOL 3.2's, the same as EChat's: the network's name is in both proofs"""
+        secret, cn, gn = "K7M2Q9XA4HBTR3WD", "000102030405060708090a0b0c0d0e0f", "f0e1d2c3b4a5968778695a4b3c2d1e0f"
+        self.assertEqual(cg.proof(secret, "gw1", "signal", cn, gn),
+                         "3cdeea4e812a2f3e0ef3d26f7fb460c57c7db00b91b8071a32ae53f5a47c4244")
+        self.assertEqual(cg.proof(secret, "at1", "signal", gn, cn),
+                         "d59b3cd7a2860d058fd90268a4994f2229fd0dfc878378efdbcd775bd00efc13")
+        self.assertEqual(cg.proof(secret, "gw1", "telegram", cn, gn),
+                         "231fe12badf15b4256bdb6f8e7947da12bad03beb439451fe13c7963c1b30291")
+        self.assertEqual(cg.proof(secret, "at1", "telegram", gn, cn),
+                         "84046a77eca92bef2f1307b65a66cc09dbea2e8e4c7ff0b572ebac8ae1babc82")
 
     def test_the_secret(self):
         s = cg.make_secret()
@@ -123,17 +143,20 @@ class OpeningTest(Base):
         self.assertEqual(c[:3], ["C", "1.0", cg.VERSION])
         gnonce = c[3]
         self.assertRegex(gnonce, r"^[0-9a-f]{32}$")
-        self.assertEqual(c[4], cg.proof(self.secret, "gw1", cnonce, gnonce))     # the Gateway proves it knows the secret
-        w.send("AUTH", cg.proof(self.secret, "at1", gnonce, cnonce))
-        self.assertEqual(w.line(), ["OK", "1.0", "4096", "2000", "1048576", "196608", "60"])
-        self.assertEqual(w.line(), ["X", "502", "-", "signal-cli is not running"])       # (no signal-cli yet)
+        self.assertEqual(c[4], cg.proof(self.secret, "gw1", "signal", cnonce, gnonce))     # the Gateway proves it knows the secret
+        w.send("AUTH", cg.proof(self.secret, "at1", "signal", gnonce, cnonce))
+        ok = w.line()
+        self.assertEqual(ok[:7], ["OK", "1.0", "4096", "2000", "1048576", "196608", "60"])
+        self.assertEqual(ok[7], "net=signal;caps=groups,photos,sendphotos,reply,receipts,note;gw=" + cg.VERSION)
+        self.assertEqual(w.line(), ["X", "502", "-", "signal-cli is not running"])       # (no signal-cli)
         w.send("PING")
         self.assertEqual(w.line(), ["p"])
         w.send("BYE")
         self.assertIsNone(w.line())
 
     def test_signal_cli_there_says_unlinked(self):
-        open(os.path.join(self.dir, "socket"), "w").close()
+        fake = FakeSignal(self.sock)
+        self.addCleanup(fake.stop)
         w = self.wire()
         self.passed(w)
         self.assertEqual(w.line()[0], "OK")
@@ -191,8 +214,11 @@ class OpeningTest(Base):
         w.send("HELLO", "1", "signal", "0.9", "XYZ")      # (a cnonce that is not 32 hex: closed)
         self.assertIsNone(w.line())
         w = self.wire()
-        w.send("HELLO", "1", "carrierpigeon", "0.9", "a" * 32)
-        self.assertEqual(w.line()[:3], ["X", "404", "HELLO"])
+        w.send("HELLO", "1", "telegram", "0.9", "a" * 32)
+        self.assertEqual(w.line(), ["X", "421", "HELLO", "signal"])      # (not in 1.0)
+        w = self.wire()
+        w.send("HELLO", "1", "signal", "0.9", "a" * 32, "charset=latin1")
+        self.assertEqual(w.line()[:3], ["X", "426", "HELLO"])
 
     def test_no_secret_no_service(self):
         os.remove(os.path.join(self.dir, "secret"))

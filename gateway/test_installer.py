@@ -1632,20 +1632,44 @@ class ClaudeTest(Base):
         self.assertIsNone(self.unit("chatgate"))
         self.assertEqual((self.pi.read("/var/lib/chatgate/secret") or "").strip(), new)
         self.assertIn("/var/lib/chatgate", self.out)
+        self.assertEqual(self.run_ag("install", "chat"), 0, self.err)
+        self.pi.write("/var/lib/chat-signal/data/x", "keys")
+        self.assertEqual(self.run_ag("remove", "chat", "--forget"), 0, self.err)       # (only this wipes)
+        self.assertFalse(self.pi.exists("/var/lib/chatgate/secret"))
+        self.assertFalse(self.pi.exists("/var/lib/chat-signal"))
+        self.assertIn("with its secret", self.out)
 
     def test_chat_signal_unit(self):
-        """signal-cli's unit, where signal-cli is installed: its own user, a socket for chatgate and nobody, no
-        computer on the home network reachable from it"""
+        """signal-cli's unit, where signal-cli is installed: its own user, a socket for chatgate (in its group) and
+        nobody, no computer on the home network reachable from it but the name server"""
         self.pi.write(ag.Chat.SIGNAL_BIN, "#!/bin/sh\n", mode=0o755)
+        self.pi.write("/etc/resolv.conf", "nameserver 192.168.1.1\nnameserver 127.0.0.53\nnameserver 9.9.9.9\n")
         self.assertEqual(self.run_ag("install", "chat"), 0, self.err)
         unit = self.unit("chat-signal")
-        for want in ("User=chat-signal", "RuntimeDirectoryMode=0750", "StateDirectoryMode=0700", "UMask=0027",
+        for want in ("User=chat-signal", "RuntimeDirectoryMode=0750", "StateDirectoryMode=0700", "UMask=0007",
                      "MemoryMax=512M", "IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16", "ProtectSystem=strict",
-                     "daemon --socket /run/chat-signal/socket"):
+                     "daemon --socket /run/chat-signal/socket", "IPAddressAllow=192.168.1.1", "IPAddressAllow=9.9.9.9"):
             self.assertIn(want, unit)
-        self.assertNotIn("IPAddressAllow", unit)
+        self.assertNotIn("IPAddressAllow=127", unit)
+        self.assertIn(("usermod", "-a", "-G", "chat-signal", "chatgate"), self.pi.cmds)
         self.assertEqual(self.run_ag("remove", "chat"), 0, self.err)
         self.assertIsNone(self.unit("chat-signal"))
+
+    def test_chat_pictures_as_pens_through_webs_aerapens(self):
+        """aerapens behind a socket of chatgate's own, where web's build is; none where it isn't"""
+        self.assertEqual(self.run_ag("install", "chat"), 0, self.err)
+        self.assertIsNone(self.pi.read("/etc/systemd/system/chatgate-pens.socket"))
+        self.pi.write(ag.Web.PENS_DIR + "/aerapens", "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.run_ag("install", "chat"), 0, self.err)
+        sock = self.pi.read("/etc/systemd/system/chatgate-pens.socket")
+        self.assertIn("ListenStream=/run/chatgate-pens.sock", sock)
+        self.assertIn("SocketUser=chatgate", sock)
+        service = self.pi.read("/etc/systemd/system/chatgate-pens@.service")
+        for want in ("PrivateNetwork=yes", "DynamicUser=yes", "LimitAS=64M", "RestrictAddressFamilies=AF_UNIX"):
+            self.assertIn(want, service)
+        self.assertEqual(self.run_ag("remove", "chat"), 0, self.err)
+        self.assertIsNone(self.pi.read("/etc/systemd/system/chatgate-pens.socket"))
+        self.assertIsNone(self.pi.read("/etc/systemd/system/chatgate-pens@.service"))
 
     def test_backup_store_refused(self):
         """a store without hard links (FAT, exFAT, APFS) is refused before
