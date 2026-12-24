@@ -637,7 +637,7 @@ class PageTest(unittest.TestCase):
         d = json.loads(body)
         self.assertEqual(sorted(d), ["ataris", "computer", "events", "gateway", "health", "network", "services", "settings", "storage"])
         self.assertEqual([s["key"] for s in d["services"]],
-                         ["mail", "dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "net",
+                         ["mail", "dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "net", "chat",
                       "claude"])
 
     def test_who_may_see_it(self):

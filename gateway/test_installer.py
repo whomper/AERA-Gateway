@@ -1602,6 +1602,51 @@ class ClaudeTest(Base):
         self.assertIsNone(self.unit("netgate"))
         self.assertIn("kept", self.out)
 
+    def test_chat(self):
+        """chatgate (EChat's Signal gateway, chat-signal branch): port 8880, a secret made at the first install and
+        shown once, kept by an update, made again only with --new-secret; the folder 0700; signal-cli's unit only
+        where signal-cli is installed; install all leaves it out; a remove keeps the secret and the messages"""
+        self.assertEqual(self.run_ag("install", "chat", "--allow", "192.168.1.60"), 0, self.err)
+        self.assertEqual(self.execstart("chatgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/chatgate.py "
+                                                     "--port 8880 --allow 192.168.1.60")
+        unit = self.unit("chatgate")
+        for want in ("User=chatgate", "StateDirectory=chatgate", "StateDirectoryMode=0700", "ProtectSystem=strict",
+                     "NoNewPrivileges=yes"):
+            self.assertIn(want, unit)
+        secret = (self.pi.read("/var/lib/chatgate/secret") or "").strip()
+        self.assertRegex(secret, r"^[0-9A-Z]{4}(-[0-9A-Z]{4}){3}$")
+        self.assertIn(secret, self.out)                                  # (shown, once)
+        self.assertTrue(self.pi.exists("/opt/aera-gateway/chatgate.py"))
+        self.assertIsNone(self.unit("chat-signal"))                      # (no signal-cli: no unit for it)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertEqual((self.pi.read("/var/lib/chatgate/secret") or "").strip(), secret)
+        self.assertNotIn(secret, self.out)
+        self.assertEqual(self.run_ag("install", "chat", "--new-secret"), 0, self.err)
+        new = (self.pi.read("/var/lib/chatgate/secret") or "").strip()
+        self.assertNotEqual(new, secret)
+        self.assertIn(new, self.out)
+        self.assertEqual(self.run_ag("install", "chat"), 0, self.err)    # (no option: the secret stays)
+        self.assertEqual((self.pi.read("/var/lib/chatgate/secret") or "").strip(), new)
+        self.assertIn("--port 8880 --allow 192.168.1.60", self.execstart("chatgate"))
+        self.assertEqual(self.run_ag("remove", "chat"), 0, self.err)
+        self.assertIsNone(self.unit("chatgate"))
+        self.assertEqual((self.pi.read("/var/lib/chatgate/secret") or "").strip(), new)
+        self.assertIn("/var/lib/chatgate", self.out)
+
+    def test_chat_signal_unit(self):
+        """signal-cli's unit, where signal-cli is installed: its own user, a socket for chatgate and nobody, no
+        computer on the home network reachable from it"""
+        self.pi.write(ag.Chat.SIGNAL_BIN, "#!/bin/sh\n", mode=0o755)
+        self.assertEqual(self.run_ag("install", "chat"), 0, self.err)
+        unit = self.unit("chat-signal")
+        for want in ("User=chat-signal", "RuntimeDirectoryMode=0750", "StateDirectoryMode=0700", "UMask=0027",
+                     "MemoryMax=512M", "IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16", "ProtectSystem=strict",
+                     "daemon --socket /run/chat-signal/socket"):
+            self.assertIn(want, unit)
+        self.assertNotIn("IPAddressAllow", unit)
+        self.assertEqual(self.run_ag("remove", "chat"), 0, self.err)
+        self.assertIsNone(self.unit("chat-signal"))
+
     def test_backup_store_refused(self):
         """a store without hard links (FAT, exFAT, APFS) is refused before
         anything changes, saying ext4; nor a system folder"""
@@ -1865,6 +1910,8 @@ class ClaudeTest(Base):
         self.assertEqual(self.run_ag("install", "all", "--allow", "192.168.1.60", "--from", self.src), 0, self.err)
         self.assertIn("Installed: dav, ftp, web, %sradio, update, video, backup, net, dash, claude" %
                       ("pdf, " if os.path.isdir(os.path.join(ag.Pdf.PDF_SRC, "epdf")) else ""), self.out)
+        self.assertIn("chat (EChat's Signal gateway waits", self.out)
+        self.assertIsNone(self.unit("chatgate"))
         self.assertIn("translate (its engine needs a Pi with 4 GB of memory or more; this one has 1902 MB)", self.out)
         self.assertIsNone(self.unit("translategate"))
 

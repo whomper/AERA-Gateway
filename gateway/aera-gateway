@@ -14,6 +14,7 @@ says how they are.
   sudo ./aera-gateway install radio                         EPlay's web radio (radiogate)
   sudo ./aera-gateway install update                        EUpdate's way to GitHub on an ST (updategate)
   sudo ./aera-gateway install net                           NETTEST's partner, always listening (netgate)
+  sudo ./aera-gateway install chat                          EChat's gateway to Signal (chatgate; on request)
   sudo ./aera-gateway install dash                          the dashboard, http://GATEWAY:8888/ (dashgate)
   sudo ./aera-gateway install claude --network --atari ATARI_IP
                                                             ClaudeST's bridge (claude-st)
@@ -68,7 +69,7 @@ OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
          "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py",
-         "backupgate.py", "netgate.py", "netbench.py", "webgatecare.py", "storage.py", "healthcheck.py")
+         "backupgate.py", "netgate.py", "netbench.py", "chatgate.py", "webgatecare.py", "storage.py", "healthcheck.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 # the Docker image (docker/Dockerfile) is made by this installer's own
@@ -2579,6 +2580,130 @@ class Net(Gateway):
             "Each run shows on the dashboard: http://%s:8888/" % ip])
 
 
+class Chat(Gateway):
+    """chatgate: EChat's Signal gateway (EChat's docs/GATEWAY-SIGNAL.md,
+    protocol 1; on the chat-signal branch, not released until the owner has
+    decided its packages, the Signal terms and the machine). The Atari
+    proves it knows a secret made here at the install (shown once, kept
+    in /var/lib/chatgate/secret, 0600); signal-cli, when it is installed,
+    runs as a unit of its own (chat-signal) that chatgate reaches through a
+    socket and nothing else reaches. Port 8880 is EChat's, put to the owner
+    with the packages. install all leaves it out unless it is installed."""
+    key, name, script = "chat", "chatgate", "chatgate.py"
+    title = "EChat's gateway to Signal"
+    removed = ("chatgate removed. Its secret and its messages are kept in /var/lib/chatgate "
+               "(sudo rm -r /var/lib/chatgate forgets them).")
+    state = True                            # (the secret and the last messages, kept through an update and a remove)
+    PORT = 8880                             # (one constant: the port is the owner's decision)
+    STATE = "/var/lib/chatgate"
+    SECRET = STATE + "/secret"
+    SIGNAL_UNIT = "chat-signal"
+    SIGNAL_BIN = "/opt/signal-cli/bin/signal-cli"
+
+    def __init__(self):
+        self.new_secret = False
+        self.fresh = None                   # (a secret made by this run, to show once)
+
+    def options(self, ap):
+        super().options(ap)
+        ap.add_argument("--port", type=int, help="the port on the Gateway (%d is the default)" % self.PORT)
+        ap.add_argument("--new-secret", action="store_true", default=None,
+                        help="make a new secret and show it once (the Atari's EChat then needs it again)")
+        ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every connection")
+        ap.add_argument("--no-verbose", dest="verbose", action="store_false")
+
+    def apply(self, ns, o):
+        super().apply(ns, o)
+        for k in ("port", "verbose"):
+            if getattr(o, k) is not None:
+                setattr(ns, k, getattr(o, k))
+        self.new_secret = bool(getattr(o, "new_secret", None))
+
+    def args(self, ns):
+        out = ["--port", str(ns.port)] + super().args(ns)
+        out += ["-v"] if ns.verbose else []
+        return out + ns.extra
+
+    def ports(self, ns):
+        return [str(ns.port)]
+
+    def describe(self, ns):
+        return "secret and messages kept in %s" % self.STATE
+
+    def unit(self, ns, keep):
+        text = super().unit(ns, keep)
+        # (nobody but the service reads its folder; the secret is in it)
+        return text.replace("StateDirectory=%s\n" % self.name, "StateDirectory=%s\nStateDirectoryMode=0700\n" % self.name)
+
+    def before_start(self, pi):
+        """the secret: made at the first install, and again only on --new-secret"""
+        self.fresh = None
+        if self.new_secret or not (pi.read(self.SECRET) or "").strip():
+            secret = load(HERE, self.script).make_secret()
+            pi.write(self.SECRET, secret + "\n", mode=0o600, owner="%s:%s" % (self.name, self.name))
+            self.fresh = secret
+
+    def tell(self, ns, ip):
+        lines = ["",
+                 "chatgate is running. In EChat on the Atari: Gateway %s, port %s." % (ip, ns.port)]
+        if self.fresh:
+            lines += ["The secret (shown once; write it into EChat's settings now):",
+                      "   %s" % self.fresh,
+                      "To make a new one: sudo aera-gateway install chat --new-secret"]
+        else:
+            lines.append("Its secret is the one made at the first install (a new one: install chat --new-secret).")
+        return "\n".join(lines)
+
+    @classmethod
+    def signal_unit(cls):
+        """signal-cli's unit: a JVM that talks to Signal and to chatgate's socket only. It is written
+        only where signal-cli is installed (the packages are the owner's decision)."""
+        return "\n".join([
+            "[Unit]",
+            "Description=signal-cli for EChat's Signal gateway",
+            "After=network-online.target",
+            "Wants=network-online.target",
+            "",
+            "[Service]",
+            "User=" + cls.SIGNAL_UNIT,
+            "Group=" + cls.SIGNAL_UNIT,
+            "ExecStart=%s --config /var/lib/%s daemon --socket /run/%s/socket --receive-mode on-start"
+            % (cls.SIGNAL_BIN, cls.SIGNAL_UNIT, cls.SIGNAL_UNIT),
+            "StateDirectory=" + cls.SIGNAL_UNIT,
+            "StateDirectoryMode=0700",
+            "RuntimeDirectory=" + cls.SIGNAL_UNIT,
+            "RuntimeDirectoryMode=0750",
+            "UMask=0027",
+            "MemoryMax=512M",
+            "# Signal's servers on the internet, and no computer on the home network",
+            "IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe80::/10",
+            "Restart=always",
+            "RestartSec=10",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+            "ProtectHome=yes",
+            "PrivateTmp=yes",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            ""])
+
+    def started(self, pi, ns):
+        self.new_secret = False
+        if pi.exists(self.SIGNAL_BIN):
+            if not pi.ok("id", self.SIGNAL_UNIT):
+                pi.run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", self.SIGNAL_UNIT)
+            pi.write(unit_path(self.SIGNAL_UNIT), self.signal_unit())
+            pi.run("systemctl", "daemon-reload")
+            pi.run("systemctl", "enable", "--now", self.SIGNAL_UNIT + ".service", check=False, out="hide")
+
+    def after_remove(self, pi):
+        if pi.exists(unit_path(self.SIGNAL_UNIT)):
+            pi.run("systemctl", "disable", "--now", self.SIGNAL_UNIT + ".service", check=False, out="hide", errors=False)
+            pi.remove(unit_path(self.SIGNAL_UNIT))
+            pi.run("systemctl", "daemon-reload")
+
+
 class Update(Gateway):
     """updategate: GitHub for EUpdate on an Atari without a Direct
     connection (an ST), its HTTPS made here and only to GitHub's hosts
@@ -2816,7 +2941,7 @@ class Dash(Gateway):
 
 DASH = Dash()
 BACKUP_SVC = Backup()
-GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, Net(), DASH]
+GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, Net(), Chat(), DASH]
 
 
 JOURNAL_DROPIN = "/etc/systemd/journald.conf.d/aera-gateway.conf"
@@ -3292,7 +3417,7 @@ NAMES = {"email": "mail", "emailgate": "mail", "cal": "dav", "ecal": "dav", "eco
          "epdf": "pdf", "econvert": "pdf", "pdfgate": "pdf",
          "translation": "translate", "translategate": "translate",
          "eplay": "radio", "radiogate": "radio", "eupdate": "update", "updategate": "update",
-         "evideo": "video", "videogate": "video", "ebackup": "backup", "backupgate": "backup", "nettest": "net", "netgate": "net",
+         "evideo": "video", "videogate": "video", "ebackup": "backup", "backupgate": "backup", "nettest": "net", "netgate": "net", "echat": "chat", "chatgate": "chat", "signal": "chat",
          "dashboard": "dash", "dashgate": "dash"}
 
 
@@ -3398,6 +3523,10 @@ def install_all(pi, o, src=HERE):
         if svc.key == "translate" and not svc.installed(pi) and not svc.memory_ok(pi):
             skipped.append("translate (its engine needs a Pi with 4 GB of memory or more; this one has %d MB)"
                            % svc.memory(pi))
+            continue
+        if svc.key == "chat" and not svc.installed(pi):
+            skipped.append("chat (EChat's Signal gateway waits for the packages it needs to be decided: "
+                           "name it to install it)")
             continue
         if svc is CLAUDE:
             argv = ["--from", o.source] if o.source else []

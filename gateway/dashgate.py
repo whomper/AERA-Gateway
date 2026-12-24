@@ -76,6 +76,7 @@ SERVICES = [
     ("video", "videogate", "videogate.py", "EVideo", "videos in the Atari's own frames", [8780]),
     ("backup", "backupgate", "backupgate.py", "EBackup", "backups kept as versions", [8980]),
     ("net", "netgate", "netgate.py", "NETTEST", "the network measured, TCP and UDP", [8799]),
+    ("chat", "chatgate", "chatgate.py", "EChat", "messages through Signal", [8880]),
     ("claude", "claude-st", "claude_bridge.py", "ClaudeST", "STinG to claude.ai", [2323]),
 ]
 BY_KEY = {s[0]: s for s in SERVICES}
