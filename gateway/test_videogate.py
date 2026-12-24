@@ -430,7 +430,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.12, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.13, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -511,9 +511,12 @@ def main():
         # frame after it whole; one scene only one palette
         s, _, b = g.get("/play?" + q(url="http://127.0.0.1:%d/scenes" % wport, fmt="st4", w=160, h=96, fps=1250))
         pk, _ = packets(b)
+        check(s == 200 and sum(1 for x in pk if x[0] == "P") == 1, "two scenes, scenes not asked for: one palette, as 1.0 to 1.2 take it")
+        s, _, b = g.get("/play?" + q(url="http://127.0.0.1:%d/scenes" % wport, fmt="st4", w=160, h=96, fps=1250, scenes=1))
+        pk, _ = packets(b)
         ps = [i for i, x in enumerate(pk) if x[0] == "P"]
         check(s == 200 and len(ps) == 2 and pk[ps[0]][2] != pk[ps[1]][2],
-              "two scenes: two palettes (%d), unlike" % len(ps))
+              "two scenes, scenes=1: two palettes (%d), unlike" % len(ps))
         nxt = [x for x in pk[ps[1]:] if x[0] in ("V", "Q")][0] if len(ps) == 2 else None
         check(nxt is not None and nxt[1] & 1, "the frame after the new palette is a whole picture")
         s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))
