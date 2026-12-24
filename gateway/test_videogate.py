@@ -398,6 +398,10 @@ def main():
                     "-c:v", "ffv1", clip], check=True)
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25:duration=7",
                     "-c:v", "ffv1", os.path.join(www, "clip7.mkv")], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x203080:s=480x270:r=25:d=3,noise=alls=20:allf=t",
+                    "-f", "lavfi", "-i", "color=c=0xe08020:s=480x270:r=25:d=3,noise=alls=20:allf=t",
+                    "-filter_complex", "[0:v][1:v]concat=n=2:v=1[o]", "-map", "[o]", "-c:v", "ffv1",
+                    os.path.join(www, "scenes.mkv")], check=True)
     srv, wport = serve(www)
     media = "http://127.0.0.1:%d/clip.mkv" % wport
     page = "https://videos.example.org/watch?v=abc"
@@ -408,6 +412,8 @@ def main():
         home: {"title": "home", "duration": 4, "width": 480, "height": 270, "url": media},
         "http://127.0.0.1:%d/seven" % wport: {"title": "7 s", "duration": 7, "width": 320, "height": 180,
                                               "url": "http://127.0.0.1:%d/clip7.mkv" % wport},
+        "http://127.0.0.1:%d/scenes" % wport: {"title": "two scenes", "duration": 6, "width": 480, "height": 270,
+                                               "url": "http://127.0.0.1:%d/scenes.mkv" % wport},
         "https://videos.example.org/nourl": {"title": "x", "width": 480, "height": 270},
         "https://videos.example.org/broken": {"title": "x", "width": 480, "height": 270,
                                               "url": "http://127.0.0.1:%d/none.mkv" % wport},
@@ -420,10 +426,11 @@ def main():
     os.chmod(yt, os.stat(yt).st_mode | stat.S_IEXEC)
     # videos.example.org must resolve for the address check: the test's own hosts file is not ours to
     # change, so the "page" is checked through a name that resolves: localhost stands in with --allow-local
+    os.environ["AERAVID_GAUGE_VERDICT"] = "1"      # (tiles=1: the gauge's verdict said tiles, whatever it found)
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.10, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.12, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -500,6 +507,18 @@ def main():
         check(s == 200 and all(r == g_ == b_ for r, g_, b_ in palette_of(b)), "col=grey: a palette of greys")
         s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, col="bw"))
         check(s == 200 and set(palette_of(b)) == {(0, 0, 0), (255, 255, 255)}, "col=bw: black and white")
+        # (1.11) a palette for each scene: two scenes of other colours, the second one's palette in the stream, the
+        # frame after it whole; one scene only one palette
+        s, _, b = g.get("/play?" + q(url="http://127.0.0.1:%d/scenes" % wport, fmt="st4", w=160, h=96, fps=1250))
+        pk, _ = packets(b)
+        ps = [i for i, x in enumerate(pk) if x[0] == "P"]
+        check(s == 200 and len(ps) == 2 and pk[ps[0]][2] != pk[ps[1]][2],
+              "two scenes: two palettes (%d), unlike" % len(ps))
+        nxt = [x for x in pk[ps[1]:] if x[0] in ("V", "Q")][0] if len(ps) == 2 else None
+        check(nxt is not None and nxt[1] & 1, "the frame after the new palette is a whole picture")
+        s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))
+        pk, _ = packets(b)
+        check(s == 200 and sum(1 for x in pk if x[0] == "P") == 1, "one scene: one palette")
         mine = "ffffff000000ff000000ff00" + "0000ff" + "00ffff" + "ffff00" + "ff00ff" + "bbbbbb" * 8
         s, _, b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250, pal=mine))
         check(s == 200 and palette_of(b) == [tuple(bytes.fromhex(mine)[i:i + 3]) for i in range(0, 48, 3)],
@@ -519,6 +538,19 @@ def main():
         cl = [struct.unpack(">L", p[2][:4])[0] for p in fr if p[1] & 2]
         check(s == 200 and len(cl) == 2 and cl[0] == 0 and 1900 <= cl[1] <= 2100,
               "vq=1 from 3 s: the book cleared at the first frame and at 5 s of the video (%s ms from at)" % cl)
+        # tiles=1 (1.12): asked for, the answer is V frames until aeravid's gauge says tiles (not within a short test)
+        s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250, tiles=1))
+        pk, whole = packets(b)
+        fr = [p for p in pk if p[0] in "VQT"]
+        ts = [p for p in fr if p[0] == "T"]
+        check(s == 200 and whole and fr and all(p[0] in "VT" for p in fr), "tiles=1: a stream of V and T frames (%d)" % len(fr))
+        check(ts and ts[0][1] == 3 and fr[0][0] == "V" and fr.index(ts[0]) > 40 and all(p[0] == "T" for p in fr[fr.index(ts[0]):]),
+              "tiles=1, the gauge's verdict said tiles: V frames, then T from the 41st on, the first whole with the book cleared (%d T)" % len(ts))
+        s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250, tiles=2))
+        check(s == 400, "tiles=2: 400")
+        # (1.12) aeravid's tile gauge is the Gateway's report: nothing of it reaches the Atari
+        s, _, b = g.get("/play?" + q(url=url7, fmt="st4", w=160, h=96, fps=1250))
+        check(s == 200 and not any(p[0] == "G" for p in packets(b)[0]) and packets(b)[1], "the gauge's G packet is not sent on")
         # udp= (1.5, docs/UDP.md): the same stream as datagrams, the token, healed loss, the refresh, the
         # fallback to TCP, the end when the Atari stops reporting
         s, _, tcp_b = g.get("/play?" + q(url=url, fmt="st4", w=160, h=96, fps=1250))
