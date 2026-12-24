@@ -50,6 +50,9 @@ beside this file). The Atari only copies. The protocol is EVideo's
         col   screen (the default), grey, or bw (black and white)
         tenc  latin1 (the default) or utf8: the title's encoding; utf8 marks
               the head (its flags' bit 0) and keeps every script (Hebrew)
+        scenes 1: a palette for each scene (a later P in the stream, 1.13; a player
+              that applies it where it is played, EVideo 1.3); without it the
+              palette of the film's first seconds alone
         tiles 1: the 8 x 8 tiles' frames (T) for st4, f6 and f8, where the gauge says
               they serve the film (1.12; a height of a multiple of 8)
         vq    1: the codebook's frames (Q) for st4, f6, f8 and tc16, the
@@ -200,7 +203,7 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.12"
+VERSION = "1.13"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
@@ -1446,10 +1449,13 @@ class Handler(BaseHTTPRequestHandler):
         if tiles not in ("0", "1"):
             raise Refused(400, "tiles: 0 or 1")
         tiles = tiles == "1" and fmt in TILE_FORMATS
-        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles
+        scenes = q.get("scenes", "0")
+        if scenes not in ("0", "1"):
+            raise Refused(400, "scenes: 0 or 1")
+        return fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles, scenes == "1"
 
     def play(self, q):
-        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles = self.params(q)
+        fmt, w, h, fps, at, kbs, par, col, pal, ahead, snd, tenc, vq, udp, tiles, scenes = self.params(q)
         jf = "jf" in q
         if jf:
             url, host = None, "Jellyfin"
@@ -1479,7 +1485,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 info = probe_kept(url, h, stop, snd is not None)
                 info["_fresh"] = lambda: probe_kept(url, h, None, snd is not None, fresh=True)
-            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc, vq, udp, tiles)
+            why = self.stream(info, fmt, w, h, fps, at, kbs, par, sent, col, pal, ahead, stop, snd, tenc, vq, udp, tiles, scenes)
         except Refused:
             raise
         except OSError:
@@ -1503,7 +1509,7 @@ class Handler(BaseHTTPRequestHandler):
             tell(self.client_address[0], "out", sent[1], int((time.time() - t0) * 1000))
 
     def stream(self, info, fmt, w, h, fps, at, kbs, par, sent, col="screen", pal=None, ahead=LEAD, stop=None, snd=None,
-               tenc="latin1", vq=False, udp=0, tiles=False):
+               tenc="latin1", vq=False, udp=0, tiles=False, scenes=False):
         media = media_of(info)
         if not media:
             aeragate.say("videogate: no stream for that video: " + why_none(info))
@@ -1741,6 +1747,7 @@ class Handler(BaseHTTPRequestHandler):
         # sample of the window's frames, before them; aeravid puts a new one in where it is much nearer)
         wlen = max(4, min(32, int(round(WINDOW_S * fps)))) if fmt in PAL_SIZE and not pal and col == "screen" else 0
         ahead_q = []
+        w_sent = False
         try:
             while True:
                 if stop is not None and stop.is_set():
@@ -1754,9 +1761,12 @@ class Handler(BaseHTTPRequestHandler):
                             if len(f1) < frame:
                                 break
                             ahead_q.append(f1)
-                        if len(ahead_q) >= 2:
+                        # (a player that doesn't ask for scenes=1 gets the stream's first palette alone, from its first window:
+                        # releases 1.0 to 1.2 apply a later P as it is taken, seconds before the scene it is for)
+                        if len(ahead_q) >= 2 and (scenes or not w_sent):
                             npick = min(WINDOW_FRAMES, len(ahead_q))
                             pick = [ahead_q[k * len(ahead_q) // npick] for k in range(npick)]
+                            w_sent = True
                             enc.stdin.write(b"W" + bytes([len(pick)]) + b"".join(pick))
                             enc.stdin.flush()
                         ahead_q.reverse()
