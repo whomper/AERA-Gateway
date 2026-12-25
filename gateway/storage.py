@@ -103,6 +103,9 @@ def plan(found, shares=None, exists=os.path.exists):
     if "video" in found:
         add("video", "video", ["/opt/videogate", "/var/lib/videogate"],
             "yt-dlp and Deno, replaced on each update; no videos kept")
+    if "chat" in found:
+        add("chat", "chat", ["/var/lib/chatgate", "/var/lib/chat-signal"],
+            "the messages kept from the link on (the last 10,000) and signal-cli's keys: kept by an update and a remove")
     add("logs", "logs", ["/var/log/journal"], "journald, capped at 200 MB (set by the Gateway)")
     rest = ["/opt/aera-gateway", "/opt/claude-st", "/var/lib/dashgate", "/var/lib/netgate", "/var/lib/eftpgate",
             "/var/lib/claude-st"]

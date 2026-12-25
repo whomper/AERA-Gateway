@@ -29,6 +29,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 - [update: EUpdate](#update-eupdate)
 - [video: EVideo](#video-evideo)
 - [net: NETTEST's partner](#net-nettests-partner)
+- [chat: EChat's Signal gateway](#chat-echats-signal-gateway)
 - [claude: ClaudeST](#claude-claudest)
 - [dash: the dashboard](#dash-the-dashboard)
 
@@ -45,6 +46,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `video`     | EVideo                    | 8780 (and 8780/udp out)          | HTTP and HTTPS to video sites, through yt-dlp   |
 | `backup`    | EBackup                   | 8980                             | nothing: keeps the backups on the Gateway            |
 | `net`       | NETTEST                   | 8799, UDP and TCP                | nothing: answers the Atari's tests              |
+| `chat`      | EChat                     | 8880 (decided 25 Dec 2026)       | signal-cli to Signal's servers, a unit of its own |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
@@ -1413,6 +1415,49 @@ says it is running and how much room is left.
   `.` or `..`, nothing empty, no slash, no control character.
 - **Log (7.3):** which Atari backed up, how many files were sent and kept, and how many
   old versions were removed; never a path or a file's contents.
+
+## chat: EChat's Signal gateway
+
+**Not released yet** (the work is on the `chat-signal` branch; port 8880, the packages and the exception to guideline 7.3
+were decided on 25 Dec 2026, and the install is the owner's own). `chatgate` is the Gateway's end of EChat's protocol 1.0 (EChat's
+`docs/GATEWAY-PROTOCOL.md`): the Atari reaches Signal through it, as a device linked to the user's phone by QR code. It
+serves Signal only; Telegram comes later, through a protocol version with TLS.
+
+### Install
+
+```
+sudo ./aera-gateway install chat [--allow ATARI_IP]
+sudo ./aera-gateway install chat --new-secret        # a new pairing secret (ends every paired connection)
+sudo ./aera-gateway remove chat [--forget]           # --forget wipes the secret, messages and signal-cli's keys
+```
+
+The install makes the **pairing secret** (`XXXX-XXXX-XXXX-XXXX`) and shows it once; type it into EChat once. It is kept in
+`/var/lib/chatgate/secret` (0600, the service's own folder, 0700). `install all` leaves `chat` out unless it is
+installed. An update keeps the secret, the messages and signal-cli's keys; a remove keeps them too, unless `--forget`.
+It adds Pillow (`python3-pil`, as web does) for the pictures; pictures as the screen's pens (an ST) use web's
+`aerapens` behind a socket of chatgate's own, so they need `web` installed.
+
+signal-cli is **not installed by the Gateway** (it needs a Java 25 runtime and a native libsignal for the Pi: the
+owner's decision). Where `/opt/signal-cli/bin/signal-cli` exists, the install writes `chat-signal.service` for it: its
+own user, `MemoryMax=512M`, no way into the home network except the name servers, and a socket only chatgate reaches.
+
+### How the Atari talks to it
+
+Plain TCP on 8880, lines of TAB-separated UTF-8 fields (4096 bytes at most, escapes `\\ \t \n \r`). The Atari opens
+with `HELLO 1 signal APPVER CNONCE CAPS`; the Gateway answers `C` with a proof that it knows the secret, the Atari answers
+`AUTH` with its own (HMAC-SHA256 over the network's name and both nonces; the secret never crosses the wire).
+**Nothing after that is encrypted**: messages cross the home network as mail does with `mail`. Then `LINK`/`SIGNOUT`,
+`LIST`, `OPEN`/`NEXT`/`CLOSE`, `SEND`, `READ`, `PAL`/`PIC` (a baseline JPEG, or pens for an ST), `PUT` (the user's JPEG
+or PNG, 1 MB), `STOP`, `PING`, `BYE`. The wire is the protocol's document; this page only says what the Gateway keeps.
+
+### Limits, security, log
+
+- **History starts at the link**: signal-cli keeps none for a linked device, so the Gateway keeps its own store
+  (SQLite in `/var/lib/chatgate/signal`, the last 10,000 messages, plain text, 0600). It holds the numbers and names
+  signal-cli needs; none of them is an id on the wire.
+- Three connections at once, 30 lines per 10 s, a wrong proof five times in 60 s locks that address out for 300 s,
+  a connection silent for 90 s is closed.
+- The log names an address and counts. Never a secret, proof, nonce, number, name, message or path.
 
 ## claude: ClaudeST
 

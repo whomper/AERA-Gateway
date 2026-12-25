@@ -14,6 +14,7 @@ says how they are.
   sudo ./aera-gateway install radio                         EPlay's web radio (radiogate)
   sudo ./aera-gateway install update                        EUpdate's way to GitHub on an ST (updategate)
   sudo ./aera-gateway install net                           NETTEST's partner, always listening (netgate)
+  sudo ./aera-gateway install chat                          EChat's gateway to Signal (chatgate; on request)
   sudo ./aera-gateway install dash                          the dashboard, http://GATEWAY:8888/ (dashgate)
   sudo ./aera-gateway install claude --network --atari ATARI_IP
                                                             ClaudeST's bridge (claude-st)
@@ -68,7 +69,7 @@ OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
          "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py",
-         "backupgate.py", "netgate.py", "netbench.py", "webgatecare.py", "storage.py", "healthcheck.py")
+         "backupgate.py", "netgate.py", "netbench.py", "chatgate.py", "chatsignal.py", "chatstore.py", "chatpics.py", "webgatecare.py", "storage.py", "healthcheck.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")
 # the Docker image (docker/Dockerfile) is made by this installer's own
@@ -399,6 +400,30 @@ def word_off(pi):
         pi.remove("/run/%s.sock" % name)
     if there:
         pi.run("systemctl", "daemon-reload")
+
+
+def pens_units(user, sock, pens_dir, for_whom):
+    """(the socket's unit, the service's) of aerapens for user: one aerapens a connection, as a user of its own,
+    with little memory and time, nothing but its socket (webgate's, and chatgate's own)"""
+    socket_unit = "\n".join([
+        "[Unit]", "Description=aerapens' socket: pictures as the Atari's pens, for %s" % for_whom, "",
+        "[Socket]", "ListenStream=" + sock, "Accept=yes",
+        "SocketUser=" + user, "SocketGroup=" + user, "SocketMode=0600", "MaxConnections=8", "",
+        "[Install]", "WantedBy=sockets.target", ""])
+    service = "\n".join([
+        "[Unit]", "Description=aerapens: one picture as the Atari's pens, for %s" % for_whom, "",
+        "[Service]",
+        "ExecStart=%s/aerapens" % pens_dir,
+        "StandardInput=socket", "StandardOutput=socket", "StandardError=journal",
+        "DynamicUser=yes",
+        "LimitAS=64M", "LimitCPU=2", "RuntimeMaxSec=5",
+        "PrivateNetwork=yes", "PrivateTmp=yes", "PrivateDevices=yes",
+        "ProtectSystem=strict", "ProtectHome=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
+        "ProtectControlGroups=yes", "NoNewPrivileges=yes", "MemoryDenyWriteExecute=yes",
+        "LockPersonality=yes", "RestrictAddressFamilies=AF_UNIX", "RestrictNamespaces=yes",
+        "SystemCallArchitectures=native", "SystemCallFilter=@system-service",
+        "SystemCallFilter=~@network-io @privileged @resources", ""])
+    return socket_unit, service
 
 
 def join_translate(pi, user):
@@ -1616,25 +1641,7 @@ class Web(Gateway):
         """(the socket's unit, the service's): one aerapens a connection, as
         a user of its own, with little memory and time, nothing but its
         socket"""
-        socket_unit = "\n".join([
-            "[Unit]", "Description=aerapens' socket: pictures as the Atari's pens, for webgate", "",
-            "[Socket]", "ListenStream=" + self.PENS_SOCKET, "Accept=yes",
-            "SocketUser=" + self.name, "SocketGroup=" + self.name, "SocketMode=0600", "MaxConnections=8", "",
-            "[Install]", "WantedBy=sockets.target", ""])
-        service = "\n".join([
-            "[Unit]", "Description=aerapens: one picture as the Atari's pens, for webgate", "",
-            "[Service]",
-            "ExecStart=%s/aerapens" % self.PENS_DIR,
-            "StandardInput=socket", "StandardOutput=socket", "StandardError=journal",
-            "DynamicUser=yes",
-            "LimitAS=64M", "LimitCPU=2", "RuntimeMaxSec=5",
-            "PrivateNetwork=yes", "PrivateTmp=yes", "PrivateDevices=yes",
-            "ProtectSystem=strict", "ProtectHome=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
-            "ProtectControlGroups=yes", "NoNewPrivileges=yes", "MemoryDenyWriteExecute=yes",
-            "LockPersonality=yes", "RestrictAddressFamilies=AF_UNIX", "RestrictNamespaces=yes",
-            "SystemCallArchitectures=native", "SystemCallFilter=@system-service",
-            "SystemCallFilter=~@network-io @privileged @resources", ""])
-        return socket_unit, service
+        return pens_units(self.name, self.PENS_SOCKET, self.PENS_DIR, "webgate")
 
     def build_jsc(self, pi):
         """aerajsc from this copy's jsc/ (EWeb's tools/jsc and QuickJS), built
@@ -2579,6 +2586,314 @@ class Net(Gateway):
             "Each run shows on the dashboard: http://%s:8888/" % ip])
 
 
+class Chat(Gateway):
+    """chatgate: EChat's Signal gateway (EChat's docs/GATEWAY-SIGNAL.md,
+    protocol 1; on the chat-signal branch, not released until the owner has
+    decided its packages, the Signal terms and the machine). The Atari
+    proves it knows a secret made here at the install (shown once, kept
+    in /var/lib/chatgate/secret, 0600); signal-cli, when it is installed,
+    runs as a unit of its own (chat-signal) that chatgate reaches through a
+    socket and nothing else reaches. Port 8880 is EChat's, put to the owner
+    with the packages. install all leaves it out unless it is installed."""
+    key, name, script = "chat", "chatgate", "chatgate.py"
+    title = "EChat's gateway to Signal"
+    packages = ("python3-pil",)             # Pillow: the pictures made for the Atari (already web's)
+    removed = ("chatgate removed. Its secret, its messages and signal-cli's keys are kept in /var/lib/chatgate and "
+               "/var/lib/chat-signal (remove chat --forget wipes them).")
+    state = True                            # (the secret and the last messages, kept through an update and a remove)
+    PORT = 8880                             # (EChat's `chat`, decided 25 Dec 2026; one constant)
+    STATE = "/var/lib/chatgate"
+    SECRET = STATE + "/secret"
+    SIGNAL_UNIT = "chat-signal"
+    SIGNAL_BIN = "/opt/signal-cli/bin/signal-cli"
+    # signal-cli on the Pi (the owner's route, 25 Dec 2026; the packages are his to approve): pinned, checked
+    # against its published sum, put in /opt/signal-cli and /opt/signal-cli-jre, root's and read-only to the service
+    SIGNAL_CLI = {"version": "0.14.11",
+                  "url": "https://github.com/AsamK/signal-cli/releases/download/v0.14.11/signal-cli-0.14.11.tar.gz",
+                  "sha256": "8653c5eb2b6ca7ba7561a198142b5534b7aa082460e4080afa2968948d969c77"}
+    SIGNAL_JRE = {"version": "25.0.5.1+2",         # Temurin's JRE 25 for 64-bit ARM, glibc: runs on bullseye and bookworm
+                  "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/"
+                         "OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz",
+                  "sha256": "c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b"}
+    # libsignal 0.108.8's JNI library for 64-bit ARM, our own build (.github/workflows/libsignal-arm64.yml, run 51753968035,
+    # from Signal's tag b248c7c0 in Debian bullseye: it needs glibc 2.30), carried as an asset of the release that has the
+    # installer with this pin (the Release workflow checks the sum and the address before it goes in)
+    SIGNAL_LIB = {"url": "https://github.com/whomper/AERA-Gateway/releases/download/v2.11/libsignal_jni_aarch64.so",
+                  "sha256": "7e22a83764e3561f80edacf1a81a6b382c64dd22087b80369e8b35ea6e4f1c32", "glibc": "2.31"}
+    SIGNAL_DIR, JRE_DIR = "/opt/signal-cli", "/opt/signal-cli-jre"
+    SIGNAL_OPTS = "-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:MaxMetaspaceSize=128m"
+    MIN_MEMORY = 1800       # MB: a "2 GB" Pi shows about 1.9 GB; signal-cli idle is about 130 MB, linked more
+    MIN_AVAILABLE = 700     # MB free to use when it is installed
+    PENS = "chatgate-pens"                  # aerapens for the pictures as pens, web's build behind a socket of this service
+    PENS_SOCKET = "/run/chatgate-pens.sock"
+
+    def __init__(self):
+        self.new_secret = False
+        self.want_signal = False            # install --signal: signal-cli and its runtime, once; later updates keep them current
+        self.forget = False                 # remove --forget: the secret, the messages and signal-cli's keys too
+        self.fresh = None                   # (a secret made by this run, to show once)
+
+    def options(self, ap):
+        super().options(ap)
+        ap.add_argument("--port", type=int, help="the port on the Gateway (%d is the default)" % self.PORT)
+        ap.add_argument("--new-secret", action="store_true", default=None,
+                        help="make a new secret and show it once (the Atari's EChat then needs it again)")
+        ap.add_argument("--signal", action="store_true", default=None,
+                        help="also install signal-cli with its Java 25 runtime (about 330 MB, 64-bit Pi, 2 GB or more)")
+        ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every connection")
+        ap.add_argument("--no-verbose", dest="verbose", action="store_false")
+
+    def apply(self, ns, o):
+        super().apply(ns, o)
+        for k in ("port", "verbose"):
+            if getattr(o, k) is not None:
+                setattr(ns, k, getattr(o, k))
+        self.new_secret = bool(getattr(o, "new_secret", None))
+        self.want_signal = bool(getattr(o, "signal", None))
+
+    def args(self, ns):
+        out = ["--port", str(ns.port)] + super().args(ns)
+        out += ["-v"] if ns.verbose else []
+        return out + ns.extra
+
+    def ports(self, ns):
+        return [str(ns.port)]
+
+    def describe(self, ns):
+        return "secret and messages kept in %s" % self.STATE
+
+    def unit(self, ns, keep):
+        text = super().unit(ns, keep)
+        # (nobody but the service reads its folder; the secret is in it)
+        return text.replace("StateDirectory=%s\n" % self.name, "StateDirectory=%s\nStateDirectoryMode=0700\n" % self.name)
+
+    def memory(self, pi, field="MemTotal"):
+        m = re.search(r"^%s:\s+(\d+) kB" % field, pi.read("/proc/meminfo") or "", re.M)
+        return int(m.group(1)) // 1024 if m else None
+
+    def signal_check(self, pi):
+        """Failed, saying why, where signal-cli can't run on this computer (before anything changes)"""
+        if IMAGE:
+            return
+        if pi.out("uname", "-m").strip() not in ("aarch64", "arm64"):
+            raise Failed("signal-cli's runtime is made here for the 64-bit Raspberry Pi OS (uname -m says %s)." %
+                         (pi.out("uname", "-m").strip() or "nothing"))
+        total, free = self.memory(pi), self.memory(pi, "MemAvailable")
+        if total is not None and total < self.MIN_MEMORY:
+            raise Failed("signal-cli needs a Pi with 2 GB of memory or more; this one has %d MB." % total)
+        if free is not None and free < self.MIN_AVAILABLE:
+            raise Failed("signal-cli needs about %d MB free to run beside the other services; %d MB is free now "
+                         "(stop something, or add swap)." % (self.MIN_AVAILABLE, free))
+        if not self.SIGNAL_LIB:
+            raise Failed("signal-cli's 64-bit ARM libsignal isn't in this release yet: nothing was installed.")
+        # (the library is built against a glibc: a Pi whose own is older can't load it; bullseye has 2.31, bookworm 2.36)
+        m = re.search(r"(\d+)\.(\d+)", pi.out("getconf", "GNU_LIBC_VERSION"))
+        need = tuple(int(x) for x in self.SIGNAL_LIB.get("glibc", "2.31").split("."))
+        if m and (int(m.group(1)), int(m.group(2))) < need:
+            raise Failed("signal-cli's libsignal needs glibc %s or newer; this Pi has %s.%s (Raspberry Pi OS bullseye has "
+                         "2.31, bookworm 2.36): chat isn't installed, the other services work as they do." % (
+                             self.SIGNAL_LIB["glibc"], m.group(1), m.group(2)))
+
+    def signal_current(self, pi):
+        """(signal-cli's version, the JRE's) as installed, or (None, None)"""
+        return ((pi.read(self.SIGNAL_DIR + "/VERSION") or "").strip() or None,
+                (pi.read(self.JRE_DIR + "/VERSION") or "").strip() or None)
+
+    def signal_install(self, pi):
+        """signal-cli, its Java runtime and the libsignal for this Pi, each checked against its pinned SHA-256,
+        put in place whole (the old ones back if anything fails); the account's data copied aside first when
+        signal-cli's version changes"""
+        import tarfile
+        import zipfile
+        want_cli, want_jre = self.SIGNAL_CLI["version"], self.SIGNAL_JRE["version"]
+        have_cli, have_jre = self.signal_current(pi)
+        if have_cli == want_cli and have_jre == want_jre:
+            return
+        self.signal_check(pi)
+        heading("Installing signal-cli %s with Java %s (about 330 MB)" % (want_cli, want_jre))
+        pi.makedirs("/var/tmp")                   # (the downloads and what is unpacked: on the disk, not /tmp's memory)
+        tmp = tempfile.mkdtemp(prefix="signal-cli-", dir=pi.path("/var/tmp"))
+        try:
+            files = {}
+            for key, item in (("cli", self.SIGNAL_CLI), ("jre", self.SIGNAL_JRE), ("lib", self.SIGNAL_LIB)):
+                files[key] = os.path.join(tmp, key)
+                self.fetch_pinned(item["url"], item["sha256"], files[key])
+            new_cli, new_jre = tmp + "/cli-dir", tmp + "/jre-dir"
+            for key, dest in (("cli", new_cli), ("jre", new_jre)):
+                with tarfile.open(files[key]) as t:
+                    top = os.path.commonpath([m.name for m in t.getmembers() if m.name not in (".", "./")]).strip("./")
+                    t.extractall(tmp + "/" + key + "-raw", filter="data") if sys.version_info >= (3, 12) else \
+                        t.extractall(tmp + "/" + key + "-raw")
+                os.rename(os.path.join(tmp, key + "-raw", top), dest)
+            # libsignal's jar with only this Pi's native library in it (and Linux 64-bit ARM's added)
+            jars = [f for f in os.listdir(new_cli + "/lib") if f.startswith("libsignal-client-") and f.endswith(".jar")]
+            if len(jars) != 1:
+                raise Failed("signal-cli's libsignal jar isn't where it was: not installed.")
+            jar = os.path.join(new_cli, "lib", jars[0])
+            slim = jar + ".new"
+            with zipfile.ZipFile(jar) as zin, zipfile.ZipFile(slim, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    if not re.search(r"libsignal_jni_.*\.(so|dylib|dll)$|signal_jni_.*\.dll$", item.filename):
+                        zout.writestr(item, zin.read(item.filename))
+                with open(files["lib"], "rb") as f:
+                    zout.writestr("libsignal_jni_aarch64.so", f.read())
+            os.replace(slim, jar)
+            with open(new_cli + "/VERSION", "w") as f:
+                f.write(want_cli + "\n")
+            with open(new_jre + "/VERSION", "w") as f:
+                f.write(want_jre + "\n")
+            data = pi.path("/var/lib/" + self.SIGNAL_UNIT)
+            if have_cli and have_cli != want_cli and os.path.isdir(data):
+                aside = data + ".before-" + have_cli
+                shutil.rmtree(aside, ignore_errors=True)
+                shutil.copytree(data, aside, symlinks=True)       # (the account's keys, as they were)
+            for new, folder in ((new_jre, self.JRE_DIR), (new_cli, self.SIGNAL_DIR)):
+                old = pi.path(folder)
+                shutil.rmtree(old + ".old", ignore_errors=True)
+                if os.path.isdir(old):
+                    os.rename(old, old + ".old")
+                shutil.copytree(new, old, symlinks=True)
+                for root, dirs, names in os.walk(old):
+                    os.chmod(root, 0o755)
+                    for n in names:
+                        pth = os.path.join(root, n)
+                        if not os.path.islink(pth):
+                            os.chmod(pth, 0o755 if os.stat(pth).st_mode & 0o111 else 0o644)
+                shutil.rmtree(old + ".old", ignore_errors=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    @staticmethod
+    def fetch_pinned(url, sha256, dest):
+        """url into dest, refused unless its SHA-256 is the pinned one (over HTTPS, the certificate checked)"""
+        import ssl
+        import urllib.request
+        h = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(url, timeout=120, context=ssl.create_default_context()) as r, \
+                    open(dest, "wb") as f:
+                while True:
+                    block = r.read(1 << 20)
+                    if not block:
+                        break
+                    h.update(block)
+                    f.write(block)
+        except OSError as e:
+            raise Failed("Couldn't download %s (%s): signal-cli isn't installed." % (
+                url.rsplit("/", 1)[-1], getattr(e, "reason", None) or e))
+        if h.hexdigest() != sha256:
+            raise Failed("%s didn't match its pinned sum: not installed." % url.rsplit("/", 1)[-1])
+
+    def prepare(self, pi, ns):
+        """signal-cli with its runtime, when asked (install chat --signal) or already there (an update)"""
+        if self.want_signal or pi.exists(self.SIGNAL_DIR + "/VERSION"):
+            self.signal_install(pi)
+
+    def before_start(self, pi):
+        """the secret: made at the first install, and again only on --new-secret; signal-cli's unit where it is
+        installed; aerapens' socket where web's build is"""
+        self.fresh = None
+        if self.new_secret or not (pi.read(self.SECRET) or "").strip():
+            secret = load(HERE, self.script).make_secret()
+            pi.write(self.SECRET, secret + "\n", mode=0o600, owner="%s:%s" % (self.name, self.name))
+            self.fresh = secret
+        self.new_secret = False
+        if pi.exists(self.SIGNAL_BIN):
+            if not pi.ok("id", self.SIGNAL_UNIT):
+                pi.run("useradd", "--system", "--no-create-home", "--shell", "/usr/sbin/nologin", self.SIGNAL_UNIT)
+            pi.run("usermod", "-a", "-G", self.SIGNAL_UNIT, self.name)     # (the socket is the group's)
+            pi.write(unit_path(self.SIGNAL_UNIT), self.signal_unit(self.resolvers(pi)))
+            pi.run("systemctl", "daemon-reload")
+            pi.run("systemctl", "enable", self.SIGNAL_UNIT + ".service", out="hide")
+            pi.run("systemctl", "restart", self.SIGNAL_UNIT + ".service", check=False)
+        if pi.exists(Web.PENS_DIR + "/aerapens"):
+            socket_unit, service = pens_units(self.name, self.PENS_SOCKET, Web.PENS_DIR, "chatgate")
+            pi.write(unit_path(self.PENS).replace(".service", ".socket"), socket_unit)
+            pi.write(unit_path(self.PENS + "@"), service)
+            pi.run("systemctl", "daemon-reload")
+            pi.run("systemctl", "enable", self.PENS + ".socket", out="hide")
+            pi.run("systemctl", "restart", self.PENS + ".socket", check=False)
+
+    @staticmethod
+    def resolvers(pi):
+        """the name servers on the home network that signal-cli must still reach (the rest of it is shut out)"""
+        out = []
+        for line in (pi.read("/etc/resolv.conf") or "").splitlines():
+            w = line.split()
+            if len(w) == 2 and w[0] == "nameserver" and re.fullmatch(r"[0-9.]+", w[1]) and w[1] not in out \
+                    and not w[1].startswith("127."):
+                out.append(w[1])
+        return out
+
+    def tell(self, ns, ip):
+        lines = ["",
+                 "chatgate is running. In EChat on the Atari: Gateway %s, port %s." % (ip, ns.port)]
+        if self.fresh:
+            lines += ["The secret (shown once; write it into EChat's settings now):",
+                      "   %s" % self.fresh,
+                      "To make a new one: sudo aera-gateway install chat --new-secret"]
+        else:
+            lines.append("Its secret is the one made at the first install (a new one: install chat --new-secret).")
+        return "\n".join(lines)
+
+    @classmethod
+    def signal_unit(cls, resolvers=()):
+        """signal-cli's unit: a JVM that talks to Signal's servers and to chatgate's socket and to nothing at home
+        (the name servers apart). It is written only where signal-cli is installed (the packages are the owner's
+        decision)."""
+        return "\n".join([
+            "[Unit]",
+            "Description=signal-cli for EChat's Signal gateway",
+            "After=network-online.target",
+            "Wants=network-online.target",
+            "",
+            "[Service]",
+            "User=" + cls.SIGNAL_UNIT,
+            "Group=" + cls.SIGNAL_UNIT,
+            "Environment=JAVA_HOME=%s" % cls.JRE_DIR,
+            "Environment=\"JAVA_OPTS=%s\"" % cls.SIGNAL_OPTS,
+            "ExecStart=%s --config /var/lib/%s daemon --socket /run/%s/socket --receive-mode on-start"
+            % (cls.SIGNAL_BIN, cls.SIGNAL_UNIT, cls.SIGNAL_UNIT),
+            "StateDirectory=" + cls.SIGNAL_UNIT,
+            "StateDirectoryMode=0700",
+            "RuntimeDirectory=" + cls.SIGNAL_UNIT,
+            "RuntimeDirectoryMode=0750",
+            "UMask=0007",
+            "MemoryMax=512M",
+            "# Signal's servers on the internet, and no computer on the home network",
+            "IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe80::/10"]
+            + ["IPAddressAllow=" + r for r in resolvers] + [
+            "Restart=always",
+            "RestartSec=10",
+            "NoNewPrivileges=yes",
+            "ProtectSystem=strict",
+            "ProtectHome=yes",
+            "PrivateTmp=yes",
+            "",
+            "[Install]",
+            "WantedBy=multi-user.target",
+            ""])
+
+    def started(self, pi, ns):
+        pass
+
+    def after_remove(self, pi):
+        for unit in (self.SIGNAL_UNIT + ".service", self.PENS + ".socket"):
+            path = unit_path(unit[:-len(".service")]) if unit.endswith(".service") else \
+                unit_path(self.PENS).replace(".service", ".socket")
+            if pi.exists(path):
+                pi.run("systemctl", "disable", "--now", unit, check=False, out="hide", errors=False)
+                pi.remove(path)
+        if pi.exists(unit_path(self.PENS + "@")):
+            pi.remove(unit_path(self.PENS + "@"))
+        pi.run("systemctl", "daemon-reload")
+        if self.forget:
+            self.forget = False
+            for folder in (self.STATE, "/var/lib/" + self.SIGNAL_UNIT):
+                pi.rmtree(folder)
+            self.removed = "chatgate removed, with its secret, its messages and signal-cli's keys."
+
+
 class Update(Gateway):
     """updategate: GitHub for EUpdate on an Atari without a Direct
     connection (an ST), its HTTPS made here and only to GitHub's hosts
@@ -2816,7 +3131,7 @@ class Dash(Gateway):
 
 DASH = Dash()
 BACKUP_SVC = Backup()
-GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, Net(), DASH]
+GATEWAYS = [MAIL, Dav(), Ftp(), Web(), Pdf(), Translate(), Radio(), Update(), Video(), BACKUP_SVC, Net(), Chat(), DASH]
 
 
 JOURNAL_DROPIN = "/etc/systemd/journald.conf.d/aera-gateway.conf"
@@ -3292,7 +3607,7 @@ NAMES = {"email": "mail", "emailgate": "mail", "cal": "dav", "ecal": "dav", "eco
          "epdf": "pdf", "econvert": "pdf", "pdfgate": "pdf",
          "translation": "translate", "translategate": "translate",
          "eplay": "radio", "radiogate": "radio", "eupdate": "update", "updategate": "update",
-         "evideo": "video", "videogate": "video", "ebackup": "backup", "backupgate": "backup", "nettest": "net", "netgate": "net",
+         "evideo": "video", "videogate": "video", "ebackup": "backup", "backupgate": "backup", "nettest": "net", "netgate": "net", "echat": "chat", "chatgate": "chat", "signal": "chat",
          "dashboard": "dash", "dashgate": "dash"}
 
 
@@ -3398,6 +3713,10 @@ def install_all(pi, o, src=HERE):
         if svc.key == "translate" and not svc.installed(pi) and not svc.memory_ok(pi):
             skipped.append("translate (its engine needs a Pi with 4 GB of memory or more; this one has %d MB)"
                            % svc.memory(pi))
+            continue
+        if svc.key == "chat" and not svc.installed(pi):
+            skipped.append("chat (EChat's Signal gateway waits for the packages it needs to be decided: "
+                           "name it to install it)")
             continue
         if svc is CLAUDE:
             argv = ["--from", o.source] if o.source else []
@@ -3770,7 +4089,9 @@ def main(argv=None, pi=None):
                 raise Usage("aera-gateway %s SERVICE: one of %s" % (cmd, ", ".join(SERVICES)))
             svc = service(rest[0])
             o = settings_for(svc, rest[1:]) if cmd == "install" else None
-            if cmd == "remove" and rest[1:]:
+            if cmd == "remove" and rest[1:] == ["--forget"] and svc.key == "chat":
+                svc.forget = True       # (the secret, the messages and signal-cli's keys go with it)
+            elif cmd == "remove" and rest[1:]:
                 raise Usage("aera-gateway remove %s takes nothing more" % svc.key)
         if not pi.is_root():
             raise Failed("Please run with sudo.")

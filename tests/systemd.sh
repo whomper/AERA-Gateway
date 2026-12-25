@@ -1085,6 +1085,91 @@ running netgate
 [ ! -e /etc/systemd/system/netgate.service ] || fail "remove net left its unit"
 ok "net"
 
+echo "== chat: chatgate (EChat's Signal gateway; chat-signal branch), signal-cli's unit, a stand-in signal-cli"
+# the stand-in: fakesignal.py's daemon on the socket the unit names, as the program signal-cli would be
+mkdir -p /opt/signal-cli/bin
+cp "$GW/fakesignal.py" /opt/signal-cli/bin/fakesignal.py
+cat > /opt/signal-cli/bin/signal-cli <<'SH'
+#!/usr/bin/python3
+import os, sys, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fakesignal
+path = sys.argv[sys.argv.index("--socket") + 1]
+fakesignal.FakeSignal(path, linked=True)
+os.chmod(path, 0o660)
+while True:
+    time.sleep(60)
+SH
+chmod 755 /opt/signal-cli/bin/signal-cli
+"$GW/aera-gateway" install chat --allow 127.0.0.1 > "$W/chat.out" 2>&1 || { cat "$W/chat.out"; fail "install chat"; }
+running chatgate
+running chat-signal
+listens 8880
+unit_has chatgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/chatgate.py --port 8880 --allow 127.0.0.1$"
+unit_has chatgate "^StateDirectoryMode=0700"
+unit_has chat-signal "^IPAddressDeny=10.0.0.0/8"
+unit_has chat-signal "^MemoryMax=512M"
+SECRET=$(sed -n 's/^   \([0-9A-Z]\{4\}-[0-9A-Z]\{4\}-[0-9A-Z]\{4\}-[0-9A-Z]\{4\}\)$/\1/p' "$W/chat.out")
+[ -n "$SECRET" ] || { cat "$W/chat.out"; fail "install chat didn't show the secret"; }
+[ "$(stat -c '%a %U' /var/lib/chatgate/secret)" = "600 chatgate" ] || fail "the secret isn't 0600 chatgate's"
+[ "$(stat -c '%a' /var/lib/chatgate)" = "700" ] || fail "chatgate's folder isn't 0700"
+cat > "$W/chat-client.py" <<'PY'
+import os, secrets, socket, sys, time
+sys.path.insert(0, os.environ["GW"])
+import chatgate as cg
+secret = cg.normal(sys.argv[1])
+s = socket.create_connection(("127.0.0.1", 8880), timeout=10)
+buf = b""
+def line():
+    global buf
+    while b"\n" not in buf:
+        d = s.recv(4096)
+        if not d:
+            return None
+        buf += d
+    raw, buf = buf.split(b"\n", 1)
+    return cg.split_line(raw)
+cn = secrets.token_hex(16)
+s.sendall(cg.make_line("HELLO", "1", "signal", "0.9", cn, "picture=jpeg"))
+c = line()
+assert c[0] == "C" and c[4] == cg.proof(secret, "gw1", "signal", cn, c[3]), c
+s.sendall(cg.make_line("AUTH", cg.proof(secret, sys.argv[2] if len(sys.argv) > 2 else "at1", "signal", c[3], cn)))
+ok = line()
+if ok[0] != "OK":
+    print(" ".join(ok)); sys.exit(3)
+for _ in range(2):
+    got = line()
+    if got == ["A", "READY"]:
+        break
+assert got == ["A", "READY"], got
+s.sendall(cg.make_line("LIST", "0", "50"))
+titles = []
+while True:
+    got = line()
+    if got[0] == "I":
+        titles.append(got[6])
+    if got[0] == "E":
+        break
+assert "Ann Example" in titles and "Family Example" in titles, titles
+print("chat ok")
+PY
+GW="$GW" python3 "$W/chat-client.py" "$SECRET" > "$W/chat-client.out" 2>&1 || { cat "$W/chat-client.out"; journalctl -u chatgate -u chat-signal -n 30 --no-pager; fail "a paired connection to chatgate"; }
+GW="$GW" python3 "$W/chat-client.py" "$SECRET" at2 > "$W/chat-client2.out" 2>&1 && fail "chatgate took a wrong proof"
+grepq "401" "$W/chat-client2.out" || { cat "$W/chat-client2.out"; fail "a wrong proof wasn't X 401"; }
+journalctl -u chatgate --no-pager | grepq "$SECRET" && fail "chatgate's log has the secret"
+"$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with chat"; }
+running chatgate
+GW="$GW" python3 "$W/chat-client.py" "$SECRET" > "$W/chat-client.out" 2>&1 || { cat "$W/chat-client.out"; fail "an update lost chatgate's secret"; }
+"$GW/aera-gateway" remove chat
+[ ! -e /etc/systemd/system/chatgate.service ] || fail "remove chat left its unit"
+[ ! -e /etc/systemd/system/chat-signal.service ] || fail "remove chat left signal-cli's unit"
+[ -s /var/lib/chatgate/secret ] || fail "remove chat took the secret"
+"$GW/aera-gateway" install chat --allow 127.0.0.1 > "$W/chat.out" 2>&1 || { cat "$W/chat.out"; fail "install chat again"; }
+"$GW/aera-gateway" remove chat --forget
+[ ! -e /var/lib/chatgate ] || fail "remove chat --forget left the folder"
+rm -rf /opt/signal-cli
+ok "chat"
+
 echo "== auto-update: a timer runs update-pi.sh --if-new every HOURS (decided 9 Dec 2026)"
 if [ -d "$GW/../.git" ]; then
   "$GW/aera-gateway" auto-update --every 6 > "$W/auto.out" 2>&1 || { cat "$W/auto.out"; fail "auto-update --every 6"; }
