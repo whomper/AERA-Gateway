@@ -656,9 +656,10 @@ class PictureTest(Base):
         self.assertEqual(w.line()[:3], ["X", "415", "PUT:t1"])
         w.send("PING")
         self.assertEqual(w.line(), ["p"])                              # (the block was read: the line stays in step)
-        w.send("PUT", ann, "0", "t2", "big.jpg", "", str(2 << 20))
+        # an oversize PUT, its block on the way: the X 413 is heard (the connection ends cleanly, no reset) and it ends
+        w.raw(cg.make_line("PUT", ann, "0", "t2", "big.jpg", "", str(2 << 20)) + b"\xff" * 300000)
         self.assertEqual(w.line()[:3], ["X", "413", "PUT:t2"])
-        self.assertIsNone(w.line())                                    # (and a connection that can't be put right ends)
+        self.assertIsNone(w.line())
 
 
 class MakeJpegTest(unittest.TestCase):

@@ -376,9 +376,27 @@ class Session:
                 self.send(*line)
             say("%s: connected (%s)" % (self.host, network))
             self.loop()
+            if self.close_after:
+                self.linger()
         finally:
             self.net.detach(self)
         say("%s: closed" % self.host)
+
+    def linger(self):
+        """a close after an error (an oversize PUT, say) that the client still hears: our side is finished first
+        (FIN), then what it is still sending is read and thrown away for a moment, so that closing on unread bytes
+        does not reset the connection and take the X line with it"""
+        try:
+            self.conn.shutdown(socket.SHUT_WR)
+            end, total = time.monotonic() + 2, 0
+            while total < (4 << 20) and time.monotonic() < end:
+                self.conn.settimeout(max(0.05, end - time.monotonic()))
+                data = self.conn.recv(65536)
+                if not data:
+                    break
+                total += len(data)
+        except OSError:
+            pass
 
     def loop(self):
         idle = 0.0
