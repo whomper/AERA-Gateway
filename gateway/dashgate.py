@@ -872,7 +872,7 @@ def status(stats, host_header="", found=None, started=None, peers=None):
 # the new parts in place, and picks out one service's activity. Without
 # scripts it refreshes itself every 30 s (<noscript>).
 
-# the SVGs' colours as attributes too, for a browser whose SVG doesn't take
+# the SVGs' colors as attributes too, for a browser whose SVG doesn't take
 # them from the page's CSS (EWeb): the light look's, which such a browser
 # shows; the CSS gives the dark look's where it applies
 ACCENT = "#127a6f"
@@ -1039,7 +1039,7 @@ def part_services(d):
 
 NET_HISTORY = 30                    # runs in an Atari's chart
 WAYS = (("tcp_in", "TCP in"), ("tcp_out", "TCP out"), ("udp_in", "UDP in"), ("udp_out", "UDP out"))
-WAY_COLOURS = {"tcp_in": "#127a6f", "tcp_out": "#2f6fb0", "udp_in": "#b26a00", "udp_out": "#8a4fb5"}
+WAY_COLORS = {"tcp_in": "#127a6f", "tcp_out": "#2f6fb0", "udp_in": "#b26a00", "udp_out": "#8a4fb5"}
 # NETTEST's verdicts, its codes in its REPORT, in its own words
 VERDICTS = {
     "ring_full": "The card's ring filled (frames missed or overruns, with TCP waits of 250 ms or more): take "
@@ -1102,12 +1102,12 @@ def chart(history):
         xy = " ".join("%.1f,%.1f" % (pad + (i * (w - 2 * pad) / max(1, n - 1) if n > 1 else (w - 2 * pad) / 2),
                                      h - pad - v / top * (h - 2 * pad)) for i, v in pts)
         lines.append('<polyline class="way-%s" points="%s" fill="none" stroke="%s" stroke-width="2" '
-                     'stroke-linejoin="round" stroke-linecap="round"></polyline>' % (k, xy, WAY_COLOURS[k]))
+                     'stroke-linejoin="round" stroke-linecap="round"></polyline>' % (k, xy, WAY_COLORS[k]))
         if len(pts) == 1:
             x, y = xy.split(",")
-            lines.append('<circle class="way-%s" cx="%s" cy="%s" r="3" fill="%s"></circle>' % (k, x, y, WAY_COLOURS[k]))
+            lines.append('<circle class="way-%s" cx="%s" cy="%s" r="3" fill="%s"></circle>' % (k, x, y, WAY_COLORS[k]))
         legend.append('<span class="key"><i class="sw way-%s" style="background:%s"></i>%s</span>'
-                      % (k, WAY_COLOURS[k], esc(word)))
+                      % (k, WAY_COLORS[k], esc(word)))
     if not lines:
         return ""
     return ('<figure class="chart"><svg viewBox="0 0 %d %d" width="100%%" height="%d" role="img" '

@@ -470,7 +470,7 @@ class PictureTest(Base):
         self.assertEqual(w.line()[:3], ["X", "404", "PIC"])
 
     def test_pens_need_the_palette_then_aerapens(self):
-        w, ann, m = self.photo("picture=pens;colours=2;maxpic=640x400")
+        w, ann, m = self.photo("picture=pens;colors=2;maxpic=640x400")
         w.send("PAL", "2", "000000ffffff")
         crc = chatpics.palette_crc(bytes.fromhex("000000ffffff"))
         self.assertEqual(w.line(), ["K", crc])
@@ -516,7 +516,7 @@ class PictureTest(Base):
                 c.sendall(b"aerapens COMMON BUILD\n" + pens)
                 c.close()
         threading.Thread(target=serve, daemon=True).start()
-        w, ann, m = self.photo("picture=pens;colours=2")
+        w, ann, m = self.photo("picture=pens;colors=2")
         self.gate.nets["signal"].pictures.pens_socket = sock
         w.send("PAL", "2", "000000ffffff")
         crc = w.line()[1]

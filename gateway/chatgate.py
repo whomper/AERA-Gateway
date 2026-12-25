@@ -240,6 +240,7 @@ class Session:
         self.caps = {}
         self.picture = "jpeg"
         self.maxpic = (640, 400)
+        self.colors = 0
         self.pals = {}              # PAL's palettes by their CRC
         self.open_chat = None
         self.last_list = 0.0
@@ -344,6 +345,9 @@ class Session:
             self.send("X", "500", "HELLO", "no pairing secret")
             return
         self.picture = "pens" if self.caps.get("picture") == "pens" else "jpeg"
+        # (the number of pens: `colors` since the US spelling of 25 Dec 2026, `colours` read as well)
+        c = self.caps.get("colors") or self.caps.get("colours") or ""
+        self.colors = int(c) if c in ("2", "4", "16", "256") else 0
         m = re.fullmatch(r"([1-9][0-9]{0,3})x([1-9][0-9]{0,3})", self.caps.get("maxpic", ""))
         if m:
             self.maxpic = (int(m.group(1)), int(m.group(2)))

@@ -232,6 +232,28 @@ class OpeningTest(Base):
         self.assertIsNone(w.line(timeout=3))
 
 
+class CapsTest(Base):
+    def test_colors_and_colours_are_both_read(self):
+        """EChat's `colors` (US English, 25 Dec 2026) and the older `colours` mean the same: the number of pens"""
+        for key in ("colors", "colours"):
+            w = self.wire()
+            self.passed(w, caps="picture=pens;%s=16;maxpic=320x200" % key)
+            self.assertEqual(w.line()[0], "OK")
+            sess = []
+            for _ in range(50):
+                sess = [s for net in self.gate.nets.values() for s in net.sessions if s.colors == 16]
+                if sess:
+                    break
+                time.sleep(0.05)
+            self.assertTrue(sess, key)
+            self.assertEqual((sess[-1].picture, sess[-1].maxpic), ("pens", (320, 200)))
+            w.send("BYE")
+            for _ in range(50):
+                if self.gate.open == 0:
+                    break
+                time.sleep(0.05)
+
+
 class LimitsTest(Base):
     def authed(self):
         w = self.wire()

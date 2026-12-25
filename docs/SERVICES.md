@@ -444,11 +444,11 @@ sudo aera-gateway install ftp --no-library
   each document's id (the same through renames and moves), version (one
   up at each store), pages, title and kind, and each page's text, read by
   pdftext. Searches cover the titles and the full text.
-- **Variants:** the Atari is sent an optimised copy made by aerapdf for
+- **Variants:** the Atari is sent an optimized copy made by aerapdf for
   its options (pdfgate's names and checks), kept in
   `FOLDER/.aera/variants/` (1 GB by default), and made again when the
   master changes. aerapdf has pdfgate's memory and time limits. An
-  optimised master (one without its original pages) is sent as it is.
+  optimized master (one without its original pages) is sent as it is.
 - **Storing:** a store lands in `.aera/incoming` and is renamed into
   place only when whole, after checking the version it was based on
   (`450 changed elsewhere N`). SITE EDIT builds the new master from the
@@ -610,17 +610,17 @@ X-Gateway-Picture: fit=608
 
 - `fit=WIDTH` (16-4096): a picture wider than that, or of a kind the Atari
   can't read (WebP and the like), comes as a JPEG (quality 80) or, when it
-  has transparency or few colours, a 256-colour PNG, no wider than WIDTH and
+  has transparency or few colors, a 256-color PNG, no wider than WIDTH and
   turned upright. A JPEG, PNG or GIF that already fits comes as it was.
-- `deep=1` (with fit): a true-colour Atari; no colour reduction, JPEG quality 90.
+- `deep=1` (with fit): a true-color Atari; no color reduction, JPEG quality 90.
 - **Pens:** `fit=608;size=400x300;pens=16;pal=1a2b3c4d[;ed=lj|tj]` gives the
   picture as the Atari's own pens, made by aerapens
-  (`Content-Type: application/x-aera-pens`). The colours go first, once:
-  `POST http://webgate/palette` with 2-256 colours as R G B bytes answers 204
-  with `X-Gateway-Palette: CRC`; a picture asked with colours webgate hasn't
+  (`Content-Type: application/x-aera-pens`). The colors go first, once:
+  `POST http://webgate/palette` with 2-256 colors as R G B bytes answers 204
+  with `X-Gateway-Palette: CRC`; a picture asked with colors webgate hasn't
   got answers 409 `webgate: send the colours first` with
   `X-Gateway-Palette: need`. `;soft=N` (1-15, last) makes the pens with the
-  softer colours, the dither passing on N sixteenths of each pixel's error
+  softer colors, the dither passing on N sixteenths of each pixel's error
   (the Falcon's DSP and the accelerated machines), and the answer then says
   `X-Gateway-Soft: N`; without it, the whole dither.
 - The answer says what was done: `X-Gateway-Picture: WEBP 1200x800 to JPEG 608x405`
@@ -640,7 +640,7 @@ https://example.org/b.png<TAB>fit=608
 A page's pictures, one a line (`URL<TAB>X-Gateway-Picture<TAB>Cookie`, up to
 100, after optional `Referer:` and `Accept:` lines). webgate makes four at a
 time and answers 204 with `X-Gateway-Prefetch: N` (409 if a line names
-unknown colours). The Atari then asks for each as usual (the same address and
+unknown colors). The Atari then asks for each as usual (the same address and
 X-Gateway-Picture, without If-None-Match or If-Modified-Since) and gets the
 one made, once. What isn't asked for in 3 minutes goes; 48 MB at most are
 kept; the Atari's next list drops what of its last hasn't begun.
@@ -792,7 +792,7 @@ Click, type and key answer 303 back to `/live` with `pic=1`.
 | 504 | `webgate: can't reach HOST (REASON)` | the server took over 60 s |
 | 502 | `webgate: can't reach HOST (REASON)` | any other failure on the way |
 | 502 | `webgate: the picture from HOST is too big` | a picture over 40 MB |
-| 409 | `webgate: send the colours first` (and `X-Gateway-Palette: need`) | pens with unknown colours |
+| 409 | `webgate: send the colours first` (and `X-Gateway-Palette: need`) | pens with unknown colors |
 | 400 | `webgate: the colours are 2 to 256 of R G B bytes` | a bad `/palette` |
 | 400 | `webgate: the pictures to make ahead are a POST of lines` | a bad `/prefetch` |
 | 404 | `webgate: no aerajsc` | `/scripts` with no aerajsc |

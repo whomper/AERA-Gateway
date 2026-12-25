@@ -14,9 +14,9 @@ web sites, plays video and backs itself up.
 ## Highlights
 
 - **Your real mail:** Gmail, iCloud, Yahoo and Fastmail in EMail, even on an 8 MHz ST; the Gateway speaks their encryption for it.
-- **Today's web:** EWeb opens HTTPS sites with pictures in your screen's own colours, and even sites behind Cloudflare's check, through a real browser on the Gateway that keeps your logins.
+- **Today's web:** EWeb opens HTTPS sites with pictures in your screen's own colors, and even sites behind Cloudflare's check, through a real browser on the Gateway that keeps your logins.
 - **Every video on an Atari:** EVideo plays videos from YouTube and most video sites, your own Jellyfin films and series, with sound, each frame made for your screen.
-- **Any PDF or Word file, readable:** EPDF and EConvert get them converted on the Gateway in seconds, in your screen's colours, password-protected ones too.
+- **Any PDF or Word file, readable:** EPDF and EConvert get them converted on the Gateway in seconds, in your screen's colors, password-protected ones too.
 - **One home for the family's documents:** the Library keeps them on the Gateway, searchable from the Atari, and the same folder opens on your Macs and PCs. Drop a file in on the Mac and it is on the Atari within a minute.
 - **Backups of every Atari:** EBackup keeps each machine's folders as dated versions on the Gateway or a USB disk, a file that didn't change stored only once.
 - **And more:** iCloud calendars and contacts, and any calendar feed, in ECal and EContact, web radio in EPlay, Claude in ClaudeST, translation done on the Gateway so nothing leaves your home, and updates for every AERA program.
@@ -161,12 +161,12 @@ tests use traffic of a real size as well as small fixtures: a 12 MB mail, a
 120-page manual, a news site's front page, a whole disk's backup.
 [docs/TESTING.md](docs/TESTING.md) has what runs where.
 
-## Licence
+## License
 
 Copyright (C) 2026 AERA | Erez Yaary. Free software under the GNU General
 Public License, version 2 or (at your option) any later version; see
 [`COPYING`](COPYING). The third-party code in `pens/` and `jsc/` keeps its
-own licences, which are beside it.
+own licenses, which are beside it.
 
 ---
 

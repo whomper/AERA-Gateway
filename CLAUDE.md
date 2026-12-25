@@ -201,7 +201,7 @@ sessions stay as they are.)
   names or notes. A fault they report becomes a case made from scratch
   that shows the same thing (AERA-Atari standards/GITHUB-IDENTITY.md,
   Commits).
-- British English, as in the app READMEs.
+- US English in every text (decided 25 Dec 2026; guidelines 1.8), as in the app READMEs.
 - **The name** reads "AERA | Erez Yaary" wherever it is given: copyright
   lines (`Copyright (C) 2026 AERA | Erez Yaary`), the docs, and as the
   author of every commit:
