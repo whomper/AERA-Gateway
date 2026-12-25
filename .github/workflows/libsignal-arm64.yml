@@ -1,0 +1,103 @@
+name: libsignal for 64-bit ARM
+
+# signal-cli's libsignal has no Linux 64-bit ARM library in its jar. This builds it from Signal's own source at a
+# tag, in an old Debian (bullseye, glibc 2.31) so that the one library runs on Raspberry Pi OS bullseye and bookworm,
+# checks what it needs of glibc, and measures an idle signal-cli daemon with it on a real arm64 runner. Nothing is
+# published: the library and its sum are the job's artifact. (The Gateway's installer pins a sum; a new tag is a new
+# pin in a new release.) Run by hand: Actions > libsignal for 64-bit ARM > Run workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      libsignal:
+        description: libsignal's tag (the one signal-cli's jar names)
+        default: v0.108.8
+      signal_cli:
+        description: signal-cli's version (for the idle memory measure)
+        default: 0.14.11
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: libsignal_jni_aarch64.so
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    container: debian:bullseye
+    steps:
+      - name: Tools
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq git curl ca-certificates build-essential clang libclang-dev cmake pkg-config unzip xz-utils python3
+          ldd --version | head -1
+          uname -m
+      - name: Protoc (Signal's own version, for ARM)
+        run: |
+          curl -fsSL -o /tmp/protoc.zip https://github.com/protocolbuffers/protobuf/releases/download/v29.3/protoc-29.3-linux-aarch_64.zip
+          unzip -q /tmp/protoc.zip -d /usr/local
+          protoc --version
+      - name: Source
+        run: |
+          git clone -q --depth 1 --branch "${{ inputs.libsignal }}" https://github.com/signalapp/libsignal /src
+          git -C /src rev-parse HEAD
+      - name: Rust (the toolchain the source pins)
+        run: |
+          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain "$(cat /src/rust-toolchain)"
+      - name: Build
+        working-directory: /src
+        run: |
+          . "$HOME/.cargo/env"
+          java/build_jni.sh desktop
+          ls -la java/client/src/main/resources/
+      - name: Strip, check, sum
+        working-directory: /src/java/client/src/main/resources
+        run: |
+          strip --strip-debug libsignal_jni_aarch64.so
+          ls -la libsignal_jni_aarch64.so
+          # the newest glibc symbol it needs: Raspberry Pi OS bullseye has 2.31
+          need=$(objdump -T libsignal_jni_aarch64.so | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+          echo "needs $need"
+          [ -n "$need" ] && [ "$(printf '%s\n' "$need" GLIBC_2.31 | sort -V | tail -1)" = "GLIBC_2.31" ] || { echo "needs more than glibc 2.31"; exit 1; }
+          sha256sum libsignal_jni_aarch64.so | tee /tmp/libsignal_jni_aarch64.so.sha256
+          cp libsignal_jni_aarch64.so /tmp/
+      - name: Idle signal-cli with it, measured
+        run: |
+          curl -fsSL -o /tmp/jre.tgz "https://api.adoptium.net/v3/binary/latest/25/ga/linux/aarch64/jre/hotspot/normal/eclipse"
+          mkdir /opt/jre && tar xzf /tmp/jre.tgz -C /opt/jre --strip-components=1
+          curl -fsSL -o /tmp/cli.tgz "https://github.com/AsamK/signal-cli/releases/download/v${{ inputs.signal_cli }}/signal-cli-${{ inputs.signal_cli }}.tar.gz"
+          mkdir /opt/cli && tar xzf /tmp/cli.tgz -C /opt/cli --strip-components=1
+          python3 - <<'PY'
+          import glob, zipfile, re, os
+          jar = glob.glob("/opt/cli/lib/libsignal-client-*.jar")[0]
+          with zipfile.ZipFile(jar) as zin, zipfile.ZipFile(jar + ".new", "w", zipfile.ZIP_DEFLATED) as zout:
+              for i in zin.infolist():
+                  if not re.search(r"signal_jni_.*\.(so|dylib|dll)$", i.filename):
+                      zout.writestr(i, zin.read(i.filename))
+              zout.writestr("libsignal_jni_aarch64.so", open("/tmp/libsignal_jni_aarch64.so", "rb").read())
+          os.replace(jar + ".new", jar)
+          PY
+          export JAVA_HOME=/opt/jre JAVA_OPTS="-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:MaxMetaspaceSize=128m"
+          mkdir /tmp/cfg
+          /opt/cli/bin/signal-cli --config /tmp/cfg daemon --socket /tmp/sock > /tmp/daemon.log 2>&1 &
+          sleep 45
+          pid=$(pgrep -f 'signal-cli.*daemon' | head -1)
+          grep -E 'VmRSS|VmHWM|Threads' /proc/$pid/status | tee /tmp/rss.txt
+          # JSON-RPC calls, the second of which loads libsignal's native code: a link request
+          python3 - <<'PY'
+          import json, socket
+          s = socket.socket(socket.AF_UNIX); s.connect("/tmp/sock"); f = s.makefile("rw")
+          for i, m in enumerate(("listAccounts", "startLink"), 1):
+              f.write(json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": {}}) + "\n"); f.flush()
+              print(m, f.readline()[:200])
+          PY
+          sleep 5
+          grep -E 'VmRSS|VmHWM' /proc/$pid/status | sed 's/^/after a link request: /' | tee -a /tmp/rss.txt
+          tail -5 /tmp/daemon.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libsignal-${{ inputs.libsignal }}-aarch64
+          path: |
+            /tmp/libsignal_jni_aarch64.so
+            /tmp/libsignal_jni_aarch64.so.sha256
+            /tmp/rss.txt
