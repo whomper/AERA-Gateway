@@ -46,7 +46,7 @@ In the examples, `GATEWAY_IP` is the Gateway's address on your home network,
 | `video`     | EVideo                    | 8780 (and 8780/udp out)          | HTTP and HTTPS to video sites, through yt-dlp   |
 | `backup`    | EBackup                   | 8980                             | nothing: keeps the backups on the Gateway            |
 | `net`       | NETTEST                   | 8799, UDP and TCP                | nothing: answers the Atari's tests              |
-| `chat`      | EChat (not released)      | 8880 (proposed)                  | signal-cli to Signal's servers, a unit of its own |
+| `chat`      | EChat                     | 8880 (decided 25 Dec 2026)       | signal-cli to Signal's servers, a unit of its own |
 | `claude`    | ClaudeST                  | 2323                             | HTTPS to claude.ai or the Anthropic API         |
 | `dash`      | a browser on the home network | 8888; a local socket         | nothing: it shows the others                    |
 
@@ -1418,8 +1418,8 @@ says it is running and how much room is left.
 
 ## chat: EChat's Signal gateway
 
-**Not released** (work on the `chat-signal` branch; the packages it needs, Signal's terms, the machine and
-port 8880 are the owner's to decide). `chatgate` is the Gateway's end of EChat's protocol 1.0 (EChat's
+**Not released yet** (the work is on the `chat-signal` branch; port 8880, the packages and the exception to guideline 7.3
+were decided on 25 Dec 2026, and the install is the owner's own). `chatgate` is the Gateway's end of EChat's protocol 1.0 (EChat's
 `docs/GATEWAY-PROTOCOL.md`): the Atari reaches Signal through it, as a device linked to the user's phone by QR code. It
 serves Signal only; Telegram comes later, through a protocol version with TLS.
 

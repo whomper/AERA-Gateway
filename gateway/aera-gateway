@@ -2601,7 +2601,7 @@ class Chat(Gateway):
     removed = ("chatgate removed. Its secret, its messages and signal-cli's keys are kept in /var/lib/chatgate and "
                "/var/lib/chat-signal (remove chat --forget wipes them).")
     state = True                            # (the secret and the last messages, kept through an update and a remove)
-    PORT = 8880                             # (one constant: the port is the owner's decision)
+    PORT = 8880                             # (EChat's `chat`, decided 25 Dec 2026; one constant)
     STATE = "/var/lib/chatgate"
     SECRET = STATE + "/secret"
     SIGNAL_UNIT = "chat-signal"

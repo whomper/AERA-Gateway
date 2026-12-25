@@ -74,8 +74,12 @@ the `chat` service:
    side of the wire is plain TCP on the home network, as mail is, behind the pairing secret's proofs.
 5. **The logs name no message, name, number, key or path.**
 
-## What still needs deciding or doing
+## What was decided (25 Dec 2026) and what is still to do
 
-- The libsignal for 64-bit ARM (pin it, or build it in CI on the arm64 runner).
-- Port 8880, Signal's terms on a spare test account, the plain-text store: the owner's.
-- One run with a real account on a Pi (nothing about signal-cli has been verified against Signal itself).
+- Decided: the three packages, port 8880, a spare Signal account first for the first link and all testing (the main account
+  only after the owner has seen it work), the plain store of the last 10,000 messages, and the exception to guideline 7.3 as
+  the five points above.
+- To do on the Pi, by the owner: his Pi OS release and `free -m`, the first link with a spare account (it also shows whether
+  Signal still accepts provisioning v1), and running `install chat --signal` himself.
+- To do here: the Gateway release that carries chat, Signal and the library asset together (`libsignal_run` in the Release
+  workflow); nothing is released before EChat's Signal window is ready for it.

@@ -20,7 +20,7 @@ installer (`gateway/aera-gateway`), which also sets up ClaudeST's bridge
   review.
 - **A port never moves without the owning app's OK**: the Ataris have
   them in their settings (143/587/110, 8180, 2121 and 30000-30099, 8280,
-  8580, 8680, 2323, 8780 for EVideo's `video`, decided 5 Dec 2026, and 8780/udp beside it for its stream, decided 12 Dec 2026; 8980 for EBackup's `backup`, decided 8 Dec 2026; 8799 UDP and TCP for NETTEST's `net`, decided 16 Dec 2026; 8281 is webgate's extension's, on 127.0.0.1 only). The
+  8580, 8680, 2323, 8780 for EVideo's `video`, decided 5 Dec 2026, and 8780/udp beside it for its stream, decided 12 Dec 2026; 8980 for EBackup's `backup`, decided 8 Dec 2026; 8799 UDP and TCP for NETTEST's `net`, decided 16 Dec 2026; 8880 for EChat's `chat`, decided 25 Dec 2026; 8281 is webgate's extension's, on 127.0.0.1 only). The
   dashboard's are the Gateway's own: 8888, and 8889 for its admin pages
   (decided 28 Nov 2026).
 - ClaudeST's bridge stays in ClaudeST; the `claude` recipe sets it up as
@@ -73,7 +73,9 @@ sessions stay as they are.)
   SHA2-256SUMS, in `/opt/videogate/bin`) and Deno, both kept current by a
   daily `yt-dlp -U` timer run as their own user, a failed update keeping
   the old file (5 Dec 2026); `install dash` adds smartmontools, for the disks'
-  own health on the dashboard's health line (19 Dec 2026). No other packages
+  own health on the dashboard's health line (19 Dec 2026); `install chat --signal` adds EChat's Signal link: signal-cli, Temurin's
+  Java 25 runtime and a libsignal that the Gateway's own CI builds, all pinned by checksum and put in `/opt` (decided 25 Dec 2026;
+  the install is the owner's own), and `install chat` adds Pillow (python3-pil) for the pictures. No other packages
   on the Pi. Jellyfin (port
   8096) runs on the Pi but isn't the Gateway's (decided 6 Dec 2026,
   AERA-Atari standards/LIBRARY.md): the installer, `update-pi.sh` and the
