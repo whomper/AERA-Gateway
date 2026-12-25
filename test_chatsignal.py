@@ -380,11 +380,42 @@ class ChatTest(Base):
         w = self.w
         self.chat_id(w, "Ann Example")
         w.send("SIGNOUT")
-        got = [w.line() for _ in range(4)]
+        got = [w.line() for _ in range(3)]
         self.assertEqual(got[0], ["A", "OUT", "signout"])
-        self.assertIn(["A", "UNLINKED"], got)
+        self.assertEqual(got.count(["A", "UNLINKED"]), 1)             # (once)
+        self.assertEqual(w.line(timeout=0.5), "timeout")
         self.assertEqual(len(self.fake.called("deleteLocalAccountData")), 1)
         self.assertEqual(self.gate.nets["signal"].store.list_chats(), [])
+
+    def test_removed_on_the_phone_is_out_unlinked_and_stays_so(self):
+        """signal-cli's authorization failure in its receiving: A OUT unlinked, then A UNLINKED; a restart of
+        signal-cli lists the account still, but it is not ours any more"""
+        w, f = self.w, self.fake
+        f.exception("AuthorizationFailedException", "Authorization failed!")
+        self.assertEqual(w.line(), ["A", "OUT", "unlinked"])
+        self.assertEqual(w.line(), ["A", "UNLINKED"])
+        self.assertEqual(w.line(timeout=0.5), "timeout")
+        w.send("LIST", "0", "10")
+        self.assertEqual(w.line()[:3], ["X", "409", "LIST"])
+        w2, first = self.connect()                                    # (a new connection hears the same)
+        self.assertEqual(first, [["A", "UNLINKED"]])
+
+    def test_away_for_thirty_days_is_out_expired(self):
+        net = self.gate.nets["signal"]
+        net.phone_seen = time.time() - 31 * 86400
+        self.fake.exception("AuthorizationFailedException")
+        self.assertEqual(self.w.line(), ["A", "OUT", "expired"])
+        self.assertEqual(self.w.line(), ["A", "UNLINKED"])
+
+    def test_signal_unreachable_is_h_degraded_then_h_ok(self):
+        w, f = self.w, self.fake
+        f.exception("UnknownHostException", "chat.signal.org")
+        self.assertEqual(w.line(), ["H", "degraded", "0", "Signal is not reachable from the Gateway"])
+        f.exception("SocketTimeoutException")                          # (told once while it lasts)
+        self.assertEqual(w.line(timeout=0.5), "timeout")
+        f.push(env(f.ANN, "back", int(time.time() * 1000)))
+        self.assertEqual(w.line(), ["H", "ok", "0", "Signal is reachable again"])
+        self.assertEqual(w.line()[0], "I")
 
     def test_signal_cli_going_away_is_502(self):
         self.fake.stop()
@@ -486,7 +517,9 @@ class PictureTest(Base):
             if p[0] == "P":
                 break
         self.assertEqual(p[3], "0x0")                                 # (no aerapens socket in this test)
-        self.assertIn("aerapens", p[4])
+        self.assertIn("pictures for this screen are not available", p[4])    # (EChat matches this phrase)
+        self.assertLessEqual(len(p[4].encode()), 60)                     # (a reason is at most 60 bytes)
+        self.assertIn("install web", p[4])
 
     def test_pens_through_a_stand_in_aerapens(self):
         """aerapens' answer as the socket gives it: the header, then EWPN pens, checked before they go on"""
@@ -530,6 +563,69 @@ class PictureTest(Base):
         self.assertEqual(seen[0][:8], b"AEPQ\1t\x01\x00")
         self.assertIn(bytes.fromhex("000000ffffff"), seen[0])
 
+    def pens_server(self):
+        """a stand-in aerapens: EWPN pens as big as the request says (its w x h), a byte a pen"""
+        sock = os.path.join(self.dir, "pens2.sock")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        srv.bind(sock)
+        srv.listen(4)
+        self.addCleanup(srv.close)
+        self.requests = []
+
+        def serve():
+            while True:
+                try:
+                    c, _ = srv.accept()
+                except OSError:
+                    return
+                data = b""
+                while True:
+                    b = c.recv(65536)
+                    if not b:
+                        break
+                    data += b
+                n, w, h = data[6] + 1, int.from_bytes(data[8:10], "big"), int.from_bytes(data[10:12], "big")
+                self.requests.append((n, w, h))
+                depth = 1 if n <= 2 else 2 if n <= 4 else 4 if n <= 16 else 8
+                out = b"EWPN" + bytes([1, depth, 0, n - 1]) + w.to_bytes(2, "big") + h.to_bytes(2, "big") + \
+                    w.to_bytes(2, "big") + h.to_bytes(2, "big") + b"\0" * 4 + b"\0" * (h * ((w * depth + 7) // 8))
+                c.sendall(b"aerapens COMMON BUILD\n" + out)
+                c.close()
+        threading.Thread(target=serve, daemon=True).start()
+        self.gate.nets["signal"].pictures.pens_socket = sock
+
+    def ask_pens(self, w, ann, m, colors, box, limit):
+        w.send("PAL", str(colors), "".join("%02x%02x%02x" % (i % 256, i % 256, i % 256) for i in range(colors)))
+        crc = w.line()[1]
+        w.send("PIC", ann, m[2], "1", box, str(limit), "pens=%d;pal=%s" % (colors, crc))
+        while True:
+            p = w.line()
+            if p[0] == "P":
+                return p
+
+    def test_pens_keep_the_pictures_shape_and_the_byte_limit(self):
+        """the picture (4:3) in a box of another shape is fitted, not stretched; the answer is never over the
+        limit, smaller until it is; and what can't be made small enough is P 0x0 with a reason"""
+        w, ann, m = self.photo("picture=pens;colors=256;maxpic=640x480")
+        self.pens_server()
+        p = self.ask_pens(w, ann, m, 256, "240x240", 196608)
+        self.assertEqual((p[3], self.requests[-1]), ("240x180", (256, 240, 180)))      # (4:3 inside the box)
+        self.assertEqual(len(self.block(w, p)), int(p[5]))
+        p = self.ask_pens(w, ann, m, 256, "640x480", 196608)                           # (640x480 at a byte a pen: 307220)
+        data = self.block(w, p)
+        self.assertLessEqual(len(data), 196608)
+        self.assertEqual(p[3].split("x")[0] + "x" + p[3].split("x")[1], p[3])
+        pw, ph = (int(x) for x in p[3].split("x"))
+        self.assertAlmostEqual(pw / ph, 4 / 3, delta=0.05)
+        p = self.ask_pens(w, ann, m, 256, "240x320", 30000)
+        data = self.block(w, p)
+        self.assertLessEqual(len(data), 30000)
+        pw, ph = (int(x) for x in p[3].split("x"))
+        self.assertAlmostEqual(pw / ph, 4 / 3, delta=0.05)
+        p = self.ask_pens(w, ann, m, 256, "240x180", 30)                               # (nothing that size has 30 bytes)
+        self.assertEqual((p[3], p[5]), ("0x0", "0"))
+        self.assertIn("won't fit", p[4])
+
     def test_put_sends_the_users_file_as_it_is(self):
         w, ann, m = self.photo()
         data = jpeg(64, 48)
@@ -549,6 +645,12 @@ class PictureTest(Base):
 
     def test_put_refusals(self):
         w, ann, m = self.photo()
+        data = jpeg(32, 24)                                           # (a caption over 2000 bytes: refused, the line stays in step)
+        w.raw(cg.make_line("PUT", ann, "0", "t0", "x.jpg", "c" * 2001, str(len(data))) + data + b"\n")
+        self.assertEqual(w.line()[:3], ["X", "413", "PUT:t0"])
+        w.send("PING")
+        self.assertEqual(w.line(), ["p"])
+        self.assertEqual(self.fake.called("send"), [])
         data = b"GIF89a" + b"\0" * 20
         w.raw(cg.make_line("PUT", ann, "0", "t1", "x.gif", "", str(len(data))) + data + b"\n")
         self.assertEqual(w.line()[:3], ["X", "415", "PUT:t1"])

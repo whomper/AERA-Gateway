@@ -111,6 +111,11 @@ class FakeSignal:
         self.reply(self.conn, {"jsonrpc": "2.0", "method": "receive",
                                "params": {"account": self.ME, "envelope": envelope}})
 
+    def exception(self, kind, message="failed"):
+        """signal-cli's report of a failure in its receiving: {"exception": {"message", "type"}}"""
+        self.reply(self.conn, {"jsonrpc": "2.0", "method": "receive",
+                               "params": {"account": self.ME, "exception": {"message": message, "type": kind}}})
+
     def called(self, method):
         return [p for m, p in self.calls if m == method]
 

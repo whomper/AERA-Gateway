@@ -135,14 +135,27 @@ def pens_input(data):
     if im is None:
         return None
     from PIL import ImageOps
-    turned = im.format in ("JPEG", "WEBP", "TIFF", "MPO") and (im.getexif() or {}).get(0x0112, 1) in (2, 3, 4, 5, 6, 7, 8)
+    orient = (im.getexif() or {}).get(0x0112, 1) if im.format in ("JPEG", "WEBP", "TIFF", "MPO") else 1
+    turned = orient in (2, 3, 4, 5, 6, 7, 8)
     if im.format in ("JPEG", "PNG", "GIF") and not turned:
-        return data
+        return data, im.size
     im = ImageOps.exif_transpose(im)
     alpha = im.mode in ("RGBA", "LA", "PA") or "transparency" in im.info
     out = io.BytesIO()
     im.convert("RGBA" if alpha else "RGB").save(out, "PNG", compress_level=1)
-    return out.getvalue()
+    return out.getvalue(), im.size
+
+
+def aspect_fit(sw, sh, w, h):
+    """the size of a picture of sw x sh shown inside w x h with its shape kept, never larger than it is"""
+    scale = min(w / sw, h / sh, 1.0)
+    return max(1, int(sw * scale)), max(1, int(sh * scale))
+
+
+def pens_bytes(w, h, n):
+    """what EWPN pens of w x h with n pens take: a 20-byte head, then rows of whole bytes (no mask)"""
+    depth = 1 if n <= 2 else 2 if n <= 4 else 4 if n <= 16 else 8
+    return 20 + h * ((w * depth + 7) // 8)
 
 
 class Pictures:
@@ -238,18 +251,17 @@ class Pictures:
             if rgb is None:
                 session.send("K", "need", cid, mid)
                 return
-            key = (m["id"], "pens", crc, w, h)
+            key = (m["id"], "pens", crc, w, h, limit)
             if key not in self.made:
-                src = pens_input(data)
-                got = pens_answer(sock_ask(self.pens_socket, pens_request(len(rgb) // 3, w, h, rgb, src), )) \
-                    if src is not None and os.path.exists(self.pens_socket) else None
-                if got is None:
-                    why = ("pens need aerapens on the Gateway (install web, then update)"
-                           if not os.path.exists(self.pens_socket) else "the Gateway can't make this picture")
-                    self.answer(session, cid, mid, "", why, None)
+                if not os.path.exists(self.pens_socket):
+                    # (EChat matches "for this screen are not available" and shows its own words)
+                    self.answer(session, cid, mid, "", "pictures for this screen are not available: install web", None)
                     return
-                self.remember(key, (got[0], "%dx%d" % (int.from_bytes(got[0][8:10], "big"),
-                                                       int.from_bytes(got[0][10:12], "big"))))
+                made = self.make_pens(data, rgb, w, h, limit)
+                if isinstance(made, str):
+                    self.answer(session, cid, mid, "", made, None)
+                    return
+                self.remember(key, made)
             out, size = self.made[key]
         else:
             key = (m["id"], "jpeg", w, h, limit)
@@ -261,6 +273,29 @@ class Pictures:
                 self.remember(key, (out, size))
             out, size = self.made[key]
         self.answer(session, cid, mid, size, "", out)
+
+    def make_pens(self, data, rgb, w, h, limit):
+        """(EWPN pens, "WxH") in the box w x h with the picture's own shape and at most limit bytes, or why not:
+        aerapens is asked for the fitted size (never the box's: it would stretch), smaller until it fits"""
+        src = pens_input(data)
+        if src is None:
+            return "the Gateway can't read this picture"
+        src, (sw, sh) = src
+        n = len(rgb) // 3
+        fw, fh = aspect_fit(sw, sh, w, h)
+        for _ in range(8):
+            while pens_bytes(fw, fh, n) > limit and (fw > 8 or fh > 8):      # (by the size it will have)
+                fw, fh = max(1, int(fw * 0.85)), max(1, int(fh * 0.85))
+            if pens_bytes(fw, fh, n) > limit:
+                break
+            got = pens_answer(sock_ask(self.pens_socket, pens_request(n, fw, fh, rgb, src)))
+            if got is None:
+                return "the Gateway can't make this picture"
+            out = got[0]
+            if len(out) <= limit:
+                return out, "%dx%d" % (int.from_bytes(out[8:10], "big"), int.from_bytes(out[10:12], "big"))
+            fw, fh = max(1, int(fw * 0.8)), max(1, int(fh * 0.8))             # (a mask or the like made it larger)
+        return "the picture won't fit"
 
     def remember(self, key, value):
         self.made[key] = value
@@ -286,6 +321,9 @@ class Pictures:
         if data is None:
             session.send("X", "408", ctx, "the file did not arrive")
             session.close_after = True
+            return
+        if len(f[4].encode("utf-8")) > 2000:           # (the caption is text: the limit of a message's; spec-silent, refused)
+            session.send("X", "413", ctx, "the caption is too long")
             return
         kind = kind_of(data)
         if kind is None:
