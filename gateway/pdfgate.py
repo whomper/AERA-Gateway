@@ -105,7 +105,7 @@ class Config:
 
 # the options EConvert has, each as aerapdf's flag; values checked
 OPTIONS = {
-    "pages": ("--pages", ("none", "mono", "colour", "colouronly")),
+    "pages": ("--pages", ("none", "mono", "colour", "colouronly", "color", "coloronly")),
     "photos": ("--photos", ("indexed", "jpeg")),
     "pictures": ("--pictures", ("page", "screen")),
     "page_width": ("--page-width", (160, 4096)),
@@ -116,6 +116,7 @@ OPTIONS = {
     "thumbs": ("--thumbs", ("1",)),         # each page's preview (EPDF 2.33; decided 15 Nov 2026)
     "keep": ("--keep-original", ("1",)),    # each page's original kept, /AERA /Original (EPDF 2.50; 29 Nov 2026)
     "truecolour": ("--true-colour", ("1",)),   # true-colour screen's pages (EPDF 2.60; decided 8 Dec 2026)
+    "truecolor": ("--true-colour", ("1",)),    # the same, US spelling (decided 25 Dec 2026: both are taken)
     # Faster display (EPDF 2.41; decided 17 Nov 2026): the Atari's screen's
     # pens by hardware register (2 to 256, 6 hex digits each), EPDF's text
     # column in pixels and a pixel's height to its width x 16; each picture
@@ -136,7 +137,7 @@ def flags(query):
     seen = set()
     name = "in.pdf"
     for k, v in parse_qsl(query, keep_blank_values=True, strict_parsing=False):
-        if k not in OPTIONS or k in seen:
+        if k not in OPTIONS or k in seen or (k[:8] == "truecolo" and seen & {"truecolour", "truecolor"}):
             return None, "no option %s" % k[:20]
         seen.add(k)
         flag, ok = OPTIONS[k]
@@ -163,8 +164,12 @@ def flags(query):
         if k == "double":
             if v == "0":
                 out.append("--normal-pages")
-        elif k in ("thumbs", "keep", "truecolour"):
+        elif k in ("thumbs", "keep", "truecolour", "truecolor"):
             out.append(flag)
+        elif k == "pages":
+            # US spelling (25 Dec 2026): both are taken from the Atari; aerapdf is
+            # always given the old, which every aerapdf reads
+            out += [flag, {"color": "colour", "coloronly": "colouronly"}.get(v, v)]
         else:
             out += [flag, v]
     return (out, name), None

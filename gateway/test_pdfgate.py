@@ -217,6 +217,24 @@ class Gate(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn(b" --pages colouronly", body)
 
+    def test_us_spelling(self):
+        """pages=color|coloronly and truecolor=1 (decided 25 Dec 2026) are taken as
+        the old words are; aerapdf is given the old; the refusal names the
+        option as it was sent"""
+        status, _, body = final(post(self.port, "?pages=coloronly", PDF))
+        self.assertEqual(status, 200)
+        self.assertIn(b" --pages colouronly", body)
+        status, _, body = final(post(self.port, "?pages=color&truecolor=1", PDF))
+        self.assertEqual(status, 200)
+        self.assertIn(b" --pages colour", body)
+        self.assertTrue(body.endswith(b" --true-colour"), body)
+        for q in ("?truecolor=0", "?truecolor=yes", "?truecolor=1&truecolour=1", "?pages=colorful"):
+            status, _, body = final(post(self.port, q, PDF))
+            self.assertEqual(status, 400, q)
+        status, head, body = final(post(self.port, "?truecolor=1&truecolor=1", PDF))
+        self.assertEqual(status, 400)
+        self.assertIn(b"no option truecolor", head.encode() + body)
+
     def test_thumbs(self):
         """thumbs=1 (EPDF 2.33) is aerapdf's --thumbs; without it, none"""
         status, _, body = final(post(self.port, "?pages=mono&thumbs=1", PDF))
