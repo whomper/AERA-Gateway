@@ -10,7 +10,7 @@ branch.
 |---|---|---|---|---|
 | Java 25 runtime (Eclipse Temurin JRE, 64-bit ARM, glibc) | 25.0.5.1+2 | 60.5 MB | about 190 MB in `/opt/signal-cli-jre` | the sum pinned in the installer (Adoptium's published `c6161dcf...`) |
 | signal-cli | 0.14.11 | 130.7 MB | about 80 MB in `/opt/signal-cli` (its libsignal jar is made smaller) | the sum pinned in the installer (`8653c5eb...`, computed from the release's file; the release's PGP `.asc` is there to check by hand) |
-| libsignal's JNI library for 64-bit ARM, 0.108.8 | the version signal-cli 0.14.11 uses | none: built by the Gateway's own CI job from Signal's tagged source (b248c7c0, `cargo` with Cargo.lock held) in Debian bullseye on an arm64 runner | 33.9 MB inside signal-cli's jar | the sum the build printed (`7e22a837...f1c32` for the first build, 25 Dec 2026); it is pinned as an asset of a Gateway release, never fetched from a third party |
+| libsignal's JNI library for 64-bit ARM, 0.108.8 | the version signal-cli 0.14.11 uses | none: built by the Gateway's own CI job from Signal's tagged source (b248c7c0, `cargo` with Cargo.lock held) in Debian bullseye on an arm64 runner | 33.9 MB inside signal-cli's jar | the sum the build printed (`7e22a837...f1c32` for the first build, 25 Dec 2026); it is an asset of the Gateway release that carries the installer with its pin (the pin is in `gateway/aera-gateway` as `SIGNAL_LIB`; the Release workflow's `libsignal_run` input takes the job's artifact, checks its sum and address, and attaches it); never fetched from a third party |
 
 Total about 270 MB on the disk, and about 230 MB of downloads that are unpacked in `/var/tmp` and thrown away. No apt
 package is added. **Java: why a pinned tarball** and not Debian's: signal-cli 0.14.11 needs Java 25 or newer

@@ -1767,10 +1767,12 @@ class ClaudeTest(Base):
         self.err = ""
         self.assertEqual(self.run_ag("install", "chat", "--signal"), 0, self.err)    # (the default pin: 2.31)
 
-    def test_chat_signal_waits_for_its_libsignal(self):
-        self.assertIsNone(ag.Chat.SIGNAL_LIB)
-        self.assertEqual(self.run_ag("install", "chat", "--signal"), 1)
-        self.assertIn("libsignal", self.err)
+    def test_chat_signal_library_is_our_own_pinned_build(self):
+        """the libsignal is the Gateway's own build, an asset of its own release, pinned by sum (never a third party's)"""
+        lib = ag.Chat.SIGNAL_LIB
+        self.assertRegex(lib["url"], r"^https://github\.com/whomper/AERA-Gateway/releases/download/v[0-9.]+/libsignal_jni_aarch64\.so$")
+        self.assertRegex(lib["sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(lib["glibc"], "2.31")
 
     def test_backup_store_refused(self):
         """a store without hard links (FAT, exFAT, APFS) is refused before

@@ -2615,8 +2615,11 @@ class Chat(Gateway):
                   "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/"
                          "OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz",
                   "sha256": "c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b"}
-    SIGNAL_LIB = None       # libsignal 0.108.8's JNI library for 64-bit ARM: {"url", "sha256", "glibc": "2.31"}: not pinned yet (EChat's
-                            # session is checking a prebuilt one; a CI build on the arm64 runner is the fallback)
+    # libsignal 0.108.8's JNI library for 64-bit ARM, our own build (.github/workflows/libsignal-arm64.yml, run 51753968035,
+    # from Signal's tag b248c7c0 in Debian bullseye: it needs glibc 2.30), carried as an asset of the release that has the
+    # installer with this pin (the Release workflow checks the sum and the address before it goes in)
+    SIGNAL_LIB = {"url": "https://github.com/whomper/AERA-Gateway/releases/download/v2.11/libsignal_jni_aarch64.so",
+                  "sha256": "7e22a83764e3561f80edacf1a81a6b382c64dd22087b80369e8b35ea6e4f1c32", "glibc": "2.31"}
     SIGNAL_DIR, JRE_DIR = "/opt/signal-cli", "/opt/signal-cli-jre"
     SIGNAL_OPTS = "-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:MaxMetaspaceSize=128m"
     MIN_MEMORY = 1800       # MB: a "2 GB" Pi shows about 1.9 GB; signal-cli idle is about 130 MB, linked more

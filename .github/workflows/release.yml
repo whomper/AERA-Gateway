@@ -16,6 +16,10 @@ on:
         description: "What is new (Markdown): the release's notes"
         required: true
         type: string
+      libsignal_run:
+        description: "The libsignal for 64-bit ARM job's run (Actions > libsignal for 64-bit ARM) whose library goes in the release as an asset: needed once chat is in the installer, empty before"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -57,16 +61,30 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - env:
           GH_TOKEN: ${{ github.token }}
           NOTES: ${{ inputs.notes }}
           V: ${{ needs.which.outputs.version }}
+          RUN: ${{ inputs.libsignal_run }}
         run: |
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          files=()
+          if [ -n "$RUN" ]; then
+            # the library chat's installer pins (SIGNAL_LIB in gateway/aera-gateway): our own build, its sum checked
+            # against the pin before it goes in, and the pin's address must be this release's
+            want=$(sed -n 's/^ *"sha256": "\([0-9a-f]\{64\}\)", "glibc".*/\1/p' gateway/aera-gateway)
+            grep -q "SIGNAL_LIB = {\"url\": \"https://github.com/${GITHUB_REPOSITORY}/releases/download/v$V/libsignal_jni_aarch64.so\"," gateway/aera-gateway || {
+              echo "::error::SIGNAL_LIB in gateway/aera-gateway doesn't name this release (v$V)"; exit 1; }
+            gh run download "$RUN" --repo "$GITHUB_REPOSITORY" -n "libsignal-v0.108.8-aarch64" -D "$RUNNER_TEMP/ls"
+            got=$(sha256sum "$RUNNER_TEMP/ls/libsignal_jni_aarch64.so" | cut -d' ' -f1)
+            [ -n "$want" ] && [ "$got" = "$want" ] || { echo "::error::the library's sum ($got) is not the pinned one ($want)"; exit 1; }
+            files+=("$RUNNER_TEMP/ls/libsignal_jni_aarch64.so")
+          fi
           gh release create "v$V" --target "$GITHUB_SHA" --title "AERA-Gateway $V" \
-            --notes-file "$RUNNER_TEMP/notes.md"
+            --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}"
 
   image:
     name: Docker image (${{ matrix.arch }}${{ matrix.browser == '1' && ', browser' || '' }})
