@@ -181,6 +181,7 @@ class SignalNetwork:
         self.linking = False
         self.phone_seen = None
         self.warned = 0
+        self.degraded = False
         self.stop = False
         self.inbox = queue.Queue()
         self.first = threading.Event()      # set once the first look at signal-cli's socket is done
@@ -259,6 +260,8 @@ class SignalNetwork:
         mine = self.store.get("account")
         found = [a.get("number") or a.get("aci") for a in accounts or [] if isinstance(a, dict)]
         found = [a for a in found if a]
+        if found and self.store.get("unlinked") == "1":
+            found = []                      # (removed on the phone: signal-cli still lists it, but it is not ours any more)
         if found:
             self.account = mine if mine in found else found[0]
             self.after_link()
@@ -283,6 +286,7 @@ class SignalNetwork:
 
     def after_link(self):
         self.store.put("account", self.account or "")
+        self.store.put("unlinked", "0")
         self.self_id = self.account
         self.phone_seen = float(self.store.get("phone_seen", time.time()))
         try:
@@ -358,8 +362,7 @@ class SignalNetwork:
             self.linking = False
         self.qr = None
         self.broadcast("A", "LINKFAIL", reason)
-        self.set_state("unlinked")
-        self.broadcast("A", "UNLINKED")
+        self.set_state("unlinked")          # (A UNLINKED, once)
 
     def signout(self, session):
         """the local data of the account and the store (the phone's list keeps the entry until the user removes it)"""
@@ -373,10 +376,12 @@ class SignalNetwork:
         self.self_id = None
         self.pictures.raw.clear()
         self.pictures.made.clear()
+        was = self.state
         self.broadcast("A", "OUT", "signout")
-        self.set_state("unlinked")
+        self.set_state("unlinked")          # (A UNLINKED, once)
+        if was == "unlinked":
+            self.broadcast("A", "UNLINKED")
         self.broadcast("S", "Remove EChat from Signal's linked devices on your phone too")
-        self.broadcast("A", "UNLINKED")
 
     # ------------------------------------------------------------ chats
 
@@ -602,8 +607,9 @@ class SignalNetwork:
 
     def notify(self, method, params):
         """from the reader thread: queued, since handling an envelope may itself call signal-cli"""
-        if method == "receive" and isinstance(params, dict) and isinstance(params.get("envelope"), dict):
-            self.inbox.put(params["envelope"])
+        if method == "receive" and isinstance(params, dict) and \
+                (isinstance(params.get("envelope"), dict) or isinstance(params.get("exception"), dict)):
+            self.inbox.put(params)
 
     def work(self):
         while not self.stop:
@@ -612,11 +618,34 @@ class SignalNetwork:
             except queue.Empty:
                 continue
             try:
-                self.envelope(env)
+                if isinstance(env.get("exception"), dict):
+                    self.problem(env["exception"])
+                if isinstance(env.get("envelope"), dict):
+                    self.envelope(env["envelope"])
             except Exception:               # (one bad envelope never stops the rest)
                 pass
 
+    DOWN = ("IOException", "SocketException", "SocketTimeoutException", "ConnectException", "UnknownHostException",
+            "SSLException", "ClosedChannelException", "WebSocketUnavailableException", "TimeoutException",
+            "NoRouteToHostException", "ConnectionClosedException")
+
+    def problem(self, exc):
+        """signal-cli's own report that its receiving failed: the device was unlinked on the phone (an authorization
+        failure; "expired" when the phone had been away for the 30 days), or Signal can't be reached"""
+        kind = str(exc.get("type") or "")
+        if "AuthorizationFailed" in kind or "Unauthorized" in kind:
+            days = (time.time() - self.phone_seen) / 86400 if self.phone_seen else 0
+            self.store.put("unlinked", "1")
+            self.broadcast("A", "OUT", "expired" if days >= 30 else "unlinked")
+            self.set_state("unlinked")
+        elif kind.endswith(self.DOWN) and not self.degraded:
+            self.degraded = True
+            self.broadcast("H", "degraded", "0", "Signal is not reachable from the Gateway")
+
     def envelope(self, env):
+        if self.degraded:
+            self.degraded = False
+            self.broadcast("H", "ok", "0", "Signal is reachable again")
         if env.get("sourceDevice") == 1:
             self.phone_seen = time.time()
             self.store.put("phone_seen", str(self.phone_seen))

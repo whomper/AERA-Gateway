@@ -1455,6 +1455,12 @@ or PNG, 1 MB), `STOP`, `PING`, `BYE`. The wire is the protocol's document; this 
 - **History starts at the link**: signal-cli keeps none for a linked device, so the Gateway keeps its own store
   (SQLite in `/var/lib/chatgate/signal`, the last 10,000 messages, plain text, 0600). It holds the numbers and names
   signal-cli needs; none of them is an id on the wire.
+- Pictures: a JPEG fits the size and bytes asked; pens keep the picture's shape inside the box and stay under the byte limit
+  (smaller until they fit, else `P 0x0` with a reason). Pens need web's aerapens: without it the reason is "pictures for
+  this screen are not available: install web". A `PUT` caption over 2000 bytes is refused with `X 413 PUT:<tag>` (the file
+  is read first, so the connection stays in step).
+- Signal's own events reach the Atari: `A OUT unlinked` (or `expired` after 30 days of the phone's absence) when the device is
+  removed on the phone, `H degraded` and `H ok` as Signal becomes unreachable and reachable again.
 - Three connections at once, 30 lines per 10 s, a wrong proof five times in 60 s locks that address out for 300 s,
   a connection silent for 90 s is closed.
 - The log names an address and counts. Never a secret, proof, nonce, number, name, message or path.
