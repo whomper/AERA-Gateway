@@ -33,7 +33,7 @@ first build (25 Dec 2026): 33.9 MB after stripping debug information, the newest
 loads on bullseye and bookworm), sha256 `7e22a83764e3561f80edacf1a81a6b382c64dd22087b80369e8b35ea6e4f1c32`. A third-party
 prebuilt (exquo/signal-libs-build) needs glibc 2.34 and is not used. The job then puts it in signal-cli's jar and runs the
 daemon: it loads and answers on arm64. The first build is Actions run 51753968035; its artifact (the library, its sum and the
-measurements) is kept 90 days, so the library is made a release asset before then, or the job is run again (a new build is a
+measurements) is kept 90 days (until about 22 Mar 2027), so the library is made a release asset before then (the release number must be 2.11, which the pin names), or the job is run again (a new build is a
 new sum).
 
 ## Memory
