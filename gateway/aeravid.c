@@ -25,7 +25,7 @@
  *
  * "W" (videogate 1.11, 23 Dec 2026): a window of the frames to come, before them: "W", u8 N (1-32), then N
  * frames of W x H x 3 bytes (no heads). The palette is chosen from them (a median cut of all N at once): before
- * the first frame, as its palette (so a stream does not take the colours of one dark first frame); after it, put
+ * the first frame, as its palette (so a stream does not take the colors of one dark first frame); after it, put
  * in where it is 25% nearer the frames than the palette in use (the 4 x 4 cells' mean difference over the N):
  * the next frame then goes with the new "P" packet, whole, and the book cleared. Only for the formats with
  * a palette and without --pal.
@@ -45,7 +45,7 @@
  * --vq (st4, f6, f8, tc16; decided 12 Dec 2026, docs/FRAMESTUDY.md): a
  * "Q" packet for every frame instead, the codebook's. Both ends keep a
  * book of VQ_K groups, the oldest replaced first. A group changed (its
- * four 4-pixel cells' average colour moved more than the threshold) and
+ * four 4-pixel cells' average color moved more than the threshold) and
  * near one in the book (by that measure, within 0.7 of the threshold, one
  * put on a row of the same dither phase, the row & 3) goes as the book's number, u16
  * under 0x8000; one near none goes whole, as 0x8000 | its place in the
@@ -78,7 +78,7 @@ static const struct { const char *name; int planes, gbytes, pal, bits; } FMT[] =
 
 static int fmt, W, H, upr, gb, npal, merge = 4;
 /* f8 with its own palette: the registers from RES_FIRST to RES_LAST the
-   picture's (239 colours), 0-15 and 255 left to GEM, its pens 0-15 (the
+   picture's (239 colors), 0-15 and 255 left to GEM, its pens 0-15 (the
    window's frame, the strip, the menus and the desktop as they were,
    decided 10 Dec 2026: the whole palette but those) */
 #define RES_FIRST 16
@@ -118,7 +118,7 @@ static void make_lut(void)
 }
 
 /* ---- the palette when none is given: a median cut of the first frame,
-   then each colour at the hardware's bits a gun (videnc.py's rounding) ---- */
+   then each color at the hardware's bits a gun (videnc.py's rounding) ---- */
 typedef struct { int lo, hi; } BOX;
 static uint8_t *cut_px;
 static int cut_ch;
@@ -187,7 +187,7 @@ static void median_cut(const uint8_t *rgb, long n)
 
 /* ---- one frame reduced: palette indices, or RGB565 (videnc.py's reduce) ---- */
 static uint16_t *px;		/* W x H */
-static int16_t *rgb, *shown_rgb;	/* the frame's colours as the Atari shows them, and what it shows */
+static int16_t *rgb, *shown_rgb;	/* the frame's colors as the Atari shows them, and what it shows */
 static uint8_t *gr, *shown;	/* the groups: this frame's, and the screen's */
 static uint8_t *chg;
 
@@ -196,7 +196,7 @@ static uint8_t *chg;
 #define VQ_CUBE 32		/* the buckets a gun: 256 / 8 */
 static int vq;
 static uint8_t *vq_bytes;		/* VQ_K x gb */
-static int16_t *vq_rgb;		/* VQ_K x 16 x 3: its colours as the Atari shows them */
+static int16_t *vq_rgb;		/* VQ_K x 16 x 3: its colors as the Atari shows them */
 static int16_t vq_feat[VQ_K][12];	/* its cells' sums (4 pixels a cell: 0-1020 a gun) */
 static int vq_head[4 * VQ_CUBE * VQ_CUBE * VQ_CUBE], vq_nxt[VQ_K], vq_prv[VQ_K], vq_where[VQ_K];
 static int vq_slot, vq_used;
@@ -215,7 +215,7 @@ static void vq_clear(void)
 	vq_slot = vq_used = 0;
 }
 
-/* a group's cells' sums, from the colours as shown (x the group's first pixel) */
+/* a group's cells' sums, from the colors as shown (x the group's first pixel) */
 static void vq_cells(const int16_t *c, int16_t *f)
 {
 	int k, i, g;
@@ -331,7 +331,7 @@ static void reduce(const uint8_t *in)
 		}
 }
 
-static void colours(void)
+static void colors(void)
 {
 	long i, n = (long)W * H;
 	for (i = 0; i < n; i++) {
@@ -470,7 +470,7 @@ static long encode(uint32_t ms, double thresh, int first)
 
 /* (--vq) a frame as a "Q" body: u32 time, u16 runs; each run u16 skip,
    u16 count, then a u16 a group (the book's number, or 0x8000 | its place
-   and the group's bytes). A group changed: its cells' average colour more
+   and the group's bytes). A group changed: its cells' average color more
    than thresh from the screen's, each gun (any change the first frame);
    the screen then shows the book's group, or this one */
 static long encode_vq(uint32_t ms, double thresh, int first)
@@ -577,7 +577,7 @@ static void choose_palette(const uint8_t *buf, long n)
 
 static int pal_ready, pal_new;		/* the palette chosen (a window's or the first frame's); a new one waits for the next frame */
 
-/* the 4 x 4 cells' mean difference between a frame and the colours drawn for it (0-255 a gun; the study's error) */
+/* the 4 x 4 cells' mean difference between a frame and the colors drawn for it (0-255 a gun; the study's error) */
 static double cell_err(const uint8_t *src)
 {
 	long cy, cx, cells = 0;
@@ -619,13 +619,13 @@ static void window(const uint8_t *buf, int nfr, int first)
 	memcpy(savelut, lut, sizeof(lut));
 	for (f = 0; f < nfr; f++) {
 		reduce(buf + fb * f);
-		colours();
+		colors();
 		cur += cell_err(buf + fb * f);
 	}
 	choose_palette(buf, (long)W * H * nfr);
 	for (f = 0; f < nfr; f++) {
 		reduce(buf + fb * f);
-		colours();
+		colors();
 		cand += cell_err(buf + fb * f);
 	}
 	if (cand < 0.75 * cur)
@@ -785,7 +785,7 @@ static void gauge_child(int fd)
 	}
 	for (f = 0; f < n; f++) {
 		reduce(gauge_fr[f]);
-		colours();
+		colors();
 		R[f] = malloc((size_t)W * H * 3 * sizeof(int16_t));
 		if (!R[f])
 			_exit(1);
@@ -911,13 +911,27 @@ static void gauge_poll(void)
    that both ends keep. u32 time, u16 n new tiles (u16 book number, the tile's bytes: 8 rows of one byte a plane),
    then for each column of tiles and each chunk of 32 tile rows a u32 mask (top bit the first row, set: unchanged)
    and a u16 book number for each clear bit. A tile changed by more than the threshold (its four 4 x 4 cells'
-   mean colour, as the gauge's) is found in the book within the threshold, or put in it, the oldest place first
+   mean color, as the gauge's) is found in the book within the threshold, or put in it, the oldest place first
    (not one this frame already uses: a tile named in the frame is the book's as the frame ends) ---- */
 #define TILE_K 2048
 static int tiles_opt;			/* 0 off, 1 auto (the gauge's verdict), 2 always */
 static int tmode, tnew;			/* sending T frames now; the mode just changed: whole, book cleared */
 static float *t_shown, *t_bfeat;	/* the screen's tiles' features (1e9: none yet), the book's */
 static int t_slot, t_used;
+/* the book's tiles in buckets of their color sum (the four cells' three guns' means added, 0-765, in steps of 8): a
+   tile within t of another (the 12 features' mean difference) has a sum within 3 t of it, so only the buckets near
+   its sum are looked at (the Pi's search was 5 ms a frame on this computer, brute force) */
+#define TB 96
+static int t_head[TB], t_nxt[TILE_K], t_prv[TILE_K], t_bk[TILE_K];
+static int tsum_bucket(const float *f)
+{
+	float s = 0;
+	int k, b;
+	for (k = 0; k < 12; k++)
+		s += f[k];
+	b = (int)(s * 0.25f) >> 3;
+	return b < 0 ? 0 : b >= TB ? TB - 1 : b;
+}
 static uint8_t *t_inuse;		/* TILE_K: named in this frame */
 static int *t_ref;			/* the frame's tiles: book number or -1 */
 
@@ -930,6 +944,10 @@ static void tiles_clear(int whole)
 		for (i = 0; i < n; i++)
 			t_shown[i] = 1e9f;
 	t_slot = t_used = 0;
+	for (i = 0; i < TB; i++)
+		t_head[i] = -1;
+	for (i = 0; i < TILE_K; i++)
+		t_bk[i] = -1;
 }
 
 static long encode_tiles(uint32_t ms, double thr)
@@ -951,12 +969,25 @@ static long encode_tiles(uint32_t ms, double thr)
 				t_ref[(long)y * gx + x] = -1;
 				continue;
 			}
-			for (j = 0; j < t_used && hit < 0; j++) {
-				float dd = 0;
-				for (k = 0; k < 12 && dd <= t * 12; k++)
-					dd += absf(f[k] - t_bfeat[j * 12 + k]);
-				if (dd <= t * 12)
-					hit = j;
+			{
+				float sum = 0;
+				int b0, b1, b;
+				for (k = 0; k < 12; k++)
+					sum += f[k];
+				sum *= 0.25f;
+				b0 = (int)((sum - 3 * t) / 8) - 1, b1 = (int)((sum + 3 * t) / 8) + 1;
+				if (b0 < 0)
+					b0 = 0;
+				if (b1 >= TB)
+					b1 = TB - 1;
+				for (b = b0; b <= b1 && hit < 0; b++)
+					for (j = t_head[b]; j >= 0 && hit < 0; j = t_nxt[j]) {
+						float dd = 0;
+						for (k = 0; k < 12 && dd <= t * 12; k++)
+							dd += absf(f[k] - t_bfeat[j * 12 + k]);
+						if (dd <= t * 12)
+							hit = j;
+					}
 			}
 			if (hit < 0) {
 				int tries = 0;
@@ -966,7 +997,22 @@ static long encode_tiles(uint32_t ms, double thr)
 				t_slot = (t_slot + 1) % TILE_K;
 				if (t_used < TILE_K && hit >= t_used)
 					t_used = hit + 1;
+				if (t_bk[hit] >= 0) {		/* (a place taken again: out of its old bucket) */
+					int o = t_bk[hit];
+					if (t_prv[hit] >= 0)
+						t_nxt[t_prv[hit]] = t_nxt[hit];
+					else
+						t_head[o] = t_nxt[hit];
+					if (t_nxt[hit] >= 0)
+						t_prv[t_nxt[hit]] = t_prv[hit];
+				}
 				memcpy(t_bfeat + hit * 12, f, sizeof(f));
+				t_bk[hit] = tsum_bucket(f);
+				t_prv[hit] = -1;
+				t_nxt[hit] = t_head[t_bk[hit]];
+				if (t_nxt[hit] >= 0)
+					t_prv[t_nxt[hit]] = hit;
+				t_head[t_bk[hit]] = hit;
 				put16(out + n, (unsigned)hit);
 				n += 2;
 				for (r = 0; r < 8; r++)
@@ -1119,7 +1165,7 @@ int main(int argc, char **argv)
 			packet('P', 0, b, 4 + (resv ? RES_N : npal) * 3);
 		}
 		reduce(in);
-		colours();
+		colors();
 		groups();
 		gauge_poll();
 		if (tiles_opt) {

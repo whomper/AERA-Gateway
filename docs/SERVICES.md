@@ -618,7 +618,7 @@ X-Gateway-Picture: fit=608
   (`Content-Type: application/x-aera-pens`). The colors go first, once:
   `POST http://webgate/palette` with 2-256 colors as R G B bytes answers 204
   with `X-Gateway-Palette: CRC`; a picture asked with colors webgate hasn't
-  got answers 409 `webgate: send the colours first` with
+  got answers 409 `webgate: send the colors first` with
   `X-Gateway-Palette: need`. `;soft=N` (1-15, last) makes the pens with the
   softer colors, the dither passing on N sixteenths of each pixel's error
   (the Falcon's DSP and the accelerated machines), and the answer then says
@@ -792,8 +792,8 @@ Click, type and key answer 303 back to `/live` with `pic=1`.
 | 504 | `webgate: can't reach HOST (REASON)` | the server took over 60 s |
 | 502 | `webgate: can't reach HOST (REASON)` | any other failure on the way |
 | 502 | `webgate: the picture from HOST is too big` | a picture over 40 MB |
-| 409 | `webgate: send the colours first` (and `X-Gateway-Palette: need`) | pens with unknown colors |
-| 400 | `webgate: the colours are 2 to 256 of R G B bytes` | a bad `/palette` |
+| 409 | `webgate: send the colors first` (and `X-Gateway-Palette: need`) | pens with unknown colors |
+| 400 | `webgate: the colors are 2 to 256 of R G B bytes` | a bad `/palette` |
 | 400 | `webgate: the pictures to make ahead are a POST of lines` | a bad `/prefetch` |
 | 404 | `webgate: no aerajsc` | `/scripts` with no aerajsc |
 | 501 | `webgate: snapshots need the Gateway's browser (webgate --browser)` | a snapshot without `--browser` |
