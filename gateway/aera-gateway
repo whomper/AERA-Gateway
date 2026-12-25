@@ -2615,7 +2615,7 @@ class Chat(Gateway):
                   "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/"
                          "OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz",
                   "sha256": "c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b"}
-    SIGNAL_LIB = None       # libsignal 0.108.8's JNI library for 64-bit ARM: {"url", "sha256"}: not pinned yet (EChat's
+    SIGNAL_LIB = None       # libsignal 0.108.8's JNI library for 64-bit ARM: {"url", "sha256", "glibc": "2.31"}: not pinned yet (EChat's
                             # session is checking a prebuilt one; a CI build on the arm64 runner is the fallback)
     SIGNAL_DIR, JRE_DIR = "/opt/signal-cli", "/opt/signal-cli-jre"
     SIGNAL_OPTS = "-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:MaxMetaspaceSize=128m"
@@ -2683,6 +2683,13 @@ class Chat(Gateway):
                          "(stop something, or add swap)." % (self.MIN_AVAILABLE, free))
         if not self.SIGNAL_LIB:
             raise Failed("signal-cli's 64-bit ARM libsignal isn't in this release yet: nothing was installed.")
+        # (the library is built against a glibc: a Pi whose own is older can't load it; bullseye has 2.31, bookworm 2.36)
+        m = re.search(r"(\d+)\.(\d+)", pi.out("getconf", "GNU_LIBC_VERSION"))
+        need = tuple(int(x) for x in self.SIGNAL_LIB.get("glibc", "2.31").split("."))
+        if m and (int(m.group(1)), int(m.group(2))) < need:
+            raise Failed("signal-cli's libsignal needs glibc %s or newer; this Pi has %s.%s (Raspberry Pi OS bullseye has "
+                         "2.31, bookworm 2.36): chat isn't installed, the other services work as they do." % (
+                             self.SIGNAL_LIB["glibc"], m.group(1), m.group(2)))
 
     def signal_current(self, pi):
         """(signal-cli's version, the JRE's) as installed, or (None, None)"""

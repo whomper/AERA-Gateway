@@ -158,6 +158,8 @@ class FakePi(ag.Pi):
             self.groups.add(c[-1])
         elif c[:2] == ["uname", "-m"]:
             text = self.arch + "\n"
+        elif c[:2] == ["getconf", "GNU_LIBC_VERSION"]:
+            text = "glibc %s\n" % getattr(self, "glibc", "2.36")
         elif c[:2] == ["dpkg", "-s"]:
             rc = 0 if c[2] in self.debs else 1
         elif c[:2] == ["apt-get", "install"]:
@@ -1750,6 +1752,20 @@ class ClaudeTest(Base):
             self.assertIsNone(self.pi.read("/opt/signal-cli/VERSION"))
             self.assertIsNone(self.unit("chatgate"))                 # (nothing changed)
             self.err = ""
+
+    def test_chat_signal_needs_the_glibc_the_library_was_built_for(self):
+        """a libsignal built in bullseye runs on both; one that needs glibc 2.34 is refused on bullseye, saying so,
+        and the other services are not touched"""
+        self.fake_signal()
+        self.pi.glibc = "2.31"
+        with unittest.mock.patch.object(ag.Chat, "SIGNAL_LIB", {"url": "https://example.invalid/x.so", "sha256": "0" * 64,
+                                                                   "glibc": "2.34"}):
+            self.assertEqual(self.run_ag("install", "chat", "--signal"), 1)
+        self.assertIn("glibc 2.34 or newer; this Pi has 2.31", self.err)
+        self.assertIn("the other services work", self.err)
+        self.assertIsNone(self.unit("chatgate"))
+        self.err = ""
+        self.assertEqual(self.run_ag("install", "chat", "--signal"), 0, self.err)    # (the default pin: 2.31)
 
     def test_chat_signal_waits_for_its_libsignal(self):
         self.assertIsNone(ag.Chat.SIGNAL_LIB)
