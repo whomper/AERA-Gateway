@@ -10,7 +10,7 @@ branch.
 |---|---|---|---|---|
 | Java 25 runtime (Eclipse Temurin JRE, 64-bit ARM, glibc) | 25.0.5.1+2 | 60.5 MB | about 190 MB in `/opt/signal-cli-jre` | the sum pinned in the installer (Adoptium's published `c6161dcf...`) |
 | signal-cli | 0.14.11 | 130.7 MB | about 80 MB in `/opt/signal-cli` (its libsignal jar is made smaller) | the sum pinned in the installer (`8653c5eb...`, computed from the release's file; the release's PGP `.asc` is there to check by hand) |
-| libsignal's JNI library for 64-bit ARM, 0.108.8 | the version signal-cli 0.14.11 uses | not pinned yet | about 30 to 40 MB inside signal-cli's jar | **not pinned yet**: EChat's session is checking a prebuilt one; a CI build on the arm64 runner is the fallback |
+| libsignal's JNI library for 64-bit ARM, 0.108.8 | the version signal-cli 0.14.11 uses | none: built by the Gateway's own CI job from Signal's tagged source (b248c7c0, `cargo` with Cargo.lock held) in Debian bullseye on an arm64 runner | 33.9 MB inside signal-cli's jar | the sum the build printed (`7e22a837...f1c32` for the first build, 25 Dec 2026); it is pinned as an asset of a Gateway release, never fetched from a third party |
 
 Total about 270 MB on the disk, and about 230 MB of downloads that are unpacked in `/var/tmp` and thrown away. No apt
 package is added. **Java: why a pinned tarball** and not Debian's: signal-cli 0.14.11 needs Java 25 or newer
@@ -25,7 +25,17 @@ version first copies the account's data to `/var/lib/chat-signal.before-VERSION`
 current (a new version is a new Gateway release). `remove chat` leaves the programs, the keys and the messages;
 `remove chat --forget` takes the keys and the messages (the programs stay).
 
+## The library's build (our own, not a third party's)
+
+`.github/workflows/libsignal-arm64.yml` (run by hand) builds libsignal v0.108.8 on `ubuntu-24.04-arm` inside Debian
+bullseye (glibc 2.31), with Signal's own protoc 29.3, the Rust toolchain the source pins (1.98.1) and Cargo.lock held. The
+first build (25 Dec 2026): 33.9 MB after stripping debug information, the newest glibc symbol it needs **GLIBC_2.30** (so it
+loads on bullseye and bookworm), sha256 `7e22a83764e3561f80edacf1a81a6b382c64dd22087b80369e8b35ea6e4f1c32`. A third-party
+prebuilt (exquo/signal-libs-build) needs glibc 2.34 and is not used. The job then puts it in signal-cli's jar and runs the
+daemon: it loads and answers on arm64.
+
 ## Memory
+
 
 Measured, on x86_64 (a 4-core computer, Temurin 25.0.5.1 JRE and signal-cli 0.14.11 as pinned, no account linked,
 45 s after the start, `VmRSS`):
@@ -35,8 +45,9 @@ Measured, on x86_64 (a 4-core computer, Temurin 25.0.5.1 JRE and signal-cli 0.14
 | Java's defaults | 143 MB (23 threads) |
 | the unit's tuning (`-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:MaxMetaspaceSize=128m`) | 132 MB (14 threads) |
 
-**Not measured:** a linked account (libsignal loaded, a connection to Signal, its database), and 64-bit ARM (there is
-no libsignal for it yet). The unit limits it anyway: `MemoryMax=512M`, a 192 MB heap. A linked account should be some
+**Measured on a 64-bit ARM runner** (the job above, the unit's tuning, no account): **129 MB** idle, 14 threads, and **158 MB**
+after a link request (libsignal's native code loaded, the provisioning socket opened). **Not measured:** a linked account
+(its connection to Signal and its database). The unit limits it anyway: `MemoryMax=512M`, a 192 MB heap. A linked account should be some
 tens of MB more; the unit's limit is what makes it safe, not the estimate. To be measured on a 64-bit ARM runner once
 the libsignal is pinned.
 
