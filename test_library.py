@@ -461,6 +461,21 @@ class LibraryTest(unittest.TestCase):
         f.sendcmd("SITE VARIANT truecolour=2")
         self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("501"))
 
+    def test_us_spelling_variant(self):
+        """truecolor=1 and pages=color (decided 25 Dec 2026) make the variant
+        truecolour=1 and pages=colour do: the same file, aerapdf given the old words"""
+        f = self.ftp()
+        f.sendcmd("SITE VARIANT pages=colour&truecolour=1")
+        self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("200 ready"))
+        n = len(os.listdir(os.path.join(self.root, ".aera", "variants")))
+        f.sendcmd("SITE VARIANT RESET")
+        self.assertEqual(f.sendcmd("SITE VARIANT pages=color&truecolor=1"), "200 variant set")
+        self.assertTrue(self.ask(f, "SITE PREPARE /Letter.pdf")[1].startswith("200 ready"))
+        self.assertEqual(len(os.listdir(os.path.join(self.root, ".aera", "variants"))), n)
+        self.assertIn("--true-colour", self.aerapdf_runs()[-1])
+        f.sendcmd("SITE VARIANT RESET")
+        self.assertTrue(f.sendcmd("SITE VARIANT truecolor=1").startswith("200"))
+
     def test_aerapdf_fails(self):
         os.environ["LIB_AERAPDF"] = "--fail"
         f = self.ftp()

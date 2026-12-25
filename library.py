@@ -40,7 +40,9 @@ import unicodedata
 
 import word as wordmod
 
-KINDS = ("master", "master-pages", "optimised")
+# (US spelling, decided 25 Dec 2026: both are read; the Library writes "optimised"
+# until a Gateway release that reads both is out everywhere, then "optimized")
+KINDS = ("master", "master-pages", "optimised", "optimized")
 AERA = ".aera"                  # ROOT/.aera: the Pi's own
 CR_LF = re.compile(r"[\r\n]")
 # a new name (STOR, MKD, RNTO; decided 2 Dec 2026, EPDF's docs/LIBRARY.md
@@ -66,7 +68,7 @@ LOGIN_WAIT = 10                 # seconds a login waits for that check, at most
 # decided 7 Dec 2026, EPDF's request, so that text the Atari's characters
 # lack is translated from the document itself)
 VARIANT_OPTIONS = ("pages", "photos", "pictures", "page_width", "picture_width", "double", "pens", "column", "aspect",
-                   "thumbs", "keep", "translate", "truecolour")
+                   "thumbs", "keep", "translate", "truecolour", "truecolor")
 
 
 LOCKED = "locked"                # Tools.index: a PDF that needs a password
@@ -218,10 +220,10 @@ class Tools:
             return LOCKED
         out = r.stdout.decode("utf-8", "replace")
         head, _, rest = out.partition("\n")
-        m = re.match(r"pages (\d+) kind (master|master-pages|optimised)(?: title ?(.*))?$", head)
+        m = re.match(r"pages (\d+) kind (master|master-pages|optimised|optimized)(?: title ?(.*))?$", head)
         if r.returncode == 0 and m:
             texts = rest.split("\f")[1:] if "\f" in rest else []
-            return int(m.group(1)), m.group(2), (m.group(3) or "").strip(), texts
+            return int(m.group(1)), "optimised" if m.group(2) == "optimized" else m.group(2), (m.group(3) or "").strip(), texts
         return self.index_by_page(path)        # (a pdftext without --index takes it for a file's name)
 
     def index_by_page(self, path, most=5000):
@@ -1010,6 +1012,9 @@ class Library:
 
     # ---- variants
     def variant_key(self, opts):
+        # (pages=color is pages=colour: one variant for either spelling, 25 Dec 2026)
+        opts = {k: {"color": "colour", "coloronly": "colouronly"}.get(v, v) if k == "pages" else v
+                for k, v in opts.items()}
         return hashlib.sha256(json.dumps(sorted(opts.items())).encode()).hexdigest()[:16]
 
     def variant_path(self, d, opts):
@@ -1542,6 +1547,7 @@ class LibraryCommands:
                 continue
             if not eq or k not in VARIANT_OPTIONS:
                 raise LibError(501, "no option %s" % k[:20])
+            k = "truecolour" if k == "truecolor" else k     # (one variant for either spelling, 25 Dec 2026)
             self.variant[k] = self.variant.get(k, "") + v       # (a value that runs on: its parts joined)
         self.lib_unprepare()
         self.reply(200, "variant set")

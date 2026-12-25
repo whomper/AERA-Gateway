@@ -47,7 +47,7 @@ beside this file). The Atari only copies. The protocol is EVideo's
               more, against a network's pauses
         par   the screen's pixel, its width over its height x 100 (100;
               ST medium 50)
-        col   screen (the default), grey, or bw (black and white)
+        col   screen (the default), gray (grey too: EVideo 1.3 and before send it so), or bw (black and white)
         tenc  latin1 (the default) or utf8: the title's encoding; utf8 marks
               the head (its flags' bit 0) and keeps every script (Hebrew)
         scenes 1: a palette for each scene (a later P in the stream, 1.13; a player
@@ -91,7 +91,7 @@ beside this file). The Atari only copies. The protocol is EVideo's
               1.2 s), never more ahead
               of off than the ring's free bytes. An older service ignores
               udp and sends over TCP
-        pal   st2 and st4 only: the screen's own colours, 4 or 16 x RRGGBB
+        pal   st2 and st4 only: the screen's own colors, 4 or 16 x RRGGBB
               in hex, for a picture dithered to them (the Atari keeps its
               palette); without it the Gateway chooses the video's own
       -> 200, Content-Type: application/x-aera-video, then packets: each
@@ -1431,14 +1431,14 @@ class Handler(BaseHTTPRequestHandler):
         if tenc not in ("latin1", "utf8"):
             raise Refused(400, "tenc: latin1 or utf8")
         col = q.get("col", "screen")
-        if col not in ("screen", "grey", "bw"):
-            raise Refused(400, "col: screen, grey or bw")
+        if col not in ("screen", "gray", "grey", "bw"):
+            raise Refused(400, "col: screen, gray or bw")
         pal = None
         if q.get("pal"):
             n = PAL_SIZE.get(fmt)
             v = q["pal"]
             if fmt not in ("st2", "st4") or len(v) != n * 6 or not re.fullmatch(r"[0-9a-fA-F]+", v):
-                raise Refused(400, "pal: 4 (st2) or 16 (st4) colours as RRGGBB")
+                raise Refused(400, "pal: 4 (st2) or 16 (st4) colors as RRGGBB")
             pal = bytes.fromhex(v)
         vq = q.get("vq", "0")
         if vq not in ("0", "1"):

@@ -1314,7 +1314,7 @@ class Handler(BaseHTTPRequestHandler):
         want = self.picture_ask()
         if want["pens"] and PALETTES.get(want["pal"]) is None:
             # colours webgate hasn't got: EWeb sends them, then asks again
-            self.send_body(409, b"webgate: send the colours first\n", "text/plain", [("X-Gateway-Palette", "need")])
+            self.send_body(409, b"webgate: send the colors first\n", "text/plain", [("X-Gateway-Palette", "need")])
             self.note(409, 0, " (no colours %08x)" % want["pal"])
             return
         if want["fit"] and self.command in ("GET", "HEAD") and not self.for_browser and \
@@ -1453,7 +1453,7 @@ class Handler(BaseHTTPRequestHandler):
             if not want["fit"]:
                 continue
             if want["pens"] and PALETTES.get(want["pal"]) is None:
-                self.send_body(409, b"webgate: send the colours first\n", "text/plain",
+                self.send_body(409, b"webgate: send the colors first\n", "text/plain",
                                [("X-Gateway-Palette", "need")])
                 self.note(409, 0, " (no colours %08x)" % want["pal"])
                 return
@@ -1465,7 +1465,7 @@ class Handler(BaseHTTPRequestHandler):
     def palette(self, body):
         """EWeb's colours for pens: 2 to 256, R G B bytes each"""
         if self.command != "POST" or body is None or not 6 <= len(body) <= 768 or len(body) % 3:
-            self.reply(400, "webgate: the colours are 2 to 256 of R G B bytes\n")
+            self.reply(400, "webgate: the colors are 2 to 256 of R G B bytes\n")
             return
         crc = PALETTES.put(bytes(body))
         self.send_body(204, b"", "text/plain", [("X-Gateway-Palette", "%08x" % crc)])
@@ -1608,7 +1608,7 @@ class Handler(BaseHTTPRequestHandler):
             # shows it, nothing left for it to decode (decided 30 Oct 2026)
             want = self.picture_ask()
             if want["pens"] and PALETTES.get(want["pal"]) is None:
-                self.send_body(409, b"webgate: send the colours first\n", "text/plain", [("X-Gateway-Palette", "need")])
+                self.send_body(409, b"webgate: send the colors first\n", "text/plain", [("X-Gateway-Palette", "need")])
                 self.note(409, 0, " (no colours %08x)" % want["pal"])
                 return
             r = LIVE.get("shot") if a.get("n", [""])[0] == str(LIVE.get("shot_n")) else None
