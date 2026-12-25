@@ -2606,11 +2606,27 @@ class Chat(Gateway):
     SECRET = STATE + "/secret"
     SIGNAL_UNIT = "chat-signal"
     SIGNAL_BIN = "/opt/signal-cli/bin/signal-cli"
+    # signal-cli on the Pi (the owner's route, 25 Dec 2026; the packages are his to approve): pinned, checked
+    # against its published sum, put in /opt/signal-cli and /opt/signal-cli-jre, root's and read-only to the service
+    SIGNAL_CLI = {"version": "0.14.11",
+                  "url": "https://github.com/AsamK/signal-cli/releases/download/v0.14.11/signal-cli-0.14.11.tar.gz",
+                  "sha256": "8653c5eb2b6ca7ba7561a198142b5534b7aa082460e4080afa2968948d969c77"}
+    SIGNAL_JRE = {"version": "25.0.5.1+2",         # Temurin's JRE 25 for 64-bit ARM, glibc: runs on bullseye and bookworm
+                  "url": "https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/"
+                         "OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz",
+                  "sha256": "c6161dcfb365024fbfbcda265343d562d6f821c78dd8e7aeaeaf294893f6ff8b"}
+    SIGNAL_LIB = None       # libsignal 0.108.8's JNI library for 64-bit ARM: {"url", "sha256"}: not pinned yet (EChat's
+                            # session is checking a prebuilt one; a CI build on the arm64 runner is the fallback)
+    SIGNAL_DIR, JRE_DIR = "/opt/signal-cli", "/opt/signal-cli-jre"
+    SIGNAL_OPTS = "-Xmx192m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:MaxMetaspaceSize=128m"
+    MIN_MEMORY = 1800       # MB: a "2 GB" Pi shows about 1.9 GB; signal-cli idle is about 130 MB, linked more
+    MIN_AVAILABLE = 700     # MB free to use when it is installed
     PENS = "chatgate-pens"                  # aerapens for the pictures as pens, web's build behind a socket of this service
     PENS_SOCKET = "/run/chatgate-pens.sock"
 
     def __init__(self):
         self.new_secret = False
+        self.want_signal = False            # install --signal: signal-cli and its runtime, once; later updates keep them current
         self.forget = False                 # remove --forget: the secret, the messages and signal-cli's keys too
         self.fresh = None                   # (a secret made by this run, to show once)
 
@@ -2619,6 +2635,8 @@ class Chat(Gateway):
         ap.add_argument("--port", type=int, help="the port on the Gateway (%d is the default)" % self.PORT)
         ap.add_argument("--new-secret", action="store_true", default=None,
                         help="make a new secret and show it once (the Atari's EChat then needs it again)")
+        ap.add_argument("--signal", action="store_true", default=None,
+                        help="also install signal-cli with its Java 25 runtime (about 330 MB, 64-bit Pi, 2 GB or more)")
         ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every connection")
         ap.add_argument("--no-verbose", dest="verbose", action="store_false")
 
@@ -2628,6 +2646,7 @@ class Chat(Gateway):
             if getattr(o, k) is not None:
                 setattr(ns, k, getattr(o, k))
         self.new_secret = bool(getattr(o, "new_secret", None))
+        self.want_signal = bool(getattr(o, "signal", None))
 
     def args(self, ns):
         out = ["--port", str(ns.port)] + super().args(ns)
@@ -2644,6 +2663,121 @@ class Chat(Gateway):
         text = super().unit(ns, keep)
         # (nobody but the service reads its folder; the secret is in it)
         return text.replace("StateDirectory=%s\n" % self.name, "StateDirectory=%s\nStateDirectoryMode=0700\n" % self.name)
+
+    def memory(self, pi, field="MemTotal"):
+        m = re.search(r"^%s:\s+(\d+) kB" % field, pi.read("/proc/meminfo") or "", re.M)
+        return int(m.group(1)) // 1024 if m else None
+
+    def signal_check(self, pi):
+        """Failed, saying why, where signal-cli can't run on this computer (before anything changes)"""
+        if IMAGE:
+            return
+        if pi.out("uname", "-m").strip() not in ("aarch64", "arm64"):
+            raise Failed("signal-cli's runtime is made here for the 64-bit Raspberry Pi OS (uname -m says %s)." %
+                         (pi.out("uname", "-m").strip() or "nothing"))
+        total, free = self.memory(pi), self.memory(pi, "MemAvailable")
+        if total is not None and total < self.MIN_MEMORY:
+            raise Failed("signal-cli needs a Pi with 2 GB of memory or more; this one has %d MB." % total)
+        if free is not None and free < self.MIN_AVAILABLE:
+            raise Failed("signal-cli needs about %d MB free to run beside the other services; %d MB is free now "
+                         "(stop something, or add swap)." % (self.MIN_AVAILABLE, free))
+        if not self.SIGNAL_LIB:
+            raise Failed("signal-cli's 64-bit ARM libsignal isn't in this release yet: nothing was installed.")
+
+    def signal_current(self, pi):
+        """(signal-cli's version, the JRE's) as installed, or (None, None)"""
+        return ((pi.read(self.SIGNAL_DIR + "/VERSION") or "").strip() or None,
+                (pi.read(self.JRE_DIR + "/VERSION") or "").strip() or None)
+
+    def signal_install(self, pi):
+        """signal-cli, its Java runtime and the libsignal for this Pi, each checked against its pinned SHA-256,
+        put in place whole (the old ones back if anything fails); the account's data copied aside first when
+        signal-cli's version changes"""
+        import tarfile
+        import zipfile
+        want_cli, want_jre = self.SIGNAL_CLI["version"], self.SIGNAL_JRE["version"]
+        have_cli, have_jre = self.signal_current(pi)
+        if have_cli == want_cli and have_jre == want_jre:
+            return
+        self.signal_check(pi)
+        heading("Installing signal-cli %s with Java %s (about 330 MB)" % (want_cli, want_jre))
+        pi.makedirs("/var/tmp")                   # (the downloads and what is unpacked: on the disk, not /tmp's memory)
+        tmp = tempfile.mkdtemp(prefix="signal-cli-", dir=pi.path("/var/tmp"))
+        try:
+            files = {}
+            for key, item in (("cli", self.SIGNAL_CLI), ("jre", self.SIGNAL_JRE), ("lib", self.SIGNAL_LIB)):
+                files[key] = os.path.join(tmp, key)
+                self.fetch_pinned(item["url"], item["sha256"], files[key])
+            new_cli, new_jre = tmp + "/cli-dir", tmp + "/jre-dir"
+            for key, dest in (("cli", new_cli), ("jre", new_jre)):
+                with tarfile.open(files[key]) as t:
+                    top = os.path.commonpath([m.name for m in t.getmembers() if m.name not in (".", "./")]).strip("./")
+                    t.extractall(tmp + "/" + key + "-raw", filter="data") if sys.version_info >= (3, 12) else \
+                        t.extractall(tmp + "/" + key + "-raw")
+                os.rename(os.path.join(tmp, key + "-raw", top), dest)
+            # libsignal's jar with only this Pi's native library in it (and Linux 64-bit ARM's added)
+            jars = [f for f in os.listdir(new_cli + "/lib") if f.startswith("libsignal-client-") and f.endswith(".jar")]
+            if len(jars) != 1:
+                raise Failed("signal-cli's libsignal jar isn't where it was: not installed.")
+            jar = os.path.join(new_cli, "lib", jars[0])
+            slim = jar + ".new"
+            with zipfile.ZipFile(jar) as zin, zipfile.ZipFile(slim, "w", zipfile.ZIP_DEFLATED) as zout:
+                for item in zin.infolist():
+                    if not re.search(r"libsignal_jni_.*\.(so|dylib|dll)$|signal_jni_.*\.dll$", item.filename):
+                        zout.writestr(item, zin.read(item.filename))
+                with open(files["lib"], "rb") as f:
+                    zout.writestr("libsignal_jni_aarch64.so", f.read())
+            os.replace(slim, jar)
+            with open(new_cli + "/VERSION", "w") as f:
+                f.write(want_cli + "\n")
+            with open(new_jre + "/VERSION", "w") as f:
+                f.write(want_jre + "\n")
+            data = pi.path("/var/lib/" + self.SIGNAL_UNIT)
+            if have_cli and have_cli != want_cli and os.path.isdir(data):
+                aside = data + ".before-" + have_cli
+                shutil.rmtree(aside, ignore_errors=True)
+                shutil.copytree(data, aside, symlinks=True)       # (the account's keys, as they were)
+            for new, folder in ((new_jre, self.JRE_DIR), (new_cli, self.SIGNAL_DIR)):
+                old = pi.path(folder)
+                shutil.rmtree(old + ".old", ignore_errors=True)
+                if os.path.isdir(old):
+                    os.rename(old, old + ".old")
+                shutil.copytree(new, old, symlinks=True)
+                for root, dirs, names in os.walk(old):
+                    os.chmod(root, 0o755)
+                    for n in names:
+                        pth = os.path.join(root, n)
+                        if not os.path.islink(pth):
+                            os.chmod(pth, 0o755 if os.stat(pth).st_mode & 0o111 else 0o644)
+                shutil.rmtree(old + ".old", ignore_errors=True)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    @staticmethod
+    def fetch_pinned(url, sha256, dest):
+        """url into dest, refused unless its SHA-256 is the pinned one (over HTTPS, the certificate checked)"""
+        import ssl
+        import urllib.request
+        h = hashlib.sha256()
+        try:
+            with urllib.request.urlopen(url, timeout=120, context=ssl.create_default_context()) as r, \
+                    open(dest, "wb") as f:
+                while True:
+                    block = r.read(1 << 20)
+                    if not block:
+                        break
+                    h.update(block)
+                    f.write(block)
+        except OSError as e:
+            raise Failed("Couldn't download %s (%s): signal-cli isn't installed." % (
+                url.rsplit("/", 1)[-1], getattr(e, "reason", None) or e))
+        if h.hexdigest() != sha256:
+            raise Failed("%s didn't match its pinned sum: not installed." % url.rsplit("/", 1)[-1])
+
+    def prepare(self, pi, ns):
+        """signal-cli with its runtime, when asked (install chat --signal) or already there (an update)"""
+        if self.want_signal or pi.exists(self.SIGNAL_DIR + "/VERSION"):
+            self.signal_install(pi)
 
     def before_start(self, pi):
         """the secret: made at the first install, and again only on --new-secret; signal-cli's unit where it is
@@ -2706,6 +2840,8 @@ class Chat(Gateway):
             "[Service]",
             "User=" + cls.SIGNAL_UNIT,
             "Group=" + cls.SIGNAL_UNIT,
+            "Environment=JAVA_HOME=%s" % cls.JRE_DIR,
+            "Environment=\"JAVA_OPTS=%s\"" % cls.SIGNAL_OPTS,
             "ExecStart=%s --config /var/lib/%s daemon --socket /run/%s/socket --receive-mode on-start"
             % (cls.SIGNAL_BIN, cls.SIGNAL_UNIT, cls.SIGNAL_UNIT),
             "StateDirectory=" + cls.SIGNAL_UNIT,

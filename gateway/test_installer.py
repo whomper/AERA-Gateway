@@ -15,6 +15,7 @@ import importlib.util
 import io
 import ipaddress
 import os
+import pathlib
 import re
 import shutil
 import subprocess
@@ -1670,6 +1671,90 @@ class ClaudeTest(Base):
         self.assertEqual(self.run_ag("remove", "chat"), 0, self.err)
         self.assertIsNone(self.pi.read("/etc/systemd/system/chatgate-pens.socket"))
         self.assertIsNone(self.pi.read("/etc/systemd/system/chatgate-pens@.service"))
+
+    def fake_signal(self, arch="aarch64", total=4096, free=3000):
+        """signal-cli's tarball, a JRE's and a libsignal as the downloads would give them, made small"""
+        import tarfile
+        import zipfile
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        jar = os.path.join(d, "libsignal-client-0.108.8.jar")
+        with zipfile.ZipFile(jar, "w") as z:
+            for n in ("libsignal_jni_amd64.so", "libsignal_jni_amd64.dylib", "signal_jni_amd64.dll", "org/Native.class"):
+                z.writestr(n, "x")
+        files = {}
+        for key, top, members in (("cli", "signal-cli-0.14.11", {"bin/signal-cli": ("#!/bin/sh\n", 0o755),
+                                                                 "lib/libsignal-client-0.108.8.jar": (pathlib.Path(jar).read_bytes(), 0o600)}),
+                                  ("jre", "jdk-25.0.5.1+2-jre", {"bin/java": ("#!/bin/sh\n", 0o755), "release": ("x", 0o600)})):
+            path = os.path.join(d, key + ".tgz")
+            with tarfile.open(path, "w:gz") as t:
+                for name, (data, mode) in members.items():
+                    data = data.encode() if isinstance(data, str) else data
+                    ti = tarfile.TarInfo(top + "/" + name)
+                    ti.size, ti.mode = len(data), mode
+                    t.addfile(ti, io.BytesIO(data))
+            files[key] = path
+        files["lib"] = os.path.join(d, "libsignal_jni_aarch64.so")
+        with open(files["lib"], "wb") as f:
+            f.write(b"\x7fELF-arm64")
+        self.downloads = []
+
+        def fetch(url, sha, dest):
+            self.downloads.append((url.rsplit("/", 1)[-1], sha))
+            key = "cli" if "signal-cli-" in url else "jre" if "jre" in url.lower() else "lib"
+            shutil.copy(files[key], dest)
+        for target, val in (("fetch_pinned", staticmethod(fetch)),
+                            ("SIGNAL_LIB", {"url": "https://example.invalid/libsignal_jni_aarch64.so", "sha256": "0" * 64})):
+            p = unittest.mock.patch.object(ag.Chat, target, val)
+            p.start()
+            self.addCleanup(p.stop)
+        self.pi.write("/proc/meminfo", "MemTotal: %d kB\nMemAvailable: %d kB\n" % (total * 1024, free * 1024))
+        self.pi.arch = arch
+
+    def test_chat_signal_install(self):
+        """install chat --signal: signal-cli with Java 25 and the 64-bit ARM libsignal, each pinned, put in /opt
+        whole; an update keeps them (nothing downloaded again); the unit runs them tuned"""
+        self.fake_signal()
+        self.assertEqual(self.run_ag("install", "chat", "--signal"), 0, self.err)
+        self.assertEqual(sorted(n for n, _ in self.downloads),
+                         sorted(["signal-cli-0.14.11.tar.gz", "OpenJDK25U-jre_aarch64_linux_hotspot_25.0.5.1_2.tar.gz",
+                                 "libsignal_jni_aarch64.so"]))
+        self.assertIn(("signal-cli-0.14.11.tar.gz", ag.Chat.SIGNAL_CLI["sha256"]), self.downloads)
+        self.assertEqual(self.pi.read("/opt/signal-cli/VERSION"), "0.14.11\n")
+        self.assertEqual(self.pi.read("/opt/signal-cli-jre/VERSION"), "25.0.5.1+2\n")
+        import zipfile
+        with zipfile.ZipFile(self.pi.path("/opt/signal-cli/lib/libsignal-client-0.108.8.jar")) as z:
+            self.assertEqual(sorted(z.namelist()), ["libsignal_jni_aarch64.so", "org/Native.class"])
+        self.assertTrue(os.access(self.pi.path("/opt/signal-cli/bin/signal-cli"), os.X_OK))
+        self.assertEqual(os.stat(self.pi.path("/opt/signal-cli/lib/libsignal-client-0.108.8.jar")).st_mode & 0o777, 0o644)
+        unit = self.unit("chat-signal")
+        for want in ("Environment=JAVA_HOME=/opt/signal-cli-jre", "-Xmx192m", "MemoryMax=512M",
+                     "ExecStart=/opt/signal-cli/bin/signal-cli --config /var/lib/chat-signal daemon"):
+            self.assertIn(want, unit)
+        n = len(self.downloads)
+        self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertEqual(len(self.downloads), n)                     # (the same versions: nothing fetched)
+        self.assertIsNotNone(self.unit("chat-signal"))
+        # a newer signal-cli: the account's data copied aside, then replaced
+        self.pi.write("/var/lib/chat-signal/accounts.json", "keys")
+        with unittest.mock.patch.object(ag.Chat, "SIGNAL_CLI", dict(ag.Chat.SIGNAL_CLI, version="0.14.12")):
+            self.assertEqual(self.run_ag("update"), 0, self.err)
+        self.assertEqual(self.pi.read("/opt/signal-cli/VERSION"), "0.14.12\n")
+        self.assertEqual(self.pi.read("/var/lib/chat-signal.before-0.14.11/accounts.json"), "keys")
+
+    def test_chat_signal_refused_where_it_cannot_run(self):
+        for kw, words in ((dict(arch="armv7l"), "64-bit"), (dict(total=1024), "2 GB"), (dict(free=300), "MB is free")):
+            self.fake_signal(**kw)
+            self.assertEqual(self.run_ag("install", "chat", "--signal"), 1)
+            self.assertIn(words, self.err)
+            self.assertIsNone(self.pi.read("/opt/signal-cli/VERSION"))
+            self.assertIsNone(self.unit("chatgate"))                 # (nothing changed)
+            self.err = ""
+
+    def test_chat_signal_waits_for_its_libsignal(self):
+        self.assertIsNone(ag.Chat.SIGNAL_LIB)
+        self.assertEqual(self.run_ag("install", "chat", "--signal"), 1)
+        self.assertIn("libsignal", self.err)
 
     def test_backup_store_refused(self):
         """a store without hard links (FAT, exFAT, APFS) is refused before
