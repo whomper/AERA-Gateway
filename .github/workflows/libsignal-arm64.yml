@@ -48,6 +48,9 @@ jobs:
         working-directory: /src
         run: |
           . "$HOME/.cargo/env"
+          cargo --version; rustc --version
+          # the build uses exactly the versions Cargo.lock names: this fails if it would have to change them
+          cargo fetch --locked
           java/build_jni.sh desktop
           ls -la java/client/src/main/resources/
       - name: Strip, check, sum
@@ -94,6 +97,7 @@ jobs:
           sleep 5
           grep -E 'VmRSS|VmHWM' /proc/$pid/status | sed 's/^/after a link request: /' | tee -a /tmp/rss.txt
           tail -5 /tmp/daemon.log
+          ! grep -qiE 'UnsatisfiedLink|no libsignal|Failed to load' /tmp/daemon.log
       - uses: actions/upload-artifact@v4
         with:
           name: libsignal-${{ inputs.libsignal }}-aarch64
