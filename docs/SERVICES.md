@@ -743,12 +743,12 @@ browser" and the site, never the fields.
 
 The Gateway's browser is used only when EWeb asks for it with
 `X-Gateway-Snapshot: 1` (decided 29 Nov 2026: View > Through the Gateway's
-browser, ticked). Without it, Cloudflare's check ("Just a moment...", a
+browser, checked). Without it, Cloudflare's check ("Just a moment...", a
 403 or 503 with `cf-mitigated: challenge`) comes to EWeb as it came, its
 `cf-mitigated` kept, and EWeb says how to go through the browser. With it,
 the page is a snapshot, the browser passing the check by itself. A check
 that wants a click comes as a 403 with the browser's page,
-`cf-mitigated: challenge` and `X-Gateway-Check: click` (live view ticks it);
+`cf-mitigated: challenge` and `X-Gateway-Check: click` (live view clicks it);
 a browser that didn't get through in time, as a 504 with
 `X-Gateway-Check: failed`. Nothing of the browser's pass (cookie,
 User-Agent) leaves it, and no site stays on the browser for the pages
