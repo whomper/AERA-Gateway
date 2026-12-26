@@ -369,13 +369,13 @@ click, or scrolling past the third screen, brings a new one. The
 browser's profile, with any logins, stays in `/var/lib/webgate/browser`.
 
 Sites behind Cloudflare's check ("Just a moment...") pass with it too,
-when EWeb's View > Through the Gateway's browser is ticked: the browser
-passes the check and EWeb gets the page it goes on to. Unticked, the
+when EWeb's View > Through the Gateway's browser is checked: the browser
+passes the check and EWeb gets the page it goes on to. Unchecked, the
 Gateway's browser is never used (decided 29 Nov 2026): the check comes to
 EWeb as it came, and EWeb says how to go through the browser. The pass
 stays in the browser: webgate never sends its cookies or passes itself
 off as the browser, so a picture the check refuses stays out. A check
-that wants a click is ticked in live view.
+that wants a click is clicked in live view.
 
 It needs a Gateway with 2 GB of memory or more (Chromium takes about 400 MB
 with one page) and installs Chromium, Xvfb and xdotool (about 600 MB).
@@ -495,7 +495,7 @@ list that grows as real use shows a phrase the models get wrong. Known
 gaps, from the fixed sets: "Re:" before a subject isn't translated, and
 "הזמנה חדשה" (a new order) comes back as "A new invitation".
 
-The apps that translate also have a Languages page: tick the languages
+The apps that translate also have a Languages page: check the languages
 wanted, see the memory they take against the room there is, and on OK
 the Gateway installs and removes them itself (translategate-langs.service
 downloads them; translategate then starts again with them). Nothing is
