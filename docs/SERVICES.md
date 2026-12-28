@@ -1462,6 +1462,10 @@ or PNG, 1 MB), `STOP`, `PING`, `BYE`. The wire is the protocol's document; this 
   A `PUT` over the limit (1 MB) or malformed is answered `X 413`/`X 400` and the connection then ends, since the block can't be
   skipped: the Gateway finishes its side, reads what is still sent for a moment (up to 2 s, 4 MB) and closes, so the `X` line is
   heard rather than lost to a reset.
+- Chat pictures (`ICON`, `N`; the version at the end of `I`, the pictures' number in `OK`): a profile's or a group's avatar from
+  signal-cli, made again as a baseline JPEG of at most 64 x 64 (never beyond 256) and 24576 bytes, fetched only when asked
+  for, one at a time, kept in memory only. Without Pillow there are none. The log counts them. See
+  `docs/GATEWAY-PROTOCOL-ICONS.md`.
 - Signal's own events reach the Atari: `A OUT unlinked` (or `expired` after 30 days of the phone's absence) when the device is
   removed on the phone, `H degraded` and `H ok` as Signal becomes unreachable and reachable again.
 - Three connections at once, 30 lines per 10 s, a wrong proof five times in 60 s locks that address out for 300 s,

@@ -17,6 +17,8 @@ import zlib
 PENS_SOCKET = "/run/chatgate-pens.sock"
 PENS_TIME = 6
 PENS_ANSWER_MAX = 1 << 20
+ICON_MAX = 24576                    # the largest chat picture the Gateway sends for ICON (OK's seventh number)
+ICON_BOX = 256                      # no chat picture is made larger than this on a side, whatever ICON asks for
 PIXELS = 40_000_000                 # a picture beyond this is refused, not opened
 RAW_KEPT = 8                        # pictures kept in memory as they came, the oldest dropped
 MADE_KEPT = 16
@@ -75,6 +77,11 @@ def palette_crc(rgb):
     return "%08x" % (zlib.crc32(rgb) & 0xffffffff)
 
 
+def have_pillow():
+    import importlib.util
+    return importlib.util.find_spec("PIL") is not None
+
+
 def kind_of(data):
     """"jpeg", "png" or None by the first bytes"""
     if data[:3] == JPEG_MAGIC:
@@ -100,15 +107,16 @@ def open_image(data):
         return None, "the Gateway can't read this picture"
 
 
-def make_jpeg(data, maxw, maxh, maxbytes):
-    """(a baseline JPEG that fits maxw x maxh and maxbytes, its WxH) or (None, why not)"""
+def make_jpeg(data, maxw, maxh, maxbytes, fresh=False):
+    """(a baseline JPEG that fits maxw x maxh and maxbytes, its WxH) or (None, why not). fresh: always made again, 4:2:0,
+    with none of the source's metadata (the chats' pictures: a contact's own file never goes on as it is)"""
     im, why = open_image(data)
     if im is None:
         return None, why
     from PIL import Image, ImageOps
     w, h = im.size
     turned = (im.getexif() or {}).get(0x0112, 1) not in (1, 0)
-    if im.format == "JPEG" and not im.info.get("progressive") and not turned and w <= maxw and h <= maxh \
+    if not fresh and im.format == "JPEG" and not im.info.get("progressive") and not turned and w <= maxw and h <= maxh \
             and len(data) <= maxbytes and im.mode in ("RGB", "L"):
         return data, "%dx%d" % (w, h)
     im = ImageOps.exif_transpose(im)
@@ -123,7 +131,7 @@ def make_jpeg(data, maxw, maxh, maxbytes):
         cur = im if scale == 1.0 else im.resize((max(8, int(im.size[0] * scale)), max(8, int(im.size[1] * scale))))
         for q in (85, 70, 55, 40, 30):
             out = io.BytesIO()
-            cur.save(out, "JPEG", quality=q, progressive=False, optimize=True)
+            cur.save(out, "JPEG", quality=q, progressive=False, optimize=True, **({"subsampling": 2} if fresh else {}))
             if out.tell() <= maxbytes:
                 return out.getvalue(), "%dx%d" % cur.size
     return None, "the picture won't fit"
@@ -301,6 +309,33 @@ class Pictures:
         self.made[key] = value
         while len(self.made) > MADE_KEPT:
             self.made.pop(next(iter(self.made)))
+
+    # ------------------------------------------------------------ ICON
+
+    def icon(self, session, f):
+        """ICON <chat> <max WxH> <max bytes>: the answer N <chat> <version> <WxH> <why> <bytes>, then the JPEG;
+        N <chat> - 0x0 <why> 0 and no block when there is none (the pictures of chat lists, PROPOSAL-GATEWAY-ICONS)"""
+        if len(f) < 3 or not SIZE.fullmatch(f[1]) or not f[2].isdigit():
+            session.send("X", "400", "ICON", "ICON <chat> <WxH> <bytes>")
+            return
+        chat = self.net.chat_of(session, "ICON", f[0])
+        if chat is None:
+            return
+        w, h = (min(int(x), ICON_BOX) for x in SIZE.fullmatch(f[1]).groups())
+        limit = min(int(f[2]), self.net.icon_max)
+        if not self.net.icon_lock.acquire(False):
+            session.send("X", "429", "ICON", "busy with another picture")
+            session.send("Z", "2", "Busy with another picture")
+            return
+        try:
+            token, size, data, why = self.net.icon_for(chat, w, h, limit)
+        finally:
+            self.net.icon_lock.release()
+        cid = "c%d" % chat["id"]
+        if data is None:
+            session.send("N", cid, "-", "0x0", why[:60], "0")
+        else:
+            session.send_block(("N", cid, token, size, "-", str(len(data))), data)
 
     # ------------------------------------------------------------ PUT
 
