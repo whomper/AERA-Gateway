@@ -1459,6 +1459,10 @@ or PNG, 1 MB), `STOP`, `PING`, `BYE`. The wire is the protocol's document; this 
   (smaller until they fit, else `P 0x0` with a reason). Pens need web's aerapens: without it the reason is "pictures for
   this screen are not available: install web". A `PUT` caption over 2000 bytes is refused with `X 413 PUT:<tag>` (the file
   is read first, so the connection stays in step).
+- Chat pictures (`ICON`, `N`; the version at the end of `I`, the pictures' number in `OK`): a profile's or a group's avatar from
+  signal-cli, made again as a baseline JPEG of at most 64 x 64 (never beyond 256) and 24576 bytes, fetched only when asked
+  for, one at a time, kept in memory only. Without Pillow there are none. The log counts them. See
+  `docs/GATEWAY-PROTOCOL-ICONS.md`.
 - Signal's own events reach the Atari: `A OUT unlinked` (or `expired` after 30 days of the phone's absence) when the device is
   removed on the phone, `H degraded` and `H ok` as Signal becomes unreachable and reachable again.
 - Three connections at once, 30 lines per 10 s, a wrong proof five times in 60 s locks that address out for 300 s,

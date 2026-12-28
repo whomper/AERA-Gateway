@@ -661,6 +661,297 @@ class PictureTest(Base):
         self.assertIsNone(w.line())                                    # (and a connection that can't be put right ends)
 
 
+class IconTest(Base):
+    """the chats' pictures (docs/GATEWAY-PROTOCOL-ICONS.md): the seventh number of OK, the version at the end of I, ICON and
+    its answer N. Every picture here is made by the test (a flat colour and a square: no real face or file)"""
+
+    def setUp(self):
+        super().setUp()
+        f = self.fake
+        self.ann_raw = png(640, 640)
+        self.fam_raw = jpeg(512, 384, (30, 30, 200), progressive=True)
+        f.avatars = {f.ANN: self.ann_raw, f.GROUP: self.fam_raw}
+        f.contacts[0]["profile"] = {"hasAvatar": True, "lastUpdateTimestamp": 1700000000000}
+        f.contacts[1]["profile"] = {"hasAvatar": False, "lastUpdateTimestamp": 1700000000001}
+
+    def start(self, caps=None):
+        w, first = self.connect(caps)
+        self.ok = None
+        w.line()                                                      # S Online
+        return w
+
+    def rows(self, w):
+        for sess in self.gate.nets["signal"].sessions:
+            sess.last_list = 0                                          # (LIST is once in 2 s; the tests ask more often)
+        w.send("LIST", "0", "50")
+        return {r[6]: r for r in self.until(w, ["E"]) if r[0] == "I"}
+
+    def answer(self, w):
+        while True:
+            line = w.line()
+            if line[0] in ("N", "X"):
+                return line
+
+    def block(self, w, n):
+        while len(w.buf) < n + 1:
+            w.buf += w.s.recv(65536)
+        data, w.buf = w.buf[:n], w.buf[n + 1:]
+        return data
+
+    def test_ok_has_the_pictures_number_and_the_network_words_move_on(self):
+        w = Wire(self.port)
+        self.addCleanup(w.close)
+        cn = secrets.token_hex(16)
+        w.send("HELLO", "1", "signal", "0.9", cn)
+        c = w.line()
+        w.send("AUTH", cg.proof(self.secret, "at1", "signal", c[3], cn))
+        ok = w.line()
+        self.assertEqual(ok[:8], ["OK", "1.0", "4096", "2000", "1048576", "196608", "60", "24576"])
+        self.assertTrue(ok[8].startswith("net=signal;"))
+
+    def test_rows_end_with_the_versions(self):
+        w = self.start()
+        rows = self.rows(w)
+        for r in rows.values():
+            self.assertEqual(len(r), 9, r)
+            self.assertRegex(r[8], r"^(-|[A-Za-z0-9_.-]{1,16})$")
+        self.assertRegex(rows["Ann Example"][8], r"^u[0-9a-f]{11}$")      # (not fetched yet: the profile's own stamp)
+        self.assertEqual(rows["Ben Example"][8], "-")                    # signal-cli says she has none
+        self.assertEqual(rows["Family Example"][8], "u0")                 # (nothing known: ask once)
+        self.assertEqual(self.fake.called("getAvatar"), [])               # (and nothing is fetched for the list)
+
+    def test_icon_answers_a_baseline_jpeg_that_fits_and_the_row_then_has_its_version(self):
+        from PIL import Image
+        w = self.start()
+        ann = self.rows(w)["Ann Example"][1]
+        w.send("ICON", ann, "64x64", "24576")
+        n = self.answer(w)
+        self.assertEqual(n[:2], ["N", ann])
+        self.assertEqual(n[2], hashlib_sha(self.ann_raw))
+        self.assertEqual(n[4], "-")
+        data = self.block(w, int(n[5]))
+        im = Image.open(io.BytesIO(data))
+        self.assertEqual((im.format, n[3]), ("JPEG", "%dx%d" % im.size))
+        self.assertLessEqual(im.size[0], 64)
+        self.assertLessEqual(im.size[1], 64)
+        self.assertLessEqual(len(data), 24576)
+        self.assertFalse(im.info.get("progressive"))
+        self.assertEqual(im.layer[0][1:3], (2, 2))                        # 4:2:0
+        w.send("PING")
+        self.assertEqual(w.line(), ["p"])                                # (the block was whole: the line stays in step)
+        w.send("PING")
+        w.line()
+        self.assertEqual(self.rows(w)["Ann Example"][8], n[2])           # the row now carries what was sent
+        w.send("ICON", ann, "64x64", "24576")                            # again: the same, nothing asked of signal-cli
+        self.assertEqual(self.answer(w)[2], n[2])
+        self.assertEqual(len(self.fake.called("getAvatar")), 1)
+
+    def test_a_group_and_a_progressive_source(self):
+        from PIL import Image
+        w = self.start()
+        fam = self.rows(w)["Family Example"][1]
+        w.send("ICON", fam, "64x64", "24576")
+        n = self.answer(w)
+        self.assertEqual(n[2], hashlib_sha(self.fam_raw))
+        im = Image.open(io.BytesIO(self.block(w, int(n[5]))))
+        self.assertFalse(im.info.get("progressive"))
+        self.assertEqual(self.fake.called("getAvatar")[0], {"account": self.fake.ME, "groupId": self.fake.GROUP})
+
+    def test_none_is_n_with_no_block_and_is_not_asked_again(self):
+        w = self.start()
+        ben = self.rows(w)["Ben Example"][1]
+        w.send("ICON", ben, "64x64", "24576")
+        self.assertEqual(w.line(), ["N", ben, "-", "0x0", "No picture", "0"])
+        w.send("PING")
+        self.assertEqual(w.line(), ["p"])
+        calls = len(self.fake.called("getAvatar"))
+        w.send("ICON", ben, "64x64", "24576")
+        self.assertEqual(w.line()[:5], ["N", ben, "-", "0x0", "No picture"])
+        self.assertEqual(len(self.fake.called("getAvatar")), calls)
+        self.assertEqual(self.rows(w)["Ben Example"][8], "-")
+
+    def test_unknown_chat_and_bad_lines(self):
+        w = self.start()
+        w.send("ICON", "c99999", "64x64", "24576")
+        self.assertEqual(w.line()[:3], ["X", "404", "ICON"])
+        w.send("ICON", "zz", "64x64", "24576")
+        self.assertEqual(w.line()[:3], ["X", "404", "ICON"])
+        w.send("ICON", "c1", "sixtyfour", "24576")
+        self.assertEqual(w.line()[:3], ["X", "400", "ICON"])
+        w.send("ICON", "c1")
+        self.assertEqual(w.line()[:3], ["X", "400", "ICON"])
+
+    def test_the_size_and_the_bytes_asked_are_kept_and_the_gateways_own_limits_too(self):
+        from PIL import Image
+        w = self.start()
+        ann = self.rows(w)["Ann Example"][1]
+        w.send("ICON", ann, "32x24", "900")
+        n = self.answer(w)
+        data = self.block(w, int(n[5]))
+        im = Image.open(io.BytesIO(data))
+        self.assertLessEqual(im.size[0], 32)
+        self.assertLessEqual(im.size[1], 24)
+        self.assertLessEqual(len(data), 900)
+        w.send("ICON", ann, "4000x4000", "9999999")
+        n = self.answer(w)
+        data = self.block(w, int(n[5]))
+        self.assertLessEqual(max(Image.open(io.BytesIO(data)).size), 256)
+        self.assertLessEqual(len(data), 24576)
+        w.send("ICON", ann, "64x64", "40")                               # (a limit nothing fits)
+        n = self.answer(w)
+        self.assertEqual(n, ["N", ann, "-", "0x0", "the picture won't fit", "0"])
+        w.send("PING")
+        self.assertEqual(w.line(), ["p"])
+
+    def test_the_picture_leaves_no_source_metadata(self):
+        from PIL import Image
+        src = io.BytesIO()
+        ex = Image.Exif()
+        ex[0x010e] = "a description that must not travel"
+        Image.new("RGB", (200, 200), (9, 99, 9)).save(src, "JPEG", exif=ex.tobytes())
+        self.fake.avatars[self.fake.ANN] = src.getvalue()
+        w = self.start()
+        w.send("ICON", self.rows(w)["Ann Example"][1], "64x64", "24576")
+        n = self.answer(w)
+        data = self.block(w, int(n[5]))
+        self.assertNotIn(b"Exif", data)
+        self.assertNotIn(b"must not travel", data)
+
+    def test_a_changed_picture_is_a_new_version_and_the_row_says_so(self):
+        w = self.start()
+        ann = self.rows(w)["Ann Example"][1]
+        w.send("ICON", ann, "64x64", "24576")
+        old = self.answer(w)
+        self.block(w, int(old[5]))
+        newraw = png(300, 300)
+        self.fake.avatars[self.fake.ANN] = newraw
+        self.fake.contacts[0]["profile"]["lastUpdateTimestamp"] = 1700000999000
+        self.fake.push({"sourceNumber": self.fake.ME, "sourceDevice": 1, "timestamp": 1,
+                        "syncMessage": {"type": "CONTACTS"}})
+        row = self.until(w, ["I", ann])[-1]                              # (pushed: the row now needs a fetch)
+        self.assertEqual(row[:2], ["I", ann])
+        self.assertNotEqual(row[8], old[2])
+        self.assertRegex(row[8], r"^u[0-9a-f]{11}$")
+        w.send("ICON", ann, "64x64", "24576")
+        new = self.answer(w)
+        self.assertEqual(new[2], hashlib_sha(newraw))
+        self.assertNotEqual(new[2], old[2])
+        self.block(w, int(new[5]))
+
+    def test_a_picture_changed_without_a_sync_is_found_by_the_recheck(self):
+        w = self.start()
+        ann = self.rows(w)["Ann Example"][1]
+        w.send("ICON", ann, "64x64", "24576")
+        old = self.answer(w)
+        self.block(w, int(old[5]))
+        net = self.gate.nets["signal"]
+        net.icon_recheck(time.time())                                    # (too early: nothing is asked)
+        self.assertEqual(len(self.fake.called("getAvatar")), 1)
+        self.fake.avatars[self.fake.ANN] = png(100, 100)
+        net.icon_recheck(time.time() + chatsignal.ICON_RECHECK + 1)
+        row = self.until(w, ["I", ann])[-1]
+        self.assertEqual(row[8], hashlib_sha(self.fake.avatars[self.fake.ANN]))
+
+    def test_a_signal_cli_without_getavatar_answers_none_and_is_not_asked_again(self):
+        self.fake.avatar_rpc = False
+        w = self.start()
+        ann = self.rows(w)["Ann Example"][1]
+        w.send("ICON", ann, "64x64", "24576")
+        self.assertEqual(w.line()[:5], ["N", ann, "-", "0x0", "No picture"])
+        w.send("ICON", self.rows(w)["Family Example"][1], "64x64", "24576")
+        self.assertEqual(w.line()[2:4], ["-", "0x0"])
+        self.assertEqual(len(self.fake.called("getAvatar")), 1)
+        self.assertEqual(self.rows(w)["Ann Example"][8], "-")
+
+    def test_signal_cli_not_answering_is_none_and_not_remembered(self):
+        w = self.start()
+        net = self.gate.nets["signal"]
+        ann = self.rows(w)["Ann Example"][1]
+        saved = net.rpc.call
+
+        def slow(method, params=None, timeout=30):
+            if method == "getAvatar":
+                raise chatsignal.RpcError(-2, "signal-cli did not answer in time")
+            return saved(method, params, timeout)
+        net.rpc.call = slow
+        w.send("ICON", ann, "64x64", "24576")
+        self.assertEqual(w.line()[:5], ["N", ann, "-", "0x0", "Signal did not answer"])
+        net.rpc.call = saved
+        w.send("ICON", ann, "64x64", "24576")
+        self.assertEqual(self.answer(w)[2], hashlib_sha(self.ann_raw))
+
+    def test_busy_is_429_and_z(self):
+        w = self.start()
+        ann = self.rows(w)["Ann Example"][1]
+        net = self.gate.nets["signal"]
+        net.icon_lock.acquire()
+        try:
+            w.send("ICON", ann, "64x64", "24576")
+            self.assertEqual(w.line()[:3], ["X", "429", "ICON"])
+            self.assertEqual(w.line()[0], "Z")
+        finally:
+            net.icon_lock.release()
+        w.send("ICON", ann, "64x64", "24576")
+        self.assertEqual(self.answer(w)[0], "N")
+
+    def test_stop_does_not_cancel_an_icon(self):
+        w = self.start()
+        ann = self.rows(w)["Ann Example"][1]
+        w.send("ICON", ann, "64x64", "24576")
+        w.send("STOP")
+        n = self.answer(w)
+        self.assertEqual(n[0], "N")
+        self.assertEqual(len(self.block(w, int(n[5]))), int(n[5]))
+
+    def test_without_pillow_there_are_no_pictures(self):
+        old = chatpics.have_pillow
+        chatpics.have_pillow = lambda: False
+        self.addCleanup(setattr, chatpics, "have_pillow", old)
+        w = Wire(self.port)
+        self.addCleanup(w.close)
+        cn = secrets.token_hex(16)
+        w.send("HELLO", "1", "signal", "0.9", cn)
+        c = w.line()
+        w.send("AUTH", cg.proof(self.secret, "at1", "signal", c[3], cn))
+        self.assertEqual(w.line()[6:8], ["60", "0"])
+        w.line()
+        w.line()
+        rows = self.rows(w)
+        self.assertTrue(all(r[8] == "-" for r in rows.values()))
+        w.send("ICON", rows["Ann Example"][1], "64x64", "24576")
+        self.assertEqual(w.line()[:3], ["X", "405", "ICON"])
+
+    def test_the_log_has_counts_only(self):
+        w = self.start()
+        net = self.gate.nets["signal"]
+        rows = self.rows(w)
+        w.send("ICON", rows["Ann Example"][1], "64x64", "24576")
+        self.block(w, int(self.answer(w)[5]))
+        w.send("ICON", rows["Ben Example"][1], "64x64", "24576")
+        w.line()
+        import aeragate
+        said = []
+        old = aeragate.say
+        aeragate.say = lambda *a: said.append(" ".join(str(x) for x in a))
+        self.addCleanup(setattr, aeragate, "say", old)
+        net.icon_log(time.time())
+        self.assertEqual(said, ["icons: 1 sent, 1 none"])
+        net.icon_log(time.time() + 1)
+        self.assertEqual(len(said), 1)                                   # (nothing new, nothing said)
+
+    def test_not_signed_in_is_409(self):
+        net_state = self.gate.nets
+        w = self.start()
+        self.gate.nets["signal"].state = "unlinked"
+        w.send("ICON", "c1", "64x64", "24576")
+        self.assertEqual(w.line()[:3], ["X", "409", "ICON"])
+
+
+def hashlib_sha(raw):
+    import hashlib
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
 class MakeJpegTest(unittest.TestCase):
     def test_a_baseline_jpeg_that_fits_goes_through_unchanged(self):
         data = jpeg(300, 200)
@@ -673,6 +964,13 @@ class MakeJpegTest(unittest.TestCase):
         out, size = chatpics.make_jpeg(data, 320, 240, 1 << 20)
         self.assertNotEqual(out, data)
         self.assertFalse(Image.open(io.BytesIO(out)).info.get("progressive"))
+
+    def test_fresh_is_always_made_again_without_the_sources_metadata(self):
+        data = jpeg(40, 40)
+        out, size = chatpics.make_jpeg(data, 64, 64, 24576, fresh=True)
+        self.assertEqual(size, "40x40")
+        self.assertNotEqual(out, data)                       # (a baseline one that fits goes through, unless fresh)
+        self.assertEqual(chatpics.make_jpeg(data, 64, 64, 24576)[0], data)
 
     def test_png_with_alpha_and_not_a_picture(self):
         from PIL import Image

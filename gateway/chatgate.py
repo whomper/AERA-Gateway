@@ -369,7 +369,8 @@ class Session:
         self.gate.lockout.passed(self.host)
         self.authed = True
         self.net = self.gate.network(network)
-        self.send("OK", PROTOCOL, MAX_LINE, MAX_TEXT, MAX_PUT, MAX_PHOTO, QR_LIFE,
+        # (the seventh number is the pictures' (0: none); the network's own words moved one place on, to the ninth)
+        self.send("OK", PROTOCOL, MAX_LINE, MAX_TEXT, MAX_PUT, MAX_PHOTO, QR_LIFE, getattr(self.net, "icon_max", 0),
                   "net=%s;caps=%s;gw=%s" % (network, self.net.caps, VERSION))
         try:
             for line in self.net.join(self):
