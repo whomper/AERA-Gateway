@@ -1317,8 +1317,8 @@ def part_storage(d):
                     '<td class="small muted">%s</td></tr>' % (
                         esc(r["label"]), esc(", ".join(r["paths"])), " hotn" if hot else "",
                         esc(size(n)) if n is not None else "\u2026", esc(r["note"])))
-    out.append('<table class="stor"><thead><tr><th>Service</th><th>Where</th><th>Uses</th>'
-               '<th>Cleans itself?</th></tr></thead><tbody>%s</tbody></table>' % "".join(rows))
+    out.append('<div class="scroll"><table class="stor"><thead><tr><th>Service</th><th>Where</th><th>Uses</th>'
+               '<th>Cleans itself?</th></tr></thead><tbody>%s</tbody></table></div>' % "".join(rows))
     when_ = ("measured %s (about every hour while this page is open)" % esc(when(st["measured"], d["gateway"]["now"]))
              if st["measured"] else "measuring\u2026 a large folder takes a while")
     out.append('<div class="small muted">%s</div>' % when_)
@@ -1499,7 +1499,7 @@ border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:10px
 font-weight:600;white-space:nowrap}
 .chip::before{width:7px;height:7px}
 .tags{display:flex;flex-wrap:wrap;gap:6px}
-.ver{font-size:13px;font-weight:700;color:var(--muted);margin:0 8px 0 2px;font-variant-numeric:tabular-nums}.ver.bad{color:var(--bad)}.hls{list-style:none;margin:6px 0 0;padding:0}.hl{padding:6px 0 6px 22px;position:relative;font-size:14px}.hl:before{content:"";position:absolute;left:4px;top:13px;width:9px;height:9px;border-radius:50%}.hl.ok:before{background:var(--ok)}.hl.warn:before{background:var(--warn)}.hl.bad:before{background:var(--bad)}.hl.bad{color:var(--bad);font-weight:600}.warnbar{background:var(--warnbg);border:1px solid var(--warn);color:var(--warn);padding:10px 14px;border-radius:10px;font-weight:600;margin:8px 0 12px}.warnbar.bad{background:var(--badbg);border-color:var(--bad);color:var(--bad)}.stor{width:100%;border-collapse:collapse;font-size:14px;margin:14px 0 8px}.stor th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid var(--line)}.stor td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.num2{font-weight:700;white-space:nowrap}.hotn{color:var(--bad)}.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
+.ver{font-size:13px;font-weight:700;color:var(--muted);margin:0 8px 0 2px;font-variant-numeric:tabular-nums}.ver.bad{color:var(--bad)}.hls{list-style:none;margin:6px 0 0;padding:0}.hl{padding:6px 0 6px 22px;position:relative;font-size:14px}.hl:before{content:"";position:absolute;left:4px;top:13px;width:9px;height:9px;border-radius:50%}.hl.ok:before{background:var(--ok)}.hl.warn:before{background:var(--warn)}.hl.bad:before{background:var(--bad)}.hl.bad{color:var(--bad);font-weight:600}.warnbar{background:var(--warnbg);border:1px solid var(--warn);color:var(--warn);padding:10px 14px;border-radius:10px;font-weight:600;margin:8px 0 12px}.warnbar.bad{background:var(--badbg);border-color:var(--bad);color:var(--bad)}.stor{width:100%;min-width:680px;table-layout:fixed;border-collapse:collapse;font-size:14px;margin:14px 0 8px}.stor th:nth-child(1){width:16%}.stor th:nth-child(2){width:28%}.stor th:nth-child(3){width:11%}.stor th:nth-child(4){width:45%}.stor td{overflow-wrap:break-word}.stor td.mono{white-space:normal;overflow-wrap:anywhere}.stor th{text-align:left;color:var(--muted);font-weight:600;font-size:12px;text-transform:uppercase;padding:6px 8px;border-bottom:1px solid var(--line)}.stor td{padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.num2{font-weight:700;white-space:nowrap}.hotn{color:var(--bad)}.tag{font-size:12px;padding:2px 8px;border-radius:6px;background:var(--soft)}
 .tag.muted{color:var(--muted)}
 .nums{display:flex;gap:20px;width:100%;align-items:flex-end}
 .flow{display:flex;gap:18px;align-items:baseline;font-size:20px;font-weight:700}
