@@ -944,11 +944,11 @@ class StorageLayoutTest(unittest.TestCase):
                                    "note": "your documents; its cache is capped at 1 GB and its trash is emptied after 90 days"}]},
              "gateway": {"now": 2}}
         html = dashgate.part_storage(d)
-        self.assertIn('<div class="scroll"><table class="stor">', html)
+        self.assertIn('<div class="scroll storw"><table class="stor">', html)
         self.assertIn("</table></div>", html)
         css = dashgate.CSS
         for want in (".stor{width:100%;min-width:680px;table-layout:fixed", ".stor th:nth-child(4){width:45%}",
-                     ".stor td{overflow-wrap:break-word}", ".stor td.mono{white-space:normal;overflow-wrap:anywhere}"):
+                     ".stor td{overflow-wrap:break-word}", ".storw{container-type:inline-size}@container (max-width:700px){.stor{min-width:0;display:block}", ".stor tbody td{display:block;padding:0;border:0}", ".stor td.mono{white-space:normal;overflow-wrap:anywhere}"):
             self.assertIn(want, css)
 
 
