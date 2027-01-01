@@ -203,7 +203,7 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.13"
+VERSION = "1.14"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
@@ -940,6 +940,18 @@ class Relay:
                 pass
 
 
+TYPOGRAPHIC = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u2013": "-", "\u2014": "--",
+               "\u2026": "...", "\u00a0": " "}
+
+
+def plain_words(s):
+    """words the Atari's alert can show: yt-dlp's curly quotes and dashes as plain ones, anything else
+    past ASCII dropped (1.14: "you're" came out as "you???re", three UTF-8 bytes each a "?")"""
+    for k, v in TYPOGRAPHIC.items():
+        s = s.replace(k, v)
+    return s.encode("ascii", "ignore").decode("ascii")
+
+
 class Refused(Exception):
     """a request or an answer this service doesn't take: (status, words)"""
 
@@ -1068,6 +1080,7 @@ def probe(url, height=0, stop=None, sound=False):
         err = r.stderr.decode("utf-8", "replace").strip().splitlines()
         why = err[-1] if err else "yt-dlp failed"
         why = re.sub(r"^ERROR:\s*", "", why)
+        why = plain_words(why)
         if re.search(r"unsupported url|not a valid url|no video|404|not found|unavailable", why, re.I):
             raise Refused(404, "no video at that address")
         raise Refused(502, why[:100])
