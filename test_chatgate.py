@@ -146,8 +146,8 @@ class OpeningTest(Base):
         self.assertEqual(c[4], cg.proof(self.secret, "gw1", "signal", cnonce, gnonce))     # the Gateway proves it knows the secret
         w.send("AUTH", cg.proof(self.secret, "at1", "signal", gnonce, cnonce))
         ok = w.line()
-        self.assertEqual(ok[:7], ["OK", "1.0", "4096", "2000", "1048576", "196608", "60"])
-        self.assertEqual(ok[7], "net=signal;caps=groups,photos,sendphotos,reply,receipts,note;gw=" + cg.VERSION)
+        self.assertEqual(ok[:8], ["OK", "1.0", "4096", "2000", "1048576", "196608", "60", "24576"])
+        self.assertEqual(ok[8], "net=signal;caps=groups,photos,sendphotos,reply,receipts,note;gw=" + cg.VERSION)
         self.assertEqual(w.line(), ["X", "502", "-", "signal-cli is not running"])       # (no signal-cli)
         w.send("PING")
         self.assertEqual(w.line(), ["p"])

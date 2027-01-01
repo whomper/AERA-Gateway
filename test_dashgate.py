@@ -935,5 +935,22 @@ class AdminTest(unittest.TestCase):
         self.assertIn("sudo aera-gateway install dash --password", dashgate.CONFIGURE)
 
 
+class StorageLayoutTest(unittest.TestCase):
+    def test_the_table_keeps_its_columns_inside_the_card(self):
+        """the Storage table (the owner's screenshot, 1 Jan 2027): fixed columns that share the card, the notes wrapping at
+        words and the paths at their slashes, the whole in a scroller so that a narrow screen scrolls the table, not the page"""
+        d = {"storage": {"banner": "", "level": "ok", "measured": 1, "disks": [{"path": "/", "free": 26e9, "total": 52e9, "pct": 50}],
+                         "rows": [{"label": "ftp \u00b7 Library", "paths": ["/Documents"], "bytes": 8.1e9,
+                                   "note": "your documents; its cache is capped at 1 GB and its trash is emptied after 90 days"}]},
+             "gateway": {"now": 2}}
+        html = dashgate.part_storage(d)
+        self.assertIn('<div class="scroll storw"><table class="stor">', html)
+        self.assertIn("</table></div>", html)
+        css = dashgate.CSS
+        for want in (".stor{width:100%;min-width:680px;table-layout:fixed", ".stor th:nth-child(4){width:45%}",
+                     ".stor td{overflow-wrap:break-word}", ".storw{container-type:inline-size}@container (max-width:700px){.stor{min-width:0;display:block}", ".stor tbody td{display:block;padding:0;border:0}", ".stor td.mono{white-space:normal;overflow-wrap:anywhere}"):
+            self.assertIn(want, css)
+
+
 if __name__ == "__main__":
     unittest.main()

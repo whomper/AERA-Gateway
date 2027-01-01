@@ -28,6 +28,8 @@ class FakeSignal:
         self.scan_wait = 0.5               # how long finishLink waits for a scan before timing out
         self.links = 0
         self.picture = b""
+        self.avatars = {}                  # a contact's uuid or a group's id -> the avatar's bytes (none: no avatar)
+        self.avatar_rpc = True             # False: a signal-cli with no getAvatar (error -32601)
         self.contacts = [
             {"number": "+15550100001", "uuid": self.ANN, "name": "Ann Example", "isBlocked": False},
             {"number": "+15550100002", "uuid": self.BEN, "name": "Ben Example", "isBlocked": False},
@@ -99,7 +101,7 @@ class FakeSignal:
         self.calls.append((method, params))
         try:
             result = getattr(self, "m_" + method)(params)
-        except KeyError:
+        except (KeyError, AttributeError):          # (a method this fake does not have)
             self.reply(c, {"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32601, "message": "no such method"}})
             return
         except RuntimeError as e:
@@ -152,6 +154,17 @@ class FakeSignal:
         if not self.picture:
             raise RuntimeError("Could not find attachment")
         return {"data": base64.b64encode(self.picture).decode()}
+
+    def m_getAvatar(self, p):
+        """signal-cli's getAvatar [K, unverified: the name and parameters are the Gateway's guess]: base64 data, or an
+        error when the contact, profile or group has no avatar"""
+        if not self.avatar_rpc:
+            raise KeyError("getAvatar")
+        who = p.get("groupId") or p.get("profile") or p.get("contact")
+        data = self.avatars.get(who)
+        if not data:
+            raise RuntimeError("No avatar found")
+        return {"data": base64.b64encode(data).decode()}
 
     def m_deleteLocalAccountData(self, p):
         self.accounts = []

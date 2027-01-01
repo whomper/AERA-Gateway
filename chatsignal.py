@@ -9,6 +9,7 @@ The log names counts and states, never a message, name, number, UUID, key or pat
 comes in chatpics.py, for the pictures)."""
 
 import base64
+import hashlib
 import json
 import queue
 import re
@@ -25,6 +26,11 @@ RPC_WAIT = 30                       # seconds signal-cli has to answer (a SEND: 
 LINK_TRIES = 10                     # QR codes about a minute apart, then A LINKFAIL timeout
 PAGE = 30
 LIST_MAX = 200
+ICON_RPC_WAIT = 10                  # seconds signal-cli has to give an avatar
+ICON_RECHECK = 6 * 3600             # a picture handed out is looked at again after this long (the contact may have changed it)
+ICON_NONE_KEEP = 3600               # "no picture" is believed this long
+ICON_KEPT = 256                     # chats whose picture state is held (the made JPEGs are small)
+ICON_RAW_KEPT = 8                   # avatars held as signal-cli gave them, the oldest dropped
 PICTURES = ("image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp")
 OFFLINE_DAYS = (7, 14, 21, 25, 28, 29)
 TAG = re.compile(r"[A-Za-z0-9]{1,8}")
@@ -188,6 +194,15 @@ class SignalNetwork:
         self.max_photo = 196608
         self.max_put = 1 << 20
         self.pictures = chatpics.Pictures(self)
+        # the chats' pictures (ICON): nothing is written to disk for them; signal-cli keeps the avatars
+        self.icon_max = chatpics.ICON_MAX if chatpics.have_pillow() else 0      # OK's seventh number: 0, no pictures
+        self.icons = {}                     # chat id -> {"tok": version or None (no picture), "at": time, "raw", "made"}
+        self.icon_hint = {}                 # chat id -> the version token the row carries before the picture was fetched
+        self.icon_lock = threading.Lock()   # one picture at a time, whoever asks
+        self.icon_ok = True                 # signal-cli has a getAvatar at all
+        self.icon_sent = self.icon_none = 0
+        self.icon_logged = (0, 0)
+        self.icon_log_time = 0.0
 
     # ------------------------------------------------------------ the sessions
 
@@ -376,6 +391,8 @@ class SignalNetwork:
         self.self_id = None
         self.pictures.raw.clear()
         self.pictures.made.clear()
+        self.icons.clear()
+        self.icon_hint.clear()
         was = self.state
         self.broadcast("A", "OUT", "signout")
         self.set_state("unlinked")          # (A UNLINKED, once)
@@ -387,6 +404,7 @@ class SignalNetwork:
 
     def sync_chats(self):
         mine = self.self_id
+        changed = []
         for c in self.rpc.call("listContacts", self.acct()) or []:
             if not isinstance(c, dict):
                 continue
@@ -405,6 +423,7 @@ class SignalNetwork:
             if me:
                 flags += "N"
             self.store.set_flags(row["id"], flags, blocked)
+            self.hint_icon(row["id"], self.contact_hint(c), changed)
         for g in self.rpc.call("listGroups", self.acct({"detailed": True})) or []:
             if not isinstance(g, dict) or not g.get("id"):
                 continue
@@ -415,6 +434,30 @@ class SignalNetwork:
             flags += "R" if ro else ""
             flags += "M" if g.get("isMuted") or g.get("muted") else ""
             self.store.set_flags(row["id"], flags, 1 if g.get("isBlocked") else 0)
+        for cid in changed:                 # (a contact's profile changed: the row's version changes, the Atari asks again)
+            chat = self.store.chat(cid)
+            if chat is not None and not chat["hidden"]:
+                self.broadcast(*self.row(chat))
+
+    @staticmethod
+    def contact_hint(c):
+        """the version a contact's row carries before her picture has been fetched, from the profile data of
+        listContacts: "-" when signal-cli says she has none, else a token of the profile's own update stamp (it changes
+        when she changes her profile, so the Atari asks again), "u0" when signal-cli says nothing"""
+        prof = c.get("profile") if isinstance(c.get("profile"), dict) else {}
+        if prof.get("hasAvatar") is False:
+            return "-"
+        stamp = prof.get("lastUpdateTimestamp")
+        if stamp is None:
+            return "u0"
+        return "u" + hashlib.sha256(str(stamp).encode()).hexdigest()[:11]
+
+    def hint_icon(self, cid, hint, changed):
+        old = self.icon_hint.get(cid)
+        self.icon_hint[cid] = hint
+        if old is not None and old != hint:
+            self.icons.pop(cid, None)       # (what was fetched is out of date)
+            changed.append(cid)
 
     def is_admin(self, g):
         for a in g.get("admins") or g.get("adminMembers") or []:
@@ -431,7 +474,128 @@ class SignalNetwork:
         if chat["kind"] == "G" and m is not None and not m["out"] and m["name"]:
             label = "%s: %s" % (first_name(m["name"]), label)
         return ("I", "c%d" % chat["id"], chat["kind"], flags, str(chat["last_time"]), str(chat["unread"]),
-                cut(chat["title"], 63), cut(label, 63))
+                cut(chat["title"], 63), cut(label, 63), self.icon_token(chat) if self.icon_max else "-")
+
+    # ------------------------------------------------------------ the chats' pictures (ICON)
+
+    def icon_token(self, chat):
+        """the picture's version for the row: what was fetched (a token of the picture's own bytes), else what
+        signal-cli's profile data hints, else "u0": ask once"""
+        ent = self.icons.get(chat["id"])
+        if ent is not None:
+            if ent["tok"]:
+                return ent["tok"]
+            if time.time() - ent["at"] < ICON_NONE_KEEP:
+                return "-"
+        return self.icon_hint.get(chat["id"], "u0") if self.icon_ok else "-"
+
+    def avatar_of(self, chat):
+        """(the avatar's bytes or None, whether None is signal-cli's answer: False when it did not answer at all).
+        signal-cli's getAvatar [K, unverified here: the method's name and its parameters]; where it has none the
+        answer is none, never an error"""
+        if not self.icon_ok:
+            return None, True
+        if chat["kind"] == "G":
+            tries = [{"groupId": chat["group_id"]}]
+        else:
+            tries = [{"profile": chat["key"]}, {"contact": chat["key"]}]
+        for params in tries:
+            try:
+                res = self.rpc.call("getAvatar", self.acct(params), timeout=ICON_RPC_WAIT)
+            except RpcError as e:
+                if e.code == -32601:
+                    self.icon_ok = False        # (this signal-cli has no getAvatar: no more asking)
+                    return None, True
+                if e.message.startswith("signal-cli "):         # (the connection's own words: it did not answer at all;
+                    return None, False                          # signal-cli's own error, -1 for "no avatar", is an answer)
+                continue
+            try:
+                data = base64.b64decode((res.get("data") if isinstance(res, dict) else res) or "")
+            except (ValueError, TypeError):
+                data = b""
+            if data:
+                return data, True
+        return None, True
+
+    def icon_for(self, chat, w, h, limit):
+        """(version, WxH, JPEG, "") or ("-", "", None, why) for ICON; the caller holds icon_lock"""
+        cid, now = chat["id"], time.time()
+        ent = self.icons.get(cid)
+        if ent is not None and not ent["tok"] and now - ent["at"] < ICON_NONE_KEEP:
+            return self.icon_answer(None, "No picture")
+        key = (w, h, limit)
+        if ent is not None and ent["tok"] and key in ent["made"]:
+            out, size = ent["made"][key]
+            return self.icon_answer((ent["tok"], size, out, ""))
+        raw = ent["raw"] if ent is not None and ent["tok"] else None
+        if raw is None:
+            raw, definite = self.avatar_of(chat)
+            if raw is None:
+                if definite:
+                    self.icons[cid] = {"tok": None, "at": now, "raw": None, "made": {}}
+                    self.icon_trim()
+                return self.icon_answer(None, "No picture" if definite else "Signal did not answer")
+        tok = hashlib.sha256(raw).hexdigest()[:12]
+        if ent is None or ent["tok"] != tok:
+            ent = self.icons[cid] = {"tok": tok, "at": now, "raw": raw, "made": {}}
+        ent["raw"] = raw
+        out, size = chatpics.make_jpeg(raw, w, h, limit, fresh=True)
+        if out is None:
+            return self.icon_answer(None, size)
+        ent["made"][key] = (out, size)
+        if len(ent["made"]) > 4:
+            ent["made"].pop(next(iter(ent["made"])))
+        self.icon_trim()
+        return self.icon_answer((tok, size, out, ""))
+
+    def icon_answer(self, got, why=""):
+        """the counts the log keeps (never a name or a picture), and the answer as it is"""
+        if got is None:
+            self.icon_none += 1
+            return "-", "", None, why
+        self.icon_sent += 1
+        return got
+
+    def icon_trim(self):
+        """the newest ICON_KEPT chats keep their state, the newest ICON_RAW_KEPT their raw avatar"""
+        order = list(self.icons)
+        for c in order[:-ICON_KEPT]:
+            self.icons.pop(c, None)
+        for c in order[:-ICON_RAW_KEPT]:
+            if c in self.icons:
+                self.icons[c]["raw"] = None
+
+    def icon_recheck(self, now):
+        """one picture handed out long ago, looked at again: when the contact changed it, the row says so"""
+        if not self.icon_max or not self.icon_ok or self.state != "ready" or not self.icon_lock.acquire(False):
+            return
+        try:
+            for cid, ent in list(self.icons.items()):
+                if not ent["tok"] or now - ent["at"] < ICON_RECHECK:
+                    continue
+                chat = self.store.chat(cid)
+                if chat is None:
+                    self.icons.pop(cid, None)
+                    return
+                raw, definite = self.avatar_of(chat)
+                if not definite:
+                    return
+                tok = hashlib.sha256(raw).hexdigest()[:12] if raw else None
+                self.icons.pop(cid, None)
+                self.icons[cid] = {"tok": tok, "at": now, "raw": raw if tok else None, "made": {}}
+                if tok != ent["tok"]:
+                    self.broadcast(*self.row(chat))
+                return
+        finally:
+            self.icon_lock.release()
+
+    def icon_log(self, now):
+        """counts only, now and then: "icons: 12 sent, 3 none" """
+        n = (self.icon_sent, self.icon_none)
+        if n != self.icon_logged and now - self.icon_log_time >= 60:
+            import aeragate
+            aeragate.say("icons: %d sent, %d none" % n)
+            self.icon_logged, self.icon_log_time = n, now
 
     def do_list(self, session, f):
         if len(f) < 2 or not f[0].isdigit() or not f[1].isdigit() or int(f[1]) < 1:
@@ -804,6 +968,8 @@ class SignalNetwork:
     # ------------------------------------------------------------ time
 
     def sweep(self, now):
+        self.icon_recheck(now)
+        self.icon_log(now)
         for m in self.store.expired(now):
             chat = self.store.chat(m["chat"])
             if chat is not None:
@@ -834,6 +1000,8 @@ class SignalNetwork:
         table = {"LIST": self.do_list, "OPEN": self.do_open, "NEXT": lambda s, x: self.do_open(s, x, True),
                  "CLOSE": self.do_close, "SEND": self.do_send, "READ": self.do_read,
                  "PAL": self.pictures.pal, "PIC": self.pictures.pic, "PUT": self.pictures.put}
+        if self.icon_max:
+            table["ICON"] = self.pictures.icon
         if verb not in table:
             return False
         if self.state != "ready":
