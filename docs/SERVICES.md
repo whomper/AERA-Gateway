@@ -1309,13 +1309,18 @@ What it puts on the Gateway (decided 5 Dec 2026):
   `/opt/videogate/bin` and nothing else; a failed update keeps the file that
   was there. YouTube changes break old yt-dlp versions within weeks, so this
   needs no Gateway release.
+- **YouTube's "confirm you're not a bot":** `install video --cookies FILE` takes a
+  `cookies.txt` (Netscape format) exported from a browser signed in to YouTube, keeps a copy
+  at `/var/lib/videogate/cookies.txt` for the service alone (mode 0600), and gives it to
+  yt-dlp (videogate 1.15). It is never logged. An update keeps it, `--no-cookies` deletes
+  it, and remove takes it with the service.
 
 videogate runs as its own user with `/var/lib/videogate` for yt-dlp's and
 Deno's caches, the tools' folder first on its `PATH`, and 1 GB of memory at
 most. `remove video` takes the service, the timer, `/opt/videogate` and the
 updater's user; ffmpeg and gcc stay.
 
-Command line: `videogate.py [--port 8780] [--bind 0.0.0.0] [--allow IP] [--allow-local] [--yt-dlp PATH] [--ffmpeg PATH] [--aeravid PATH] [--jobs 2] [--memory-mb 512] [--timeout 30] [--jellyfin-port 8096] [-v]`.
+Command line: `videogate.py [--port 8780] [--bind 0.0.0.0] [--allow IP] [--allow-local] [--yt-dlp PATH] [--cookies FILE] [--ffmpeg PATH] [--aeravid PATH] [--jobs 2] [--memory-mb 512] [--timeout 30] [--jellyfin-port 8096] [-v]`.
 
 ### How the Atari talks to it
 

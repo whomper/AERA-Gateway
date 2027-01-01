@@ -203,7 +203,7 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.14"
+VERSION = "1.15"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
@@ -592,6 +592,7 @@ class Config:
     allow = []
     allow_local = False
     ytdlp = "yt-dlp"
+    cookies = None                  # a cookies.txt for yt-dlp (1.15: YouTube's "confirm you're not a bot")
     ffmpeg = "ffmpeg"
     aeravid = os.path.join(HERE, "aeravid")
     jobs = threading.BoundedSemaphore(2)
@@ -1058,6 +1059,8 @@ def probe(url, height=0, stop=None, sound=False):
             "-f", sel, "-S", "lang,+res,+br"]
     if Config.proxy:
         args += ["--proxy", Config.proxy.url]
+    if Config.cookies:
+        args += ["--cookies", Config.cookies]
     args += ["--", url]
     try:
         p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env())
@@ -1971,6 +1974,8 @@ def parser():
     p.add_argument("--allow", action="append", default=[], help="the Atari's address (again for more)")
     p.add_argument("--allow-local", action="store_true", help="videos on the home network too")
     p.add_argument("--yt-dlp", dest="ytdlp", help="yt-dlp (default /opt/videogate/bin/yt-dlp, else the PATH's)")
+    p.add_argument("--cookies", help="a cookies.txt (Netscape format) exported from a browser signed in to YouTube, "
+                   "for yt-dlp: where YouTube asks to confirm it is not a bot; read-only, never logged")
     p.add_argument("--ffmpeg", default="ffmpeg")
     p.add_argument("--aeravid", default=os.path.join(HERE, "aeravid"))
     p.add_argument("--jobs", type=int, default=2, help="videos at once")
@@ -1982,10 +1987,15 @@ def parser():
 
 
 def main(argv=None):
-    a = parser().parse_args(argv)
+    ap = parser()
+    a = ap.parse_args(argv)
     Config.allow, Config.allow_local = a.allow, a.allow_local
     yt = a.ytdlp or ("/opt/videogate/bin/yt-dlp" if os.path.exists("/opt/videogate/bin/yt-dlp") else "yt-dlp")
     Config.ytdlp = shutil.which(yt) or yt
+    if a.cookies:
+        if not os.path.isfile(a.cookies):
+            ap.error("--cookies: no such file: %s" % os.path.basename(a.cookies))
+        Config.cookies = os.path.abspath(a.cookies)
     Config.ffmpeg = shutil.which(a.ffmpeg) or a.ffmpeg
     Config.aeravid = a.aeravid
     Config.jobs = threading.BoundedSemaphore(max(1, a.jobs))
