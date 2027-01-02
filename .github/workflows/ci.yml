@@ -71,7 +71,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        debian: [bullseye, bookworm]
+        debian: [bullseye, bookworm, trixie]
     steps:
       - uses: actions/checkout@v4
       - name: tests/systemd.sh in Debian ${{ matrix.debian }} with its own systemd (tests/pios.sh)
