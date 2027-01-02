@@ -959,6 +959,39 @@ class AdminTest(unittest.TestCase):
         self.assertIn(b"forget youtube.com\n", got)
         self.assertEqual(self.ask("POST", "/forget", {"csrf": "x", "site": "youtube.com"}, cookie)[0], 403)
 
+    def test_the_time_machine_size_is_changed_from_the_ftp_page(self):
+        """(decided 2 Jan 2027) the size field is there only where Time Machine is on, shows the size now, and a save
+        sends it; a word that is no number asks nothing"""
+        units = dashgate.Config.units
+        ftp = os.path.join(units, "eftpgate.service")
+        smb = os.path.join(self.d, "smb.conf")
+        old = dashgate.Config.smb_conf
+        dashgate.Config.smb_conf = smb
+        self.addCleanup(setattr, dashgate.Config, "smb_conf", old)
+        self.addCleanup(lambda: os.path.exists(ftp) and os.remove(ftp))
+        with open(ftp, "w") as f:
+            f.write("[Service]\nExecStart=/usr/bin/python3 /opt/aera-gateway/eftpgate.py --allow 192.168.1.60\n")
+        cookie = self.sign_in()
+        _, _, body = self.ask("GET", "/s/ftp", cookie=cookie)
+        self.assertNotIn("timemachine_size", body)                              # (Time Machine is off)
+        with open(smb, "w") as f:
+            f.write("[TimeMachine]\n   comment = AERA Time Machine\n   path = /mnt/disk/tm\n"
+                    "   fruit:time machine max size = 2560G\n")
+        _, _, body = self.ask("GET", "/s/ftp", cookie=cookie)
+        self.assertIn('name="timemachine_size"', body)
+        self.assertIn('value="2560"', body)
+        self.assertIn("Time Machine size", body)
+        csrf = self.csrf(cookie, "/s/ftp")
+        del self.asked[:]
+        form = {"csrf": csrf, "do": "set", "allow": "192.168.1.60", "timemachine_size": "3072"}
+        status, r, _ = self.ask("POST", "/s/ftp", form, cookie)
+        self.assertEqual((status, r.getheader("Location")), (303, "/s/ftp"))
+        self.assertEqual([(q["do"], q["key"], q["timemachine_size"]) for q in self.asked], [("set", "ftp", 3072)])
+        del self.asked[:]
+        self.assertEqual(self.ask("POST", "/s/ftp", dict(form, timemachine_size="lots"), cookie)[0], 400)
+        self.assertEqual(self.ask("POST", "/s/ftp", dict(form, timemachine_size=""), cookie)[0], 303)
+        self.assertEqual([("timemachine_size" in q) for q in self.asked], [False])
+
     def test_a_restart(self):
         cookie = self.sign_in()
         csrf = self.csrf(cookie, "/s/web")

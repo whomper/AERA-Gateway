@@ -1998,6 +1998,13 @@ def service_body(key, d, found, sess, log, said):
             boxes += ('<input type="hidden" name="has_verbose" value="1"><label><input type="checkbox" '
                       'name="verbose" value="1"%s> Log every request</label><br>'
                       % (" checked" if "-v" in o or "--verbose" in o else ""))
+        tm = timemachine() if key == "ftp" else None
+        if tm:
+            # (the field's words: proposed 2 Jan 2027, the owner's to change)
+            boxes += ('<label>Time Machine size <input type="number" name="timemachine_size" min="1" max="%d" '
+                      'value="%s" size="8"> GB</label><div class="small muted">How much of the disk the Macs\' '
+                      'backups may use. Raising it takes effect at once.</div>'
+                      % (dashadmin.TM_MAX, esc(tm[1] or "")))
         note = ("<p class=\"small muted\">Saving restarts the dashboard: sign in again after.</p>"
                 if key == "dash" else "")
         change = ('<section class="card"><h2>Change</h2><form method="post" action="/s/%s">'
@@ -2185,6 +2192,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                 req["allow_local"] = f.get("allow_local") == "1"
             if f.get("has_verbose"):
                 req["verbose"] = f.get("verbose") == "1"
+            if key == "ftp" and f.get("timemachine_size", "").strip():
+                try:
+                    req["timemachine_size"] = int(f["timemachine_size"].strip())
+                except ValueError:
+                    return self.send(400, "dashgate: the Time Machine's size is a number of GB\n",
+                                     "text/plain; charset=utf-8")
         else:
             return self.send(400, "dashgate: not a request this takes\n", "text/plain; charset=utf-8")
         try:
