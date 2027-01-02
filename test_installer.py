@@ -945,6 +945,12 @@ class DavFtpTest(Base):
         self.assertIn("Address:     192.168.1.50", self.out)
         self.assertIn("Port:        8280", self.out)
         self.assertTrue(self.pi.exists("/opt/aera-gateway/webgate.py"))
+        # (2 Jan 2027) the cookie socket the Gateway's broker asks: /run/webgate, the group aera-share's, no core dump
+        unit = self.unit("webgate")
+        for want in ("SupplementaryGroups=aera-share", "RuntimeDirectory=webgate", "RuntimeDirectoryMode=0755",
+                     "LimitCORE=0"):
+            self.assertEqual(unit.splitlines().count(want), 1, want)
+        self.assertIn(("groupadd", "--system", "aera-share"), self.pi.cmds)
         self.assertIn(("usermod", "-a", "-G", "aera-translate", "webgate"), self.pi.cmds)
         self.assertTrue(self.pi.exists("/opt/aera-gateway/translateclient.py"))
         self.assertNotIn(("apt-get", "install", "-y", "-qq", "python3-pil"), self.pi.cmds)  # Pillow there
@@ -1492,7 +1498,8 @@ class ClaudeTest(Base):
         self.pi.ufw = True
         self.assertEqual(self.run_ag("install", "evideo", "--allow", "192.168.1.60"), 0, self.err)
         self.assertEqual(self.execstart("videogate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/videogate.py "
-                                                      "--port 8780 --allow 192.168.1.60 --aeravid /opt/videogate/bin/aeravid")
+                                                      "--port 8780 --allow 192.168.1.60 --aeravid /opt/videogate/bin/aeravid "
+                                                      "--cookie-socket /run/aera-gateway/shared.sock")
         unit = self.unit("videogate")
         for want in ("User=videogate", "StateDirectory=videogate", "IPAccounting=yes", "Environment=HOME=/var/lib/videogate",
                      "Environment=PATH=/opt/videogate/bin:", "MemoryMax=1024M", "ProtectSystem=strict",
@@ -1544,40 +1551,17 @@ class ClaudeTest(Base):
         self.assertFalse(self.pi.exists("/opt/videogate"))
         self.assertIn(("userdel", "videogate-update"), self.pi.cmds)
 
-    def test_video_cookies(self):
-        """videogate 1.15's --cookies FILE (YouTube's "confirm you're not a bot"): copied for the service alone (0600), passed
-        on the unit's line, kept by an update, taken back by --no-cookies, and gone with the service"""
+    def test_video_asks_the_gateway_for_cookies(self):
+        """videogate 1.16 (decided 2 Jan 2027): no cookie file of its own; it asks the Gateway's socket for a site's
+        cookies, and keeps them for one yt-dlp run in a private folder of the service's on tmpfs"""
         self.assertEqual(self.run_ag("install", "video"), 0, self.err)
-        self.assertNotIn("--cookies", self.execstart("videogate"))
-        d = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, d, True)
-        src = os.path.join(d, "cookies.txt")
-        with open(src, "w") as f:
-            f.write("# Netscape HTTP Cookie File\n.example.test\tTRUE\t/\tTRUE\t0\tname\tvalue\n")
-        self.assertEqual(self.run_ag("install", "video", "--cookies", src), 0, self.err)
-        self.assertIn("--cookies /var/lib/videogate/cookies.txt", self.execstart("videogate"))
-        full = self.pi.path("/var/lib/videogate/cookies.txt")
-        self.assertEqual(os.stat(full).st_mode & 0o777, 0o600)
-        self.assertIn("name\tvalue", self.pi.read("/var/lib/videogate/cookies.txt"))
-        self.assertEqual(self.run_ag("install", "video", "--allow-local"), 0, self.err)         # an update keeps it
-        self.assertIn("--cookies /var/lib/videogate/cookies.txt", self.execstart("videogate"))
-        self.assertTrue(self.pi.exists("/var/lib/videogate/cookies.txt"))
-        self.assertEqual(self.run_ag("install", "video", "--no-cookies"), 0, self.err)
-        self.assertNotIn("--cookies", self.execstart("videogate"))
-        self.assertFalse(self.pi.exists("/var/lib/videogate/cookies.txt"))
-        # a missing or binary file is refused, by its file name alone, and changes nothing
-        self.assertNotEqual(self.run_ag("install", "video", "--cookies", os.path.join(d, "none.txt")), 0)
-        self.assertIn("--cookies: can't read none.txt", self.err)
-        with open(src, "wb") as f:
-            f.write(b"\0\1\2")
-        self.assertNotEqual(self.run_ag("install", "video", "--cookies", src), 0)
-        self.assertNotIn("--cookies", self.execstart("videogate"))
-        # remove takes a login with it
-        with open(src, "w") as f:
-            f.write("# Netscape HTTP Cookie File\n")
-        self.assertEqual(self.run_ag("install", "video", "--cookies", src), 0, self.err)
-        self.assertEqual(self.run_ag("remove", "video"), 0, self.err)
-        self.assertFalse(self.pi.exists("/var/lib/videogate/cookies.txt"))
+        self.assertIn("--cookie-socket /run/aera-gateway/shared.sock", self.execstart("videogate"))
+        unit = self.unit("videogate")
+        self.assertIn("RuntimeDirectory=videogate\nRuntimeDirectoryMode=0700", unit)
+        self.assertNotIn("cookies.txt", unit)
+        self.assertEqual(self.run_ag("install", "video", "--allow-local"), 0, self.err)         # an update keeps it, once
+        self.assertEqual(self.execstart("videogate").count("--cookie-socket"), 1)
+        self.assertEqual(self.unit("videogate").count("RuntimeDirectory=videogate"), 1)
 
     def test_backup(self):
         """EBackup's backupgate (decided 8 Dec 2026, port 8980): the store at
@@ -2032,9 +2016,10 @@ class ClaudeTest(Base):
         self.assertEqual(self.execstart("dashgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py "
                                                      "--port 8888")
         unit = self.unit("dashgate")
-        for want in ("User=dashgate", "RuntimeDirectory=aera-dash", "RuntimeDirectoryMode=0755",
-                     "ProtectSystem=strict", "NoNewPrivileges=yes"):
+        for want in ("User=dashgate", "RuntimeDirectory=aera-dash aera-gateway", "RuntimeDirectoryMode=0755",
+                     "SupplementaryGroups=aera-share", "ProtectSystem=strict", "NoNewPrivileges=yes"):
             self.assertIn(want, unit)
+        self.assertIn(("groupadd", "--system", "aera-share"), self.pi.cmds)        # (for the socket's and the list's group)
         self.assertNotIn("CAP_NET_BIND_SERVICE", unit)
         self.assertEqual(self.pi.rules, [(n, "8888") for n in ag.HOME_NETS])
         self.assertIn(":8888/", self.out)

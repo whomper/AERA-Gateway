@@ -203,7 +203,7 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.15"
+VERSION = "1.17"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
@@ -592,7 +592,7 @@ class Config:
     allow = []
     allow_local = False
     ytdlp = "yt-dlp"
-    cookies = None                  # a cookies.txt for yt-dlp (1.15: YouTube's "confirm you're not a bot")
+    cookie_socket = None            # the Gateway's socket that answers "cookies SITE" (1.16)
     ffmpeg = "ffmpeg"
     aeravid = os.path.join(HERE, "aeravid")
     jobs = threading.BoundedSemaphore(2)
@@ -1040,6 +1040,106 @@ SOURCE_HELD = 1.0  # a frame ffmpeg gave this long after the last: its source st
 STALL_S = 10       # seconds a source may send nothing before ffmpeg asks for it again
 
 
+COOKIE_WAIT = 3.0           # seconds the Gateway may take to answer a cookie ask
+COOKIE_MAX = 1 << 20        # the largest cookie text taken
+COOKIE_LINE = re.compile(r"^[^\x00-\x08\x0a-\x1f\x7f]*$")     # (tab allowed; the lines split on \n first)
+
+
+def cookie_site(url):
+    """the site whose cookies yt-dlp may need for url: YouTube's addresses are youtube.com, any other
+    public host is itself without a leading www.; None for an address with no name (a number, a
+    one-word host on the home network): those are never asked for"""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return None
+    if YOUTUBE.search(host):
+        return "youtube.com"
+    host = host[4:] if host.startswith("www.") else host
+    if "." not in host or len(host) > 253 or not re.match(r"^[a-z0-9.-]+$", host) or re.match(r"^[0-9.]+$", host):
+        return None
+    return host
+
+
+def cookies_for(site):
+    """the Gateway's answer to "cookies SITE": (its Netscape text, "ok"), or (None, why): "none" or "refused"
+    as it said, "away" for a wrong answer, a timeout, no socket or none asked: yt-dlp then runs without
+    cookies. Nothing of the answer is logged"""
+    if not Config.cookie_socket or not site:
+        return None, "away"
+    try:
+        c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            c.settimeout(COOKIE_WAIT)
+            end = time.time() + COOKIE_WAIT
+            c.connect(Config.cookie_socket)
+            c.sendall(("cookies %s\n" % site).encode("ascii"))
+            buf = b""
+            while b"\n" not in buf and len(buf) < 64:
+                d = c.recv(64)
+                if not d:
+                    break
+                buf += d
+            head, _, rest = buf.partition(b"\n")
+            if head in (b"none", b"refused"):
+                return None, head.decode()
+            m = re.match(rb"^ok (\d{1,7})$", head)
+            if not m or int(m.group(1)) > COOKIE_MAX or int(m.group(1)) == 0:
+                return None, "away"
+            n = int(m.group(1))
+            body = rest
+            while len(body) < n and time.time() < end:
+                c.settimeout(max(0.1, end - time.time()))
+                d = c.recv(65536)
+                if not d:
+                    break
+                body += d
+            if len(body) < n:
+                return None, "away"
+            text = body[:n].decode("utf-8")
+        finally:
+            c.close()
+    except (OSError, ValueError):
+        return None, "away"
+    if not all(COOKIE_LINE.match(ln) for ln in text.split("\n")):
+        return None, "away"
+    return text, "ok"
+
+
+# what the Atari shows where YouTube asks for a sign-in (decided 2 Jan 2027): one line, and the reason after it
+SIGN_IN = "YouTube wants a sign-in for this video. "
+SIGN_IN_WHY = {"ok": "The cookies it was given didn't work.",
+               "none": "EWeb has no YouTube cookies to give it.",
+               "refused": "The Gateway isn't allowed to give it YouTube cookies.",
+               "away": "The Gateway has no YouTube cookies to give it."}
+
+
+class CookieFile:
+    """the cookie text in a 0600 file of its own in a 0700 folder (the service's runtime folder, tmpfs
+    under systemd), for one yt-dlp run: gone when the run is, whatever ended it"""
+
+    def __init__(self, text):
+        self.dir = tempfile.mkdtemp(prefix="videogate-ck-", dir=os.environ.get("RUNTIME_DIRECTORY") or None)
+        self.path = os.path.join(self.dir, "c.txt")
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+
+    def remove(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def sweep_cookies():
+    """at the start: the folders of a run that was killed with the service"""
+    d = os.environ.get("RUNTIME_DIRECTORY") or tempfile.gettempdir()
+    try:
+        for n in os.listdir(d):
+            if n.startswith("videogate-ck-"):
+                shutil.rmtree(os.path.join(d, n), ignore_errors=True)
+    except OSError:
+        pass
+
+
 def probe(url, height=0, stop=None, sound=False):
     """yt-dlp's account of the video, and with height its picture's stream
     (the smallest at least that high, else the largest), with sound its
@@ -1059,9 +1159,25 @@ def probe(url, height=0, stop=None, sound=False):
             "-f", sel, "-S", "lang,+res,+br"]
     if Config.proxy:
         args += ["--proxy", Config.proxy.url]
-    if Config.cookies:
-        args += ["--cookies", Config.cookies]
+    jar = None
+    text, given = cookies_for(cookie_site(url))
+    if text:
+        try:
+            jar = CookieFile(text)
+        except OSError:
+            jar = None
+        else:
+            args += ["--cookies", jar.path]
     args += ["--", url]
+    try:
+        return run_ytdlp(args, stop, jar, given)
+    finally:
+        if jar:
+            jar.remove()
+
+
+def run_ytdlp(args, stop, jar, given="away"):
+    """one yt-dlp -J run, and its answer as the_video gives it"""
     try:
         p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env())
     except OSError:
@@ -1084,6 +1200,10 @@ def probe(url, height=0, stop=None, sound=False):
         why = err[-1] if err else "yt-dlp failed"
         why = re.sub(r"^ERROR:\s*", "", why)
         why = plain_words(why)
+        if jar:
+            why = why.replace(jar.path, "the cookies")
+        if re.search(r"\[youtube\].*(confirm you.?re not a bot|sign in to confirm)", why, re.I):
+            raise Refused(502, SIGN_IN + SIGN_IN_WHY[given])
         if re.search(r"unsupported url|not a valid url|no video|404|not found|unavailable", why, re.I):
             raise Refused(404, "no video at that address")
         raise Refused(502, why[:100])
@@ -1974,8 +2094,8 @@ def parser():
     p.add_argument("--allow", action="append", default=[], help="the Atari's address (again for more)")
     p.add_argument("--allow-local", action="store_true", help="videos on the home network too")
     p.add_argument("--yt-dlp", dest="ytdlp", help="yt-dlp (default /opt/videogate/bin/yt-dlp, else the PATH's)")
-    p.add_argument("--cookies", help="a cookies.txt (Netscape format) exported from a browser signed in to YouTube, "
-                   "for yt-dlp: where YouTube asks to confirm it is not a bot; read-only, never logged")
+    p.add_argument("--cookie-socket", help="the Gateway's Unix socket that answers \"cookies SITE\" (the site's "
+                   "cookies for yt-dlp, where a site asks to sign in; none without it)")
     p.add_argument("--ffmpeg", default="ffmpeg")
     p.add_argument("--aeravid", default=os.path.join(HERE, "aeravid"))
     p.add_argument("--jobs", type=int, default=2, help="videos at once")
@@ -1992,10 +2112,8 @@ def main(argv=None):
     Config.allow, Config.allow_local = a.allow, a.allow_local
     yt = a.ytdlp or ("/opt/videogate/bin/yt-dlp" if os.path.exists("/opt/videogate/bin/yt-dlp") else "yt-dlp")
     Config.ytdlp = shutil.which(yt) or yt
-    if a.cookies:
-        if not os.path.isfile(a.cookies):
-            ap.error("--cookies: no such file: %s" % os.path.basename(a.cookies))
-        Config.cookies = os.path.abspath(a.cookies)
+    Config.cookie_socket = a.cookie_socket
+    sweep_cookies()
     Config.ffmpeg = shutil.which(a.ffmpeg) or a.ffmpeg
     Config.aeravid = a.aeravid
     Config.jobs = threading.BoundedSemaphore(max(1, a.jobs))

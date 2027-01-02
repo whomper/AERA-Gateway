@@ -694,7 +694,9 @@ class AdminTest(unittest.TestCase):
             f.write("[Service]\nExecStart=/usr/bin/python3 /opt/aera-gateway/webgate.py --port 8280 "
                     "--allow 192.168.1.60 --allow-local\nEnvironment=HTTPS_PROXY=http://user:secret@192.168.1.2:3128\n")
         cls.saved = {k: getattr(dashgate.Config, k) for k in (
-            "units", "admin_password", "admin_request", "admin_result", "admin_port", "admin_cert", "admin_key")}
+            "units", "admin_password", "admin_request", "admin_result", "admin_port", "admin_cert", "admin_key",
+            "shared_list")}
+        dashgate.Config.shared_list = os.path.join(cls.d, "shared.json")
         dashgate.Config.units, dashgate.Config.admin_password = units, pw
         dashgate.Config.admin_request = os.path.join(cls.d, "admin", "request.json")
         dashgate.Config.admin_result = os.path.join(cls.d, "result.json")
@@ -888,6 +890,74 @@ class AdminTest(unittest.TestCase):
         # never without the token
         self.assertEqual(self.ask("POST", "/auto", {"csrf": "x", "every": "6"}, cookie)[0], 403)
         self.assertEqual(self.asked, [])
+
+    def test_what_the_services_may_ask_for(self):
+        """the card on the first page (decided 2 Jan 2027): empty at first, a site allowed for a service through
+        dashadmin's request, shown with when it was last asked, and stopped again; bad input asks nothing"""
+        cookie = self.sign_in()
+        _, _, body = self.ask("GET", "/", cookie=cookie)
+        self.assertIn("Shared with services", body)
+        self.assertIn("No service may ask for any site", body)
+        csrf = self.csrf(cookie)
+        del self.asked[:]
+        status, r, _ = self.ask("POST", "/share", {"csrf": csrf, "service": "web", "site": " YouTube.com ", "allow": "1"},
+                                cookie)
+        self.assertEqual((status, r.getheader("Location")), (303, "/"))
+        self.assertEqual([(q["do"], q["service"], q["site"], q["allow"]) for q in self.asked],
+                         [("share", "web", "youtube.com", True)])
+        del self.asked[:]
+        for bad in ({"service": "sshd", "site": "youtube.com"}, {"service": "web", "site": "not a site"}):
+            self.assertEqual(self.ask("POST", "/share", dict({"csrf": csrf, "allow": "1"}, **bad), cookie)[0], 303)
+        self.assertEqual(self.asked, [])
+        _, _, body = self.ask("GET", "/", cookie=cookie)
+        self.assertIn("It didn't work.", body)
+        self.assertEqual(self.ask("POST", "/share", {"csrf": "x", "service": "web", "site": "youtube.com"}, cookie)[0], 403)
+        # a list with a site in it is shown with its last asking, and a way to stop
+        self.addCleanup(lambda: os.path.exists(dashgate.Config.shared_list) and os.remove(dashgate.Config.shared_list))
+        with open(dashgate.Config.shared_list, "w") as f:
+            json.dump({"video": ["youtube.com"]}, f)
+        _, _, body = self.ask("GET", "/", cookie=cookie)
+        self.assertIn("youtube.com", body)
+        self.assertIn("not asked yet", body)
+        self.assertIn('name="allow" value="0"', body)
+
+    def test_what_webgate_holds_is_shown_and_can_be_deleted(self):
+        """EWeb's held cookies: the site, how many, how long ago, from which Atari (no values), and Delete"""
+        import socket as sk
+        import tempfile as tf
+        d = tf.mkdtemp()
+        path = os.path.join(d, "w.sock")
+        srv = sk.socket(sk.AF_UNIX, sk.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(4)
+        got = []
+
+        def run():
+            while True:
+                try:
+                    c, _ = srv.accept()
+                except OSError:
+                    return
+                line = c.recv(300)
+                got.append(line)
+                rows = b"youtube.com\t7\t3700\t192.168.1.60\n"
+                c.sendall(b"ok %d\n" % len(rows) + rows if line == b"held\n" else b"ok 0\n")
+                c.close()
+        threading.Thread(target=run, daemon=True).start()
+        old = dashgate.SHARE.owner
+        dashgate.SHARE.owner = path
+        self.addCleanup(setattr, dashgate.SHARE, "owner", old)
+        self.addCleanup(srv.close)
+        cookie = self.sign_in()
+        _, _, body = self.ask("GET", "/", cookie=cookie)
+        for want in ("EWeb holds, in memory", "youtube.com", "192.168.1.60", "1 h 1 min ago", 'action="/forget"'):
+            self.assertIn(want, body)
+        self.assertNotIn("SECRET", body)
+        csrf = self.csrf(cookie)
+        status, r, _ = self.ask("POST", "/forget", {"csrf": csrf, "site": "youtube.com"}, cookie)
+        self.assertEqual((status, r.getheader("Location")), (303, "/"))
+        self.assertIn(b"forget youtube.com\n", got)
+        self.assertEqual(self.ask("POST", "/forget", {"csrf": "x", "site": "youtube.com"}, cookie)[0], 403)
 
     def test_a_restart(self):
         cookie = self.sign_in()

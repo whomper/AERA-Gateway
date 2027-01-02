@@ -2243,5 +2243,118 @@ class RestartAdviceTest(unittest.TestCase):
                 webgate.SNAP_UNIT = old
 
 
+class SharedCookiesTest(unittest.TestCase):
+    """the Gateway's services' cookies (decided 2 Jan 2027): a listed site's Cookie header kept in memory only,
+    and given on the local socket to the broker; another site's never looked at"""
+
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, True)
+        self.list = os.path.join(self.d, "shared.json")
+        self.saved = {k: getattr(webgate.Config, k) for k in ("shared_list", "share_keep", "share_socket", "share_group")}
+        self.addCleanup(lambda: [setattr(webgate.Config, k, v) for k, v in self.saved.items()])
+        webgate.Config.shared_list = self.list
+        self.sh = webgate.SharedCookies()
+        self.put({"video": ["youtube.com"]})
+        self.log = []
+        self.say = unittest.mock.patch.object(webgate.aeragate, "say", self.log.append)
+        self.say.start()
+        self.addCleanup(self.say.stop)
+
+    def put(self, d):
+        with open(self.list, "w") as f:
+            json.dump(d, f)
+        self.tick = getattr(self, "tick", 0) + 1
+        os.utime(self.list, ns=(self.tick * 10 ** 9, self.tick * 10 ** 9))        # (a change its size alone might not show)
+        self.sh.checked = 0.0
+
+    def answer(self, line):
+        webgate.SHARED, old = self.sh, webgate.SHARED
+        try:
+            return webgate.share_answer(line)
+        finally:
+            webgate.SHARED = old
+
+    def test_a_listed_sites_header_is_kept_and_given(self):
+        self.sh.note("https", "www.youtube.com", "SID=abc; HSID=d=e", "192.168.1.60")
+        out = self.answer(b"cookies youtube.com\n")
+        body = b"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tabc\n.youtube.com\tTRUE\t/\tTRUE\t0\tHSID\td=e\n"
+        self.assertEqual(out, b"ok %d\n" % len(body) + body)
+        self.assertEqual(self.sh.report(), "youtube.com\t2\t0\t192.168.1.60\n")             # (no value in it)
+
+    def test_replaced_not_merged_and_an_empty_header_does_not_wipe(self):
+        self.sh.note("https", "youtube.com", "A=1; B=2", "x")
+        self.sh.note("https", "www.youtube.com", "C=3", "x")
+        self.assertIn(b"\tC\t3\n", self.answer(b"cookies youtube.com\n"))
+        self.assertNotIn(b"\tA\t1", self.answer(b"cookies youtube.com\n"))
+        for cookie in (None, "", "junk", "a b"):
+            self.sh.note("https", "youtube.com", cookie, "x")
+        self.assertIn(b"\tC\t3\n", self.answer(b"cookies youtube.com\n"))
+
+    def test_only_https_and_only_the_listed_sites(self):
+        self.sh.note("http", "youtube.com", "A=1", "x")
+        self.sh.note("https", "example.org", "A=1", "x")
+        self.sh.note("https", "notyoutube.com", "A=1", "x")
+        self.assertEqual(self.answer(b"cookies youtube.com\n"), b"none\n")
+        self.assertEqual(self.sh.held, {})
+        self.assertEqual(self.answer(b"cookies example.org\n"), b"refused\n")        # (not on the list)
+
+    def test_a_site_taken_off_the_list_is_forgotten_at_once(self):
+        self.sh.note("https", "youtube.com", "A=1", "x")
+        self.put({"video": []})
+        self.assertEqual(self.answer(b"cookies youtube.com\n"), b"refused\n")
+        self.assertEqual(self.sh.held, {})
+
+    def test_held_forget_and_the_24_hours(self):
+        self.sh.note("https", "youtube.com", "A=1", "192.168.1.60")
+        self.assertEqual(self.answer(b"held\n"), b"ok %d\n" % len("youtube.com\t1\t0\t192.168.1.60\n") +
+                         b"youtube.com\t1\t0\t192.168.1.60\n")
+        self.assertEqual(self.answer(b"forget youtube.com\n"), b"ok 0\n")
+        self.assertEqual(self.answer(b"forget youtube.com\n"), b"none\n")
+        self.sh.note("https", "youtube.com", "A=1", "x")
+        webgate.Config.share_keep = -1                                                       # (past its 24 hours)
+        self.assertEqual(self.answer(b"cookies youtube.com\n"), b"none\n")
+        self.assertEqual(self.answer(b"held\n"), b"ok 0\n")
+
+    def test_bad_lines_are_refused(self):
+        for line in (b"", b"cookies youtube.com", b"cookies youtube.com\nextra\n", b"cookies\n", b"cookies a b\n",
+                     b"held x\n", b"jar youtube.com\n", b"cookies youtube.com/x\n", b"cookies \xc3\xa9.com\n",
+                     b"cookies " + b"a" * 300 + b"\n"):
+            self.assertEqual(self.answer(line), b"refused\n", line)
+
+    def test_the_log_has_no_cookie_and_the_socket_is_the_groups(self):
+        import grp
+        webgate.Config.share_group = grp.getgrgid(os.getgid()).gr_name
+        path = os.path.join(self.d, "share.sock")
+        webgate.SHARED, old = self.sh, webgate.SHARED
+        self.addCleanup(setattr, webgate, "SHARED", old)
+        self.sh.note("https", "youtube.com", "SID=SECRETVALUE", "x")
+        threading.Thread(target=webgate.share_serve, args=(path,), daemon=True).start()
+        for _ in range(100):
+            if os.path.exists(path):
+                break
+            time.sleep(0.02)
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o660)
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(5)
+            c.connect(path)
+            c.sendall(b"cookies youtube.com\n")
+            got = b""
+            while True:
+                chunk = c.recv(4096)
+                if not chunk:
+                    break
+                got += chunk
+        self.assertIn(b"SECRETVALUE", got)
+        self.assertNotIn("SECRETVALUE", " ".join(self.log))
+        self.assertIn("webgate: cookies youtube.com: ok", self.log)
+
+    def test_no_group_no_socket_and_it_is_said(self):
+        webgate.Config.share_group = "no-such-group-here"
+        webgate.share_serve(os.path.join(self.d, "x.sock"))
+        self.assertFalse(os.path.exists(os.path.join(self.d, "x.sock")))
+        self.assertEqual(len(self.log), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

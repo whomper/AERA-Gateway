@@ -141,6 +141,43 @@ class AutoUpdateTest(unittest.TestCase):
         self.assertEqual(ag.AUTO_HOURS[1], dashadmin.AUTO_MAX)
 
 
+class ShareTest(unittest.TestCase):
+    """what a service may ask the Gateway for (decided 2 Jan 2027): a site on a service's list, written by root only"""
+
+    def test_taken_and_refused(self):
+        r = dashadmin.request({"id": "ab12cd34", "do": "share", "service": "video", "site": "youtube.com", "allow": True,
+                               "key": "web"})
+        self.assertEqual(r, {"id": "ab12cd34", "do": "share", "service": "video", "site": "youtube.com", "allow": True})
+        for bad in ({"service": "sshd"}, {"service": "dash"}, {"site": "YouTube.com"}, {"site": "a b.com"},
+                    {"site": "localhost"}, {"site": "x/../y.com"}, {"allow": "yes"}, {"allow": 1}, {"site": None}):
+            d = {"id": "ab12cd34", "do": "share", "service": "video", "site": "youtube.com", "allow": True}
+            d.update(bad)
+            with self.assertRaises(dashadmin.Bad, msg=repr(bad)):
+                dashadmin.request(d)
+
+    def test_the_list_is_kept_whole_and_private(self):
+        d = tempfile.mkdtemp()
+        p = os.path.join(d, "etc", "shared.json")
+        req = lambda svc, site, allow: {"do": "share", "service": svc, "site": site, "allow": allow}     # noqa: E731
+        self.assertTrue(dashadmin.share(req("video", "youtube.com", True), p, None)[0])
+        self.assertTrue(dashadmin.share(req("video", "youtube.com", True), p, None)[0])                  # (twice: once)
+        dashadmin.share(req("video", "example.net", True), p, None)
+        dashadmin.share(req("web", "example.net", True), p, None)
+        with open(p) as f:
+            self.assertEqual(json.load(f), {"video": ["example.net", "youtube.com"], "web": ["example.net"]})
+        self.assertEqual(os.stat(p).st_mode & 0o777, 0o640)
+        dashadmin.share(req("web", "example.net", False), p, None)
+        dashadmin.share(req("video", "example.net", False), p, None)
+        with open(p) as f:
+            self.assertEqual(json.load(f), {"video": ["youtube.com"]})
+        self.assertFalse([n for n in os.listdir(os.path.dirname(p)) if n.endswith(".new")])
+        with open(p, "w") as f:
+            f.write("{damaged")                                                                           # (starts again)
+        dashadmin.share(req("video", "youtube.com", True), p, None)
+        with open(p) as f:
+            self.assertEqual(json.load(f), {"video": ["youtube.com"]})
+
+
 class FilesTest(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp(prefix="dashadmin-test.")
