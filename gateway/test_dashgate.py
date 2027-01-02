@@ -921,6 +921,44 @@ class AdminTest(unittest.TestCase):
         self.assertIn("not asked yet", body)
         self.assertIn('name="allow" value="0"', body)
 
+    def test_what_webgate_holds_is_shown_and_can_be_deleted(self):
+        """EWeb's held cookies: the site, how many, how long ago, from which Atari (no values), and Delete"""
+        import socket as sk
+        import tempfile as tf
+        d = tf.mkdtemp()
+        path = os.path.join(d, "w.sock")
+        srv = sk.socket(sk.AF_UNIX, sk.SOCK_STREAM)
+        srv.bind(path)
+        srv.listen(4)
+        got = []
+
+        def run():
+            while True:
+                try:
+                    c, _ = srv.accept()
+                except OSError:
+                    return
+                line = c.recv(300)
+                got.append(line)
+                rows = b"youtube.com\t7\t3700\t192.168.1.60\n"
+                c.sendall(b"ok %d\n" % len(rows) + rows if line == b"held\n" else b"ok 0\n")
+                c.close()
+        threading.Thread(target=run, daemon=True).start()
+        old = dashgate.SHARE.owner
+        dashgate.SHARE.owner = path
+        self.addCleanup(setattr, dashgate.SHARE, "owner", old)
+        self.addCleanup(srv.close)
+        cookie = self.sign_in()
+        _, _, body = self.ask("GET", "/", cookie=cookie)
+        for want in ("EWeb holds, in memory", "youtube.com", "192.168.1.60", "1 h 1 min ago", 'action="/forget"'):
+            self.assertIn(want, body)
+        self.assertNotIn("SECRET", body)
+        csrf = self.csrf(cookie)
+        status, r, _ = self.ask("POST", "/forget", {"csrf": csrf, "site": "youtube.com"}, cookie)
+        self.assertEqual((status, r.getheader("Location")), (303, "/"))
+        self.assertIn(b"forget youtube.com\n", got)
+        self.assertEqual(self.ask("POST", "/forget", {"csrf": "x", "site": "youtube.com"}, cookie)[0], 403)
+
     def test_a_restart(self):
         cookie = self.sign_in()
         csrf = self.csrf(cookie, "/s/web")

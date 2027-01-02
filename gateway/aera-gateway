@@ -434,6 +434,16 @@ def join_translate(pi, user):
     pi.run("usermod", "-a", "-G", TRANSLATE_GROUP, user)
 
 
+SHARE_GROUP = "aera-share"              # webgate's cookie socket and the list of who may ask for what (2 Jan 2027)
+
+
+def share_group(pi):
+    """the group both the dashboard's broker and webgate belong to, made where it isn't (each recipe makes it, so
+    that neither depends on the other being installed)"""
+    if not pi.ok("getent", "group", SHARE_GROUP):
+        pi.run("groupadd", "--system", SHARE_GROUP)
+
+
 class Gateway:
     """emailgate, ecalgate or eftpgate: a script in OPT run as a service
     by a user of its own"""
@@ -3015,8 +3025,11 @@ class Dash(Gateway):
     def unit(self, ns, keep):
         # its socket, for the gateways: /run/aera-dash, gone when it stops;
         # the admin pages' password (root's, its group may read it)
+        # (and /run/aera-gateway: the socket where services ask the Gateway for what others own, decided 2 Jan 2027;
+        # aera-share: the group of webgate's cookie socket and of the owner's list of who may ask for what)
         text = super().unit(ns, keep).replace(
-            "Restart=always", "RuntimeDirectory=aera-dash\nRuntimeDirectoryMode=0755\nRestart=always", 1)
+            "Restart=always", "RuntimeDirectory=aera-dash aera-gateway\nRuntimeDirectoryMode=0755\n"
+            "SupplementaryGroups=%s\nRestart=always" % SHARE_GROUP, 1)
         return text.replace("StateDirectory=dashgate", "StateDirectory=dashgate\nStateDirectoryMode=0700", 1)
 
     def describe(self, ns):
@@ -3073,6 +3086,7 @@ class Dash(Gateway):
 
     def before_start(self, pi):
         ns = self.ns
+        share_group(pi)
         self.health_on(pi)
         if not ns.admin_port:
             self.admin_off(pi, password=self.no_admin)

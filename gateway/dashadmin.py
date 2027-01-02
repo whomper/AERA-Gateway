@@ -31,7 +31,7 @@ What it does, and nothing else:
   - auto: aera-gateway auto-update --every HOURS (1-168), or --off (0): the
     Gateway's own automatic update (decided 9 Dec 2026);
   - share: a site added to or taken off one service's list of whose cookies it may
-    ask for (/etc/aera-gateway/shared.json, root:dashgate 0640; decided 2 Jan 2027).
+    ask for (/etc/aera-gateway/shared.json, root:aera-share 0640; decided 2 Jan 2027).
 
 The request is read as dashgate's own (not a link, its owner dashgate), is
 checked again here as if it came from anyone, and is gone once read. The
@@ -58,6 +58,7 @@ RESULTS = "/var/lib/dashgate-admin"            # root:dashgate 0750
 RESULT = RESULTS + "/result.json"
 INSTALLER = "/usr/local/bin/aera-gateway"      # update-pi.sh's link to the release's installer
 SHARED = "/etc/aera-gateway/shared.json"       # sharegate's list: {"video": ["youtube.com"]}
+SHARED_GROUP = "aera-share"                    # (root:aera-share 0640: the dashboard's broker and webgate read it)
 
 # the services: key -> its unit
 UNITS = {"mail": "emailgate", "dav": "ecalgate", "ftp": "eftpgate", "web": "webgate", "pdf": "pdfgate",
@@ -166,7 +167,7 @@ def command(req, installer=INSTALLER):
     return argv
 
 
-def share(req, path=SHARED, group=USER):
+def share(req, path=SHARED, group=SHARED_GROUP):
     """the site added to (or taken off) the service's list, the whole list written at once"""
     try:
         with open(path) as f:

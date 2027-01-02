@@ -1219,6 +1219,17 @@ unit_has dashgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py --p
 unit_has dashgate "^User=dashgate"
 unit_has dashgate "^RuntimeDirectory=aera-dash"
 [ -S /run/aera-dash/events.sock ] || fail "no /run/aera-dash/events.sock"
+unit_has dashgate "^SupplementaryGroups=aera-share"
+getent group aera-share >/dev/null || fail "no group aera-share"
+# (decided 2 Jan 2027) the broker's socket: open to connect, and a program that is no Gateway service is refused
+[ "$(stat -c '%a' /run/aera-gateway/shared.sock)" = "666" ] || fail "the shared socket isn't /run/aera-gateway/shared.sock, 0666"
+python3 - <<'PY' || fail "the broker didn't refuse a program that is no service"
+import socket
+c = socket.socket(socket.AF_UNIX); c.settimeout(5); c.connect("/run/aera-gateway/shared.sock")
+c.sendall(b"cookies youtube.com\n")
+got = c.recv(100)
+raise SystemExit(0 if got == b"refused\n" else "answered %r" % got)
+PY
 # the health line's root job (decided 19 Dec 2026): its program and units root's and not writable by others, and its
 # report, in a folder of root's, root's and readable by all, with counts and words only
 for f in /opt/aera-gateway /opt/aera-gateway/healthcheck.py /etc/systemd/system/aera-health.service \

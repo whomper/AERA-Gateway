@@ -203,7 +203,7 @@ import aeragate  # noqa: E402
 # 1.8: the session's bytes to the Atari and its time to the dashboard (aeragate.tell_rate), 16 Dec 2026
 # 1.9: UDP in bursts of two, its rate rising with up to one in forty lost; --band: a band of the picture
 # sent exactly each frame (19 Dec 2026)
-VERSION = "1.16"
+VERSION = "1.17"
 URL_MAX = 2048
 FORMATS = {"mono": 1, "st2": 2, "st4": 4, "f6": 6, "f8": 8, "tc16": 16, "c8": 108}
 WINDOW_S = 2.0                      # (1.11) seconds of video aeravid's palette is chosen from, a window each
@@ -1062,10 +1062,11 @@ def cookie_site(url):
 
 
 def cookies_for(site):
-    """the Gateway's answer to "cookies SITE": its Netscape text, or None for none, a refusal, a wrong
-    answer, a timeout or no socket: yt-dlp then runs without cookies. Nothing of the answer is logged"""
+    """the Gateway's answer to "cookies SITE": (its Netscape text, "ok"), or (None, why): "none" or "refused"
+    as it said, "away" for a wrong answer, a timeout, no socket or none asked: yt-dlp then runs without
+    cookies. Nothing of the answer is logged"""
     if not Config.cookie_socket or not site:
-        return None
+        return None, "away"
     try:
         c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
@@ -1080,9 +1081,11 @@ def cookies_for(site):
                     break
                 buf += d
             head, _, rest = buf.partition(b"\n")
+            if head in (b"none", b"refused"):
+                return None, head.decode()
             m = re.match(rb"^ok (\d{1,7})$", head)
             if not m or int(m.group(1)) > COOKIE_MAX or int(m.group(1)) == 0:
-                return None
+                return None, "away"
             n = int(m.group(1))
             body = rest
             while len(body) < n and time.time() < end:
@@ -1092,15 +1095,23 @@ def cookies_for(site):
                     break
                 body += d
             if len(body) < n:
-                return None
+                return None, "away"
             text = body[:n].decode("utf-8")
         finally:
             c.close()
     except (OSError, ValueError):
-        return None
+        return None, "away"
     if not all(COOKIE_LINE.match(ln) for ln in text.split("\n")):
-        return None
-    return text
+        return None, "away"
+    return text, "ok"
+
+
+# what the Atari shows where YouTube asks for a sign-in (decided 2 Jan 2027): one line, and the reason after it
+SIGN_IN = "YouTube wants a sign-in for this video. "
+SIGN_IN_WHY = {"ok": "The cookies it was given didn't work.",
+               "none": "EWeb has no YouTube cookies to give it.",
+               "refused": "The Gateway isn't allowed to give it YouTube cookies.",
+               "away": "The Gateway has no YouTube cookies to give it."}
 
 
 class CookieFile:
@@ -1149,7 +1160,7 @@ def probe(url, height=0, stop=None, sound=False):
     if Config.proxy:
         args += ["--proxy", Config.proxy.url]
     jar = None
-    text = cookies_for(cookie_site(url))
+    text, given = cookies_for(cookie_site(url))
     if text:
         try:
             jar = CookieFile(text)
@@ -1159,13 +1170,13 @@ def probe(url, height=0, stop=None, sound=False):
             args += ["--cookies", jar.path]
     args += ["--", url]
     try:
-        return run_ytdlp(args, stop, jar)
+        return run_ytdlp(args, stop, jar, given)
     finally:
         if jar:
             jar.remove()
 
 
-def run_ytdlp(args, stop, jar):
+def run_ytdlp(args, stop, jar, given="away"):
     """one yt-dlp -J run, and its answer as the_video gives it"""
     try:
         p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env())
@@ -1191,6 +1202,8 @@ def run_ytdlp(args, stop, jar):
         why = plain_words(why)
         if jar:
             why = why.replace(jar.path, "the cookies")
+        if re.search(r"\[youtube\].*(confirm you.?re not a bot|sign in to confirm)", why, re.I):
+            raise Refused(502, SIGN_IN + SIGN_IN_WHY[given])
         if re.search(r"unsupported url|not a valid url|no video|404|not found|unavailable", why, re.I):
             raise Refused(404, "no video at that address")
         raise Refused(502, why[:100])

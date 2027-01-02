@@ -179,6 +179,50 @@ class BrokerTest(Base):
         self.assertEqual(self.ask(b"cookies " + b"a" * 400), b"")         # (too long for a line)
 
 
+class HeldTest(Base):
+    def test_what_webgate_holds_is_listed_without_values_and_can_be_forgotten(self):
+        rows = b"youtube.com\t7\t120\t192.168.1.60\nbad site\t1\t1\tx\nexample.net\tx\t1\ty\n"
+        self.owner.answers["held"] = None
+        orig = self.owner.run
+
+        def run():
+            while True:
+                try:
+                    c, _ = self.owner.s.accept()
+                except OSError:
+                    return
+                line = c.recv(300)
+                self.owner.asked.append(line)
+                if line == b"held\n":
+                    c.sendall(b"ok %d\n" % len(rows) + rows)
+                elif line == b"forget youtube.com\n":
+                    c.sendall(b"ok 0\n")
+                else:
+                    c.sendall(b"none\n")
+                c.close()
+        self.owner.close()
+        os.unlink(self.owner_path)
+        self.owner = Owner.__new__(Owner)
+        self.owner.path, self.owner.answers, self.owner.asked, self.owner.delay = self.owner_path, {}, [], 0
+        self.owner.s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.owner.s.bind(self.owner_path)
+        self.owner.s.listen(4)
+        self.addCleanup(self.owner.close)
+        threading.Thread(target=run, daemon=True).start()
+        del orig
+        self.assertEqual(self.b.held(), [("youtube.com", 7, 120, "192.168.1.60")])
+        self.assertTrue(self.b.forget("youtube.com"))
+        self.assertFalse(self.b.forget("example.net"))
+        self.assertFalse(self.b.forget("not a site"))
+        self.assertEqual(self.owner.asked, [b"held\n", b"forget youtube.com\n", b"forget example.net\n"])
+
+    def test_no_owner_holds_nothing(self):
+        self.owner.close()
+        os.unlink(self.owner_path)
+        self.assertEqual(self.b.held(), [])
+        self.assertFalse(self.b.forget("youtube.com"))
+
+
 class ListTest(unittest.TestCase):
     def test_the_list_is_read_as_given_and_damage_allows_nothing(self):
         d = tempfile.mkdtemp()

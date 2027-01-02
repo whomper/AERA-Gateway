@@ -19,10 +19,11 @@ owner over the owner's own socket. The first resource is a site's cookies:
          refused\\n                  this service may not have that site's cookies, or a bad request
 
     /run/webgate/share.sock           webgate's own (EWeb's): the same ask and answers,
-                                      for the Gateway alone (webgate:aera-share 0660)
+                                      for the Gateway alone (webgate:aera-share 0660); it also answers
+                                      `held\\n` (what it holds, no values) and `forget SITE\\n`
 
-    /etc/aera-gateway/shared.json     the owner's list (root:dashgate 0640, written
-                                      by dashadmin): {"video": ["youtube.com"]}; nothing is
+    /etc/aera-gateway/shared.json     the owner's list (root:aera-share 0640, written
+                                      by dashadmin; webgate reads it too): {"video": ["youtube.com"]}; nothing is
                                       allowed until it says so
 
 The Gateway keeps no cookie anywhere: the answer goes from the owner's socket to
@@ -126,27 +127,51 @@ def read_exactly(conn, n, end, data=b""):
     return data[:n]
 
 
-def ask_owner(site, path=WEB_SOCKET, wait=OWNER_WAIT):
-    """(word, bytes) of webgate's answer to "cookies SITE": ("ok", text), ("none", b"") or ("refused", b""); a missing
-    socket, a wrong answer or no answer in time is "none" """
+def owner_call(line, path=WEB_SOCKET, wait=OWNER_WAIT):
+    """(word, bytes) of webgate's answer to one line: ("ok", bytes) for `ok LEN` and its bytes, or "none" or "refused";
+    a missing socket, a wrong answer or none in time is "none" """
     end = time.monotonic() + wait
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
             c.settimeout(wait)
             c.connect(path)
-            c.sendall(("cookies %s\n" % site).encode("ascii"))
+            c.sendall(line.encode("ascii"))
             head, rest = read_line(c, 64, max(0.01, end - time.monotonic()))
             if head is None:
                 return "none", b""
             words = head.decode("ascii", "replace").split()
-            if words == ["refused"]:
-                return "refused", b""
-            if len(words) == 2 and words[0] == "ok" and words[1].isdigit() and 0 < int(words[1]) <= MAX_BYTES:
-                data = read_exactly(c, int(words[1]), end, rest)
+            if words in (["refused"], ["none"]):
+                return words[0], b""
+            if len(words) == 2 and words[0] == "ok" and words[1].isdigit() and 0 <= int(words[1]) <= MAX_BYTES:
+                data = read_exactly(c, int(words[1]), end, rest) if int(words[1]) else b""
                 return ("ok", data) if data is not None else ("none", b"")
             return "none", b""
     except OSError:
         return "none", b""
+
+
+def ask_owner(site, path=WEB_SOCKET, wait=OWNER_WAIT):
+    """(word, bytes) of webgate's answer to "cookies SITE": ("ok", text), ("none", b"") or ("refused", b"")"""
+    word, data = owner_call("cookies %s\n" % site, path, wait)
+    return ("none", b"") if word == "ok" and not data else (word, data)
+
+
+def held(path=WEB_SOCKET):
+    """[(site, count, seconds ago, Atari's address)] webgate holds (no value): the admin page's; [] when none or
+    it doesn't answer"""
+    word, data = owner_call("held\n", path)
+    rows = []
+    if word == "ok":
+        for line in data.decode("utf-8", "replace").splitlines():
+            f = line.split("\t")
+            if len(f) == 4 and site_ok(f[0]) and f[1].isdigit() and f[2].isdigit():
+                rows.append((f[0], int(f[1]), int(f[2]), f[3][:64]))
+    return rows
+
+
+def forget(site, path=WEB_SOCKET):
+    """True when webgate has deleted the site's set"""
+    return site_ok(site) and owner_call("forget %s\n" % site, path)[0] == "ok"
 
 
 def peer_user(conn):
@@ -240,6 +265,12 @@ class Broker:
         if self.server is not None:
             self.server.close()
             self.server = None
+
+    def held(self):
+        return held(self.owner)
+
+    def forget(self, site):
+        return forget(site, self.owner)
 
     def asked(self):
         """[(service key, site, time, what was said)], the latest first"""

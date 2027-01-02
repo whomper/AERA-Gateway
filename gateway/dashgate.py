@@ -1918,6 +1918,17 @@ def share_card(csrf, found, said=None):
     table = ('<div class="scroll"><table><thead><tr><th scope="col">Service</th><th scope="col">May ask for cookies of</th>'
              '<th scope="col">Last asked</th><th scope="col"></th></tr></thead><tbody>%s</tbody></table></div>'
              % "".join(rows)) if rows else '<p>No service may ask for any site\'s cookies.</p>'
+    mem = ""
+    held = SHARE.held()
+    if held:
+        hrows = "".join('<tr><td class="mono">%s</td><td>%d</td><td class="small muted">%s ago</td><td class="mono small">%s</td>'
+                        '<td><form method="post" action="/forget" class="inline"><input type="hidden" name="csrf" value="%s">'
+                        '<input type="hidden" name="site" value="%s"><button class="btn" type="submit">Delete</button></form>'
+                        '</td></tr>' % (esc(site), n, esc(span(ago) if ago >= 60 else "under a minute"), esc(atari), esc(csrf), esc(site))
+                        for site, n, ago, atari in held)
+        mem = ('<h3>EWeb holds, in memory</h3><div class="scroll"><table><thead><tr><th scope="col">Site</th>'
+               '<th scope="col">Cookies</th><th scope="col">Last sent</th><th scope="col">From</th><th scope="col"></th>'
+               '</tr></thead><tbody>%s</tbody></table></div>' % hrows)
     opts = "".join('<option value="%s">%s</option>' % (esc(k), esc(names.get(k, k))) for k in sorted(found)
                    if k in sharegate.USERS.values())
     result = ""
@@ -1929,7 +1940,7 @@ def share_card(csrf, found, said=None):
             '<form method="post" action="/share"><input type="hidden" name="csrf" value="%s"><input type="hidden" '
             'name="allow" value="1"><label>Let <select name="service">%s</select> ask for the cookies of '
             '<input name="site" size="24" placeholder="youtube.com"></label> <button class="btn" type="submit">Allow'
-            '</button></form></section>' % (result, table, esc(csrf), opts))
+            '</button></form>%s</section>' % (result, table, esc(csrf), opts, mem))
 
 
 def admin_index(d):
@@ -2154,6 +2165,12 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             say("%s %s %s's cookies for %s: %s" % (self.ip(), "allowed" if req["allow"] else "stopped", req["site"],
                                                     req["service"], "done" if ok else "it didn't work"))
             sess["share_said"] = (ok, text)
+            return self.go("/")
+        if path == "/forget":
+            site = f.get("site", "").strip().lower()
+            ok = SHARE.forget(site)
+            say("%s deleted the cookies held for %s: %s" % (self.ip(), site[:80], "done" if ok else "none held"))
+            sess["share_said"] = (ok, "Deleted." if ok else "Nothing was held for that site.")
             return self.go("/")
         m = re.fullmatch(r"/s/([a-z]+)", path)
         if not m or m.group(1) not in BY_KEY:

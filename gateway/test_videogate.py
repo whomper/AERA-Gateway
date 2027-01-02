@@ -205,6 +205,8 @@ if "--proxy" in a and url.startswith("http://127.0.0.1"):
         print("ERROR: " + str(e), file=sys.stderr); sys.exit(1)
 if "--cookies" in a and url.endswith("/botcheck"):
     print("ERROR: cookies given: " + open(a[a.index("--cookies") + 1]).read().splitlines()[0] + " at " + a[a.index("--cookies") + 1], file=sys.stderr); sys.exit(1)
+if url.endswith("/curly"):
+    print("ERROR: [vimeo] 1: It\u2019s private \u2014 sign in", file=sys.stderr); sys.exit(1)
 if url.endswith("/botcheck"):
     print("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot \u2014 use cookies", file=sys.stderr); sys.exit(1)
 if url not in known:
@@ -434,7 +436,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.16, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.17, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -632,8 +634,8 @@ def main():
                          (dict(url="http://a b/", fmt="st4", w=320, h=200, fps=1250), "a space in the address")):
             s, _, b = g.get("/play?" + q(**bad))
             check(s == 400 and b.startswith(b"videogate: "), "400 for %s: %r" % (why, b.strip()[:50]))
-        s, _, b = g.get("/play?" + q(url="http://localhost/botcheck", fmt="st4", w=320, h=200, fps=1250))
-        check(s == 502 and b"you're not a bot" in b and all(c < 128 for c in b),
+        s, _, b = g.get("/play?" + q(url="http://localhost/curly", fmt="st4", w=320, h=200, fps=1250))
+        check(s == 502 and b"It's private -- sign in" in b and all(c < 128 for c in b),
               "yt-dlp's curly quote and dash reach the Atari as plain ones: %r" % b.strip()[:90])
         s, _, b = g.get("/play?" + q(url="https://videos.example.org/nourl", fmt="st4", w=320, h=200, fps=1250))
         check(s in (502, 404), "no stream in yt-dlp's answer: %d" % s)
@@ -910,14 +912,20 @@ def main():
     w = said()
     check("cookies given: # Netscape" in w and "at the cookies" in w and asked[-1] == b"cookies youtube.com\n", "the Gateway asked for youtube.com, yt-dlp was given the text: %r" % w[:60])
     check(os.listdir(rundir) == [], "the cookie file and its folder are gone after the run")
-    for m in ("none", "refused", "junk", "short", "hang"):
+    for m, why in (("none", "EWeb has no YouTube cookies to give it."),
+                   ("refused", "The Gateway isn't allowed to give it YouTube cookies."),
+                   ("junk", "The Gateway has no YouTube cookies to give it."),
+                   ("short", "The Gateway has no YouTube cookies to give it."),
+                   ("hang", "The Gateway has no YouTube cookies to give it.")):
         mode[0] = m
         t0 = time.time()
         w = said()
-        check("Sign in to confirm you're not a bot" in w and os.listdir(rundir) == [] and time.time() - t0 < vg.COOKIE_WAIT + 3,
-              "%s: yt-dlp runs without cookies (%r)" % (m, w[:40]))
+        check("YouTube wants a sign-in for this video. " in w and os.listdir(rundir) == [] and time.time() - t0 < vg.COOKIE_WAIT + 3,
+              "%s: yt-dlp runs without cookies, the alert says why (%r)" % (m, w[-50:]))
+        check(w.endswith(why), "%s: the reason's words" % m)
     vg.Config.cookie_socket = os.path.join(work, "nobody.sock")
-    check("not a bot" in said(), "no socket: yt-dlp runs without cookies")
+    check(said() == "YouTube wants a sign-in for this video. The Gateway has no YouTube cookies to give it.",
+          "no socket: yt-dlp runs without cookies, and the alert's words")
     vg.Config.cookie_socket = None
     n = len(asked)
     said()

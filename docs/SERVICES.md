@@ -1646,6 +1646,27 @@ that lets the page run only its own script and ask only the Gateway.
   `where` is `container` (from systemd's own `/run/systemd/container`).
 - **The counts start again** when dashgate starts (decided 10 Nov 2026).
 
+### Shared with services (decided 2 Jan 2027)
+
+One Gateway service can ask the Gateway for what another owns; the Gateway decides, and asks the owner.
+The first is a site's cookies, owned by EWeb (webgate), for videogate and YouTube's "confirm you're not a bot"
+(`sharegate.py`, inside dashgate):
+
+- **Asking:** a service connects to `/run/aera-gateway/shared.sock` (any user on the Pi may connect) and sends
+  `cookies SITE` (SITE a lowercase host name such as `youtube.com`). The kernel says which user is asking
+  (SO_PEERCRED); a program that is no Gateway service is refused. The answer is `ok LEN` and LEN bytes of
+  `cookies.txt` text (1 MB at most), `none` (allowed, but EWeb holds none, or did not answer within 2 seconds), or
+  `refused`. One request to a connection.
+- **The owner's list** (`/etc/aera-gateway/shared.json`, `root:aera-share` mode 0640) says which service may ask
+  for which site, and starts empty: nothing is allowed until the admin pages' "Shared with services" card says so.
+  The site must be the one listed (no subdomains). Only then does the Gateway ask EWeb.
+- **EWeb holds the cookies**, not the Gateway: webgate answers on its own `/run/webgate/share.sock` (owner
+  `webgate`, group `aera-share`, mode 0660) from what EWeb sent it, in memory only. The Gateway stores no
+  cookie and forwards what it got. The card also shows what webgate holds (site, how many cookies, how long
+  ago, from which Atari, never a value) with a Delete button.
+- **The log** names the service and the site and what came of it, never a cookie.
+- **The group** `aera-share` is made by the web and the dash recipes, so neither needs the other.
+
 ### Refusals
 
 | Status | Body | When |

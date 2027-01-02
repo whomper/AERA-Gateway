@@ -2010,9 +2010,10 @@ class ClaudeTest(Base):
         self.assertEqual(self.execstart("dashgate"), "ExecStart=/usr/bin/python3 /opt/aera-gateway/dashgate.py "
                                                      "--port 8888")
         unit = self.unit("dashgate")
-        for want in ("User=dashgate", "RuntimeDirectory=aera-dash", "RuntimeDirectoryMode=0755",
-                     "ProtectSystem=strict", "NoNewPrivileges=yes"):
+        for want in ("User=dashgate", "RuntimeDirectory=aera-dash aera-gateway", "RuntimeDirectoryMode=0755",
+                     "SupplementaryGroups=aera-share", "ProtectSystem=strict", "NoNewPrivileges=yes"):
             self.assertIn(want, unit)
+        self.assertIn(("groupadd", "--system", "aera-share"), self.pi.cmds)        # (for the socket's and the list's group)
         self.assertNotIn("CAP_NET_BIND_SERVICE", unit)
         self.assertEqual(self.pi.rules, [(n, "8888") for n in ag.HOME_NETS])
         self.assertIn(":8888/", self.out)
