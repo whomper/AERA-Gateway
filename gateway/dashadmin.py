@@ -13,6 +13,8 @@ Languages page asks for its models:
         {"id": "HEX", "do": "log" | "restart" | "set", "key": "web",
          "allow": ["192.168.1.60"], "allow_local": false, "verbose": true}
         or {"id": "HEX", "do": "auto", "every": 24}   (or "every": 0: off)
+        or {"id": "HEX", "do": "share", "service": "video", "site": "youtube.com", "allow": true}
+                                       (what one service may ask the Gateway for: sharegate's list)
     /var/lib/dashgate-admin/result.json    this one's (root:dashgate 0640):
         {"id": "HEX", "ok": true, "text": "..."}
 
@@ -27,7 +29,9 @@ What it does, and nothing else:
     doesn't answer afterwards has its settings before back. Ports stay as
     they are: each Atari app has its own in its settings;
   - auto: aera-gateway auto-update --every HOURS (1-168), or --off (0): the
-    Gateway's own automatic update (decided 9 Dec 2026).
+    Gateway's own automatic update (decided 9 Dec 2026);
+  - share: a site added to or taken off one service's list of whose cookies it may
+    ask for (/etc/aera-gateway/shared.json, root:dashgate 0640; decided 2 Jan 2027).
 
 The request is read as dashgate's own (not a link, its owner dashgate), is
 checked again here as if it came from anyone, and is gone once read. The
@@ -53,6 +57,7 @@ REQUEST = "/var/lib/dashgate/admin/request.json"
 RESULTS = "/var/lib/dashgate-admin"            # root:dashgate 0750
 RESULT = RESULTS + "/result.json"
 INSTALLER = "/usr/local/bin/aera-gateway"      # update-pi.sh's link to the release's installer
+SHARED = "/etc/aera-gateway/shared.json"       # sharegate's list: {"video": ["youtube.com"]}
 
 # the services: key -> its unit
 UNITS = {"mail": "emailgate", "dav": "ecalgate", "ftp": "eftpgate", "web": "webgate", "pdf": "pdfgate",
@@ -112,6 +117,12 @@ def request(d):
     rid, do, key = d.get("id"), d.get("do"), d.get("key")
     if not isinstance(rid, str) or not re.fullmatch(r"[0-9a-f]{8,64}", rid):
         raise Bad("no id")
+    if do == "share":
+        import sharegate
+        svc, site, allow = d.get("service"), d.get("site"), d.get("allow")
+        if svc not in sharegate.USERS.values() or not sharegate.site_ok(site) or not isinstance(allow, bool):
+            raise Bad("a service of the Gateway, a site such as youtube.com, and allowed or not")
+        return {"id": rid, "do": "share", "service": svc, "site": site, "allow": allow}
     if do == "auto":
         every = d.get("every")
         if isinstance(every, bool) or not isinstance(every, int) or not (every == 0 or 1 <= every <= AUTO_MAX):
@@ -155,8 +166,43 @@ def command(req, installer=INSTALLER):
     return argv
 
 
+def share(req, path=SHARED, group=USER):
+    """the site added to (or taken off) the service's list, the whole list written at once"""
+    try:
+        with open(path) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    d = {k: list(v) for k, v in d.items() if isinstance(v, list)} if isinstance(d, dict) else {}
+    sites = set(d.get(req["service"], []))
+    (sites.add if req["allow"] else sites.discard)(req["site"])
+    if sites:
+        d[req["service"]] = sorted(sites)
+    else:
+        d.pop(req["service"], None)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".new"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as f:
+        if group is not None:
+            os.fchown(f.fileno(), 0, grp.getgrnam(group).gr_gid)
+        os.fchmod(f.fileno(), 0o640)
+        json.dump(d, f, indent=1, sort_keys=True)
+    os.replace(tmp, path)
+    return True, "%s may %s ask for %s's cookies." % (req["service"], "now" if req["allow"] else "no longer", req["site"])
+
+
 def handle(req, run=subprocess.run, installer=INSTALLER):
     """(ok, text) of a checked request"""
+    if req["do"] == "share":
+        try:
+            return share(req)
+        except (OSError, KeyError) as e:
+            return False, "couldn't write the list (%s)" % (getattr(e, "strerror", None) or type(e).__name__)
     if req["do"] in ("set", "auto") and not os.access(installer, os.X_OK):
         return False, "aera-gateway isn't at %s (update-pi.sh puts it there)" % installer
     try:

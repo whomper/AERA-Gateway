@@ -68,7 +68,7 @@ UNITS = "/etc/systemd/system"
 OLD_BIN = "/usr/local/bin"                  # where the apps' own install.sh put them
 FILES = ("aeragate.py", "emailgate.py", "ecalgate.py", "eftpgate.py", "webgate.py", "pdfgate.py",
          "translategate.py", "translatelangs.py", "translateclient.py", "translate-phrases.tsv", "translate-languages.tsv",
-         "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "library.py", "word.py", "wordconv.py", "videogate.py",
+         "radiogate.py", "updategate.py", "dashgate.py", "dashadmin.py", "sharegate.py", "library.py", "word.py", "wordconv.py", "videogate.py",
          "backupgate.py", "netgate.py", "netbench.py", "chatgate.py", "chatsignal.py", "chatstore.py", "chatpics.py", "webgatecare.py", "storage.py", "healthcheck.py")
 EXT = "webgate-ext"                         # webgate's browser extension, a folder next to them
 HOME_NETS = ("192.168.0.0/16", "172.16.0.0/12", "10.0.0.0/8")

@@ -55,6 +55,7 @@ from urllib.parse import parse_qs, urlsplit
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import aeragate  # noqa: E402
 import dashadmin  # noqa: E402
+import sharegate  # noqa: E402
 import storage  # noqa: E402
 
 aeragate.DASH_SOCKET = ""           # (its own visitors aren't the Ataris')
@@ -96,6 +97,8 @@ class Config:
     container_file = "/run/systemd/container"
     units = "/etc/systemd/system"
     smb_conf = "/etc/samba/smb.conf"
+    share_socket = sharegate.SOCKET     # where services ask for what others own (cookies), decided 2 Jan 2027
+    shared_list = sharegate.PERMISSIONS
     storage = False                     # the Storage section: measured only in the running dashboard (main)
     health = "/var/lib/aera-health/health.json"    # healthcheck.py's report (aera-health, a root timer)
     net_runs = "/var/lib/netgate/runs.jsonl"     # netgate's NETTEST runs (16 Dec 2026)
@@ -595,6 +598,7 @@ def media_shares():
 
 
 METER = storage.Meter()
+SHARE = sharegate.Broker(log=lambda m: say(m))
 HEALTH_STALE = 2 * 3600             # a report older than this is said to be old
 
 
@@ -1894,6 +1898,40 @@ def auto_card(csrf, said=None):
             % (esc(now), result, esc(csrf), dashadmin.AUTO_MAX, n or 24, off))
 
 
+def share_card(csrf, found, said=None):
+    """what the services may ask the Gateway for, on the admin pages' first page (decided 2 Jan 2027): a site's
+    cookies, which EWeb owns; a service gets them only from this list, and it starts empty"""
+    allowed = sharegate.permissions(Config.shared_list)
+    asked = {(k, site): (t, word) for k, site, t, word in SHARE.asked()}
+    names = {s[0]: s[1] for s in SERVICES}
+    rows = []
+    for key in sorted(allowed):
+        for site in allowed[key]:
+            t, word = asked.get((key, site), (None, None))
+            last = ("%s: %s" % (when(t), {"ok": "given", "none": "none", "refused": "refused"}.get(word, word))
+                    if t else "not asked yet")
+            rows.append('<tr><td>%s</td><td class="mono">%s</td><td class="small muted">%s</td><td>'
+                        '<form method="post" action="/share" class="inline"><input type="hidden" name="csrf" value="%s">'
+                        '<input type="hidden" name="service" value="%s"><input type="hidden" name="site" value="%s">'
+                        '<input type="hidden" name="allow" value="0"><button class="btn" type="submit">Stop</button>'
+                        '</form></td></tr>' % (esc(names.get(key, key)), esc(site), esc(last), esc(csrf), esc(key), esc(site)))
+    table = ('<div class="scroll"><table><thead><tr><th scope="col">Service</th><th scope="col">May ask for cookies of</th>'
+             '<th scope="col">Last asked</th><th scope="col"></th></tr></thead><tbody>%s</tbody></table></div>'
+             % "".join(rows)) if rows else '<p>No service may ask for any site\'s cookies.</p>'
+    opts = "".join('<option value="%s">%s</option>' % (esc(k), esc(names.get(k, k))) for k in sorted(found)
+                   if k in sharegate.USERS.values())
+    result = ""
+    if said:
+        result = '<p>%s %s</p>' % ("Done." if said[0] else "It didn't work.", esc(said[1]))
+    return ('<section class="card"><h2>Shared with services</h2><p class="small muted">A service can ask the Gateway for a '
+            'site\'s cookies, which EWeb keeps in its browser. It gets them only if this list says so; the Gateway '
+            'stores no cookie, and its log names the service and the site, never the cookies.</p>%s%s'
+            '<form method="post" action="/share"><input type="hidden" name="csrf" value="%s"><input type="hidden" '
+            'name="allow" value="1"><label>Let <select name="service">%s</select> ask for the cookies of '
+            '<input name="site" size="24" placeholder="youtube.com"></label> <button class="btn" type="submit">Allow'
+            '</button></form></section>' % (result, table, esc(csrf), opts))
+
+
 def admin_index(d):
     rows = []
     for s in d["services"]:
@@ -2037,7 +2075,8 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
             said, sess["said"] = sess.get("said"), None
             said = said if said and said[0] == "auto" else None
             return self.send(200, admin_page("AERA-Gateway admin", "Each service's statistics, settings and log",
-                                             admin_index(d) + auto_card(sess["csrf"], said and said[1:]),
+                                             admin_index(d) + auto_card(sess["csrf"], said and said[1:]) +
+                                             share_card(sess["csrf"], found, sess.pop("share_said", None)),
                                              sess["csrf"]))
         m = re.fullmatch(r"/s/([a-z]+)", path)
         if not m or m.group(1) not in BY_KEY or m.group(1) not in found:
@@ -2104,6 +2143,17 @@ class AdminHandler(http.server.BaseHTTPRequestHandler):
                                    else str(e))
             say("%s set the automatic update: %s" % (self.ip(), "done" if ok else "it didn't work"))
             sess["said"] = ("auto", ok, text)
+            return self.go("/")
+        if path == "/share":
+            try:
+                req = {"do": "share", "service": f.get("service", ""), "site": f.get("site", "").strip().lower(),
+                       "allow": f.get("allow") == "1"}
+                ok, text = self.admin.ask(req, wait=30.0)
+            except dashadmin.Bad as e:
+                ok, text = False, str(e)
+            say("%s %s %s's cookies for %s: %s" % (self.ip(), "allowed" if req["allow"] else "stopped", req["site"],
+                                                    req["service"], "done" if ok else "it didn't work"))
+            sess["share_said"] = (ok, text)
             return self.go("/")
         m = re.fullmatch(r"/s/([a-z]+)", path)
         if not m or m.group(1) not in BY_KEY:
@@ -2179,6 +2229,8 @@ def parser():
     ap.add_argument("--allow", action="append", default=[],
                     help="only this address may see it (more: repeat); default: the home network")
     ap.add_argument("--socket", default="/run/aera-dash/events.sock", help="where the gateways tell it")
+    ap.add_argument("--share-socket", default=sharegate.SOCKET, help="where services ask the Gateway for what "
+                    "others own (a site's cookies): allowed only as the admin pages' list says")
     ap.add_argument("--admin-port", type=int, default=0, help="the admin pages' HTTPS port (none by default)")
     ap.add_argument("--admin-cert", default=Config.admin_cert, help="their certificate")
     ap.add_argument("--admin-key", default=Config.admin_key, help="its key")
@@ -2196,12 +2248,17 @@ def main(argv=None):
     except OSError:
         pass
     Config.admin_port, Config.admin_cert, Config.admin_key = a.admin_port, a.admin_cert, a.admin_key
+    Config.share_socket = a.share_socket
     stats = Stats()
     Handler.stats = stats
     try:
         listen(stats, Config.socket)
     except OSError as e:
         say("can't listen on %s (%s): no counts" % (Config.socket, e.strerror or e))
+    try:
+        SHARE.start(Config.share_socket)
+    except OSError as e:
+        say("can't listen on %s (%s): services can't ask for cookies" % (Config.share_socket, e.strerror or e))
     claude = Claude(stats)
 
     def poll():
