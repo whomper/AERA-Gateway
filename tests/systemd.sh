@@ -415,7 +415,7 @@ unit_has pdfgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/pdfgate.py --por
 unit_has pdfgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/pdfgate.py --port 8380 --allow 127.0.0.1 --no-word$"
 [ ! -e /run/aera-word.sock ] || fail "an update put aera-word back after --no-word"
 running pdfgate
-"$GW/aera-gateway" install pdf --word > "$W/word.out" 2>&1 || { cat "$W/word.out"; fail "install pdf --word"; }
+"$GW/aera-gateway" install pdf --word > "$W/word.out" 2>&1 || { cat "$W/word.out"; journalctl -u pdfgate -n 30 --no-pager; fail "install pdf --word"; }
 unit_has pdfgate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/pdfgate.py --port 8380 --allow 127.0.0.1$"
 systemctl is-active --quiet aera-word.socket || fail "--word didn't put aera-word back"
 running pdfgate

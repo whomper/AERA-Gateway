@@ -153,6 +153,8 @@ sessions stay as they are.)
       in one line, with anything they have to do (on the Pi,
       `./update-pi.sh`), and send the AERA Orchestrator the link. Fix a bad release
       forward the same way.
+  - **Versions are two numbers, X.Y** (decided 2 Jan 2027; guidelines 1.9, AERA-Atari 69b24e5): the second is 0 to 99,
+  with no third number. A fix release takes the next number (2.14 after 2.13), never 2.13.1.
   A change to the docs alone needs no release of its own: it goes out
   with the next one.
   - **The regression gate** (decided 17 Nov 2026: the software has users, so
