@@ -3326,6 +3326,9 @@ def install_gateway(pi, gw, o, src=HERE):
     pi.run("systemctl", "daemon-reload")
     pi.run("systemctl", "enable", gw.name + ".service", out="hide")
     gw.before_start(pi)
+    # (systemd refuses a start after 5 in 10 seconds, restarts asked for included: an update straight after another
+    # must not be turned away by that count)
+    pi.run("systemctl", "reset-failed", gw.name + ".service", check=False, out="hide", errors=False)
     pi.run("systemctl", "restart", gw.name + ".service", check=False)
     if not up(pi, gw.name, gw.ports(ns)):
         # what was there before comes back
@@ -3333,6 +3336,7 @@ def install_gateway(pi, gw, o, src=HERE):
         if old_unit is not None:
             pi.write(gw.unit_file(), old_unit)
             pi.run("systemctl", "daemon-reload")
+            pi.run("systemctl", "reset-failed", gw.name + ".service", check=False, out="hide", errors=False)
             pi.run("systemctl", "restart", gw.name + ".service", check=False)
             old_ns = gw.parse(src, exec_args(old_unit, gw.script)[1])
             back = " The one before is running again." if up(pi, gw.name, gw.ports(old_ns)) else \
