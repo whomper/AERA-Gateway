@@ -146,6 +146,25 @@ listens 8280
 listens 8281
 unit_has webgate "--port 8280 --browser$"
 unit_has webgate "^Environment=DISPLAY=:99$"
+# (2 Jan 2027) the cookie socket for the Gateway's broker: webgate's, the group aera-share's; nothing is held at first
+unit_has webgate "^SupplementaryGroups=aera-share"
+unit_has webgate "^RuntimeDirectory=webgate"
+unit_has webgate "^LimitCORE=0"
+[ "$(stat -c '%a %U %G' /run/webgate/share.sock)" = "660 webgate aera-share" ] || fail "webgate's cookie socket isn't webgate:aera-share 0660"
+python3 - <<'PY' || fail "webgate's cookie socket didn't answer as agreed"
+import socket
+def ask(line):
+    c = socket.socket(socket.AF_UNIX); c.settimeout(5); c.connect("/run/webgate/share.sock"); c.sendall(line)
+    out = b""
+    while True:
+        d = c.recv(100)
+        if not d:
+            return out
+        out += d
+assert ask(b"held\n") == b"ok 0\n", "held"
+assert ask(b"cookies youtube.com\n") == b"refused\n", "an unlisted site"
+assert ask(b"forget youtube.com\n") == b"none\n", "forget"
+PY
 [ "$(sudo -u webgate DISPLAY=:99 xdotool getdisplaygeometry)" = "1280 3072" ] || fail "no screen for the browser"
 grep -qx -- "--proxy-server=http://127.0.0.1:8281" /var/lib/webgate/chromium-args || fail "the browser doesn't go through webgate"
 grep -qx -- "--load-extension=/opt/aera-gateway/webgate-ext" /var/lib/webgate/chromium-args || fail "no webgate-ext"
@@ -907,7 +926,7 @@ echo "== video: videogate (EVideo's videos), aeravid built here, yt-dlp and Deno
   { cat "$W/video.out"; fail "install video"; }
 running videogate
 listens 8780
-unit_has videogate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/videogate.py --port 8780 --allow 127.0.0.1 --allow-local --aeravid /opt/videogate/bin/aeravid$"
+unit_has videogate "^ExecStart=/usr/bin/python3 /opt/aera-gateway/videogate.py --port 8780 --allow 127.0.0.1 --allow-local --aeravid /opt/videogate/bin/aeravid --cookie-socket /run/aera-gateway/shared.sock$"
 unit_has videogate "^User=videogate"
 unit_has videogate "^Environment=PATH=/opt/videogate/bin:"
 command -v ffmpeg >/dev/null || fail "install video didn't put ffmpeg in"
@@ -966,7 +985,7 @@ kill $site
 sleep 1
 ! journalctl -u videogate --no-pager | grepq -i "wilhelmina" || fail "a video's path is in the journal"
 "$GW/aera-gateway" update > "$W/update.out" 2>&1 || { cat "$W/update.out"; fail "update with video"; }
-unit_has videogate "videogate.py --port 8780 --allow 127.0.0.1 --allow-local --aeravid /opt/videogate/bin/aeravid$"
+unit_has videogate "videogate.py --port 8780 --allow 127.0.0.1 --allow-local --aeravid /opt/videogate/bin/aeravid --cookie-socket /run/aera-gateway/shared.sock$"
 ! grep -q "Downloading yt-dlp\|Installing gcc, to build aeravid" "$W/update.out" || fail "an update fetched or built again"
 running videogate
 "$GW/aera-gateway" remove video

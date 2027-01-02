@@ -1430,7 +1430,8 @@ class Web(Gateway):
 
     def prepare(self, pi, ns):
         """the Gateway's browser: enough memory (before anything changes), and its
-        programs; and aerapens built"""
+        programs; and aerapens built; and the group of the cookie socket (2 Jan 2027)"""
+        share_group(pi)
         if ns.browser and not IMAGE:
             m = re.search(r"^MemTotal:\s+(\d+) kB", pi.read("/proc/meminfo") or "", re.M)
             if m and int(m.group(1)) // 1024 < self.MIN_MEMORY:
@@ -1455,7 +1456,11 @@ class Web(Gateway):
 
     def unit(self, ns, keep):
         keep = [k for k in keep if not k.startswith("Environment=DISPLAY=")]
-        return super().unit(ns, keep + (["Environment=DISPLAY=" + self.DISPLAY] if ns.browser else []))
+        text = super().unit(ns, keep + (["Environment=DISPLAY=" + self.DISPLAY] if ns.browser else []))
+        # (2 Jan 2027) the socket where the Gateway's broker asks for a listed site's cookies: /run/webgate, the
+        # group aera-share's; no core dump, which would hold them
+        return text.replace("Restart=always", "SupplementaryGroups=%s\nRuntimeDirectory=webgate\n"
+                            "RuntimeDirectoryMode=0755\nLimitCORE=0\nRestart=always" % SHARE_GROUP, 1)
 
     def snap(self, pi):
         """is the browser Ubuntu's Chromium snap (its chromium-browser

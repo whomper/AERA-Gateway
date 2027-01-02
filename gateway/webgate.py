@@ -143,6 +143,25 @@ Cloudflare's own (cf_clearance, __cf_bm, __cflb, cf_chl_*) are left
 out: the browser passes the check itself. Nothing of the browser's
 cookies comes back to EWeb, and no cookie is logged.
 
+The Gateway's services' cookies (decided 2 Jan 2027, the owner: "passed
+along in the standard cookies transfer from EWeb"): a request EWeb makes
+through webgate to a site on the owner's list (--shared-list, by default
+/etc/aera-gateway/shared.json, {"service": ["site", ...]}, the union of
+its sites, read again when the file changes) carries its Cookie header,
+and webgate keeps the last such header, of an https request and not empty,
+for that site, in memory only: replaced, not merged, never written, never
+logged, forgotten after 24 h without a new request, at exit and on
+"forget". Requests to any other site are not looked at. The Gateway's
+broker asks on a local socket (--share-socket, /run/webgate/share.sock,
+owner webgate, group --share-group, mode 0660, never TCP): one line in,
+one answer, then it closes. "cookies SITE\n": "ok LEN\n" and the set as
+Netscape text (.SITE, TRUE, /, secure, expiry 0 for each name=value), or
+"none\n" (none held), or "refused\n" (SITE not on the list, or a line
+that isn't exactly this). "held\n": "ok LEN\n" and a line for each site
+held, "SITE TAB COUNT TAB SECONDS-AGO TAB ATARI", no values. "forget
+SITE\n": "ok 0\n" after deleting that site's set, "none\n" if none is
+held. The log has the verb, the host and what came of it, never a cookie.
+
 A form through the browser (--browser, decided 2 Dec 2026): a POST with
 "X-Gateway-Snapshot: 1", application/x-www-form-urlencoded and a Referer
 goes to the browser as the address, the form's fields (name and value,
@@ -203,6 +222,7 @@ import argparse
 import base64
 import binascii
 import codecs
+import grp
 import gzip
 import html
 import http.client
@@ -739,6 +759,10 @@ class Config:
     pens_socket = "/run/webgate-pens.sock"  # aerapens' socket (systemd's); not there: no pens
     js_socket = "/run/webgate-js.sock"      # aerajsc's socket (systemd's); not there: scripts as they come
     translate_socket = translateclient.SOCKET   # translategate's local socket
+    shared_list = "/etc/aera-gateway/shared.json"   # the sites the Gateway's services may use cookies of (2 Jan 2027)
+    share_socket = "/run/webgate/share.sock"        # where the Gateway's broker asks for them
+    share_group = "aera-share"                      # the group that may use that socket
+    share_keep = 24 * 3600                          # seconds a set is kept without a new request
 
 
 def _dial(address, timeout=None, source_address=None):
@@ -917,6 +941,190 @@ class Bridge:
 
 
 BRIDGE = Bridge()
+
+# the Gateway's services' cookies (decided 2 Jan 2027): kept in memory only
+SHARE_MOST = 1 << 20    # bytes of cookies an answer may have
+SHARE_KEEP = 24 * 3600  # seconds a set is kept without a new request
+SITE_NAME = re.compile(r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\Z")
+
+
+def under(host, entry):
+    """host is entry or a subdomain of it"""
+    host, entry = host.lower().strip("."), entry.lower().strip(".")
+    return bool(entry) and (host == entry or host.endswith("." + entry))
+
+
+class SharedCookies:
+    """the owner's sites and what was last sent for each: {site: (pairs,
+    monotonic time, Atari's address)}; pairs [(name, value)]"""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.sites = []             # the list, from Config.shared_list
+        self.seen = None            # its (mtime, size), when it was read
+        self.checked = 0.0          # when that was looked at (once a second at most)
+        self.held = {}
+
+    def listed(self):
+        """the owner's sites (the union of every service's), read again when the file changes"""
+        now = time.monotonic()
+        if now - self.checked < 1.0 and self.seen is not None:
+            return self.sites
+        self.checked = now
+        try:
+            st = os.stat(Config.shared_list)
+            stamp = (st.st_mtime_ns, st.st_size)
+            if stamp == self.seen:
+                return self.sites
+            with open(Config.shared_list, encoding="utf-8") as f:
+                data = json.load(f)
+            sites = []
+            for v in (data.values() if isinstance(data, dict) else []):
+                for s in (v if isinstance(v, list) else []):
+                    if isinstance(s, str) and SITE_NAME.match(s.strip(".")) and len(s) <= 253 and \
+                            s.strip(".").lower() not in sites:
+                        sites.append(s.strip(".").lower())
+            self.sites, self.seen = sites, stamp
+        except (OSError, ValueError):
+            self.sites, self.seen = [], None
+        with self.lock:                 # a site taken off the list is forgotten at once
+            for k in [k for k in self.held if k not in self.sites]:
+                del self.held[k]
+        return self.sites
+
+    def site_of(self, host):
+        """the listed site host belongs to, or None"""
+        for s in self.listed():
+            if under(host, s):
+                return s
+        return None
+
+    def note(self, scheme, host, cookie, atari):
+        """a request through webgate: its Cookie header, if it is for a listed site"""
+        if scheme != "https" or not cookie or not host:
+            return
+        site = self.site_of(host)
+        if site is None:
+            return
+        pairs = []
+        for part in cookie.split(";"):
+            name, eq, value = part.strip().partition("=")
+            if not eq or not name or any(ch in part for ch in "\t\r\n\0"):
+                continue
+            pairs.append((name, value))
+        if not pairs:
+            return
+        with self.lock:
+            self.held[site] = (pairs, time.monotonic(), atari)
+
+    def get(self, site):
+        with self.lock:
+            h = self.held.get(site)
+            if h is not None and time.monotonic() - h[1] > Config.share_keep:
+                del self.held[site]
+                h = None
+            return h
+
+    def report(self):
+        """"SITE TAB COUNT TAB SECONDS-AGO TAB ATARI" for each site held, no value"""
+        out = []
+        for s in list(self.held):
+            h = self.get(s)
+            if h is not None:
+                out.append("%s\t%d\t%d\t%s\n" % (s, len(h[0]), time.monotonic() - h[1], h[2]))
+        return "".join(out)
+
+    def forget(self, site):
+        with self.lock:
+            return self.held.pop(site, None) is not None
+
+
+SHARED = SharedCookies()
+
+
+def netscape(site, pairs):
+    """the set as Netscape's text: .SITE, TRUE, /, secure, expiry 0 (a
+    session cookie); a Cookie header has no more than name and value"""
+    return "# Netscape HTTP Cookie File\n" + "".join(
+        ".%s\tTRUE\t/\tTRUE\t0\t%s\t%s\n" % (site, n, v) for n, v in pairs)
+
+
+def share_answer(line):
+    if not line.endswith(b"\n") or len(line) > 300 or line.count(b"\n") != 1:
+        return b"refused\n"
+    try:
+        verb, _, site = line[:-1].decode("ascii").partition(" ")
+    except UnicodeDecodeError:
+        return b"refused\n"
+    if verb == "held" and not site:
+        body = SHARED.report().encode("ascii", "replace")
+        return b"ok %d\n" % len(body) + body
+    if verb not in ("cookies", "forget") or not site or len(site) > 253 or SITE_NAME.match(site) is None:
+        return b"refused\n"
+    site = site.lower()
+    if verb == "forget":
+        return b"ok 0\n" if SHARED.forget(site) else b"none\n"
+    if site not in SHARED.listed():
+        return b"refused\n"
+    h = SHARED.get(site)
+    if h is None:
+        return b"none\n"
+    body = netscape(site, h[0]).encode("utf-8")
+    return b"none\n" if len(body) > SHARE_MOST else b"ok %d\n" % len(body) + body
+
+
+def share_serve(path):
+    try:
+        gid = grp.getgrnam(Config.share_group).gr_gid
+    except KeyError:
+        aeragate.say("webgate: no socket for the Gateway's cookies (no group %s)" % Config.share_group)
+        return
+    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    old = os.umask(0o177)           # only webgate, until the group has it
+    try:
+        srv.bind(path)
+        os.chown(path, -1, gid)
+        os.chmod(path, 0o660)       # webgate and that group
+    except OSError as e:
+        aeragate.say("webgate: no socket for the Gateway's cookies (%s)" % e)
+        srv.close()
+        return
+    finally:
+        os.umask(old)
+    srv.listen(4)
+
+    def one(conn):
+        try:
+            conn.settimeout(2)
+            line = b""
+            try:
+                while b"\n" not in line and len(line) <= 300:
+                    more = conn.recv(300)
+                    if not more:
+                        break
+                    line += more
+            except socket.timeout:
+                pass                # (a line never ended: refused below)
+            out = share_answer(line)
+            aeragate.say("webgate: %s: %s" % (
+                line[:-1].decode("ascii", "replace")[:80].replace("\n", " ") if line.endswith(b"\n") else "?",
+                out.split(b"\n", 1)[0].split(b" ")[0].decode()))
+            conn.sendall(out)
+        except OSError:
+            pass
+        finally:
+            conn.close()
+
+    while True:
+        try:
+            conn, _ = srv.accept()
+        except OSError:
+            return
+        threading.Thread(target=one, args=(conn,), daemon=True).start()
 
 # presses in a snapshot (EWeb's protocol, decided 7 Dec 2026)
 PRESS_PAGE = re.compile(r"[0-9A-Fa-f-]{1,23}\Z")
@@ -1305,6 +1513,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         port = u.port or (443 if u.scheme == "https" else 80)
         self.where = "%s://%s:%d" % (u.scheme, u.hostname, port)
+        if not self.for_browser:
+            # (a listed site's cookies, for the Gateway's services; see SHARED)
+            SHARED.note(u.scheme, u.hostname, self.headers.get("Cookie"), self.client_address[0])
         path = (u.path or "/") + ("?" + u.query if u.query else "")
         if not self.for_browser and self.headers.get("X-Gateway-Snapshot") == "1" and \
                 (self.command == "GET" and self.a_page(u, port, path) or
@@ -2211,6 +2422,13 @@ def parser():
     ap.add_argument("--browser", action="store_true",
                     help="snapshots: the Pi's Chromium with webgate-ext is running")
     ap.add_argument("--browser-port", type=int, default=8281, help="where webgate-ext asks (127.0.0.1 only)")
+    ap.add_argument("--shared-list", default="/etc/aera-gateway/shared.json",
+                    help="the sites the owner lets the Gateway's services use cookies of (read again when it changes)")
+    ap.add_argument("--share-socket", default="/run/webgate/share.sock",
+                    help="where the Gateway's broker asks for those cookies")
+    ap.add_argument("--share-keep", type=int, default=SHARE_KEEP, help=argparse.SUPPRESS)   # (tests only)
+    ap.add_argument("--share-group", default="aera-share",
+                    help="the group that may use that socket (webgate must be in it)")
     ap.add_argument("--pens-socket", default="/run/webgate-pens.sock",
                     help="aerapens' socket, for pictures as the Atari's pens (not there: none)")
     ap.add_argument("--js-socket", default="/run/webgate-js.sock",
@@ -2230,6 +2448,10 @@ def main(argv=None):
     Config.browser = a.browser
     Config.browser_port = a.browser_port
     Config.pens_socket = a.pens_socket
+    Config.shared_list = a.shared_list
+    Config.share_socket = a.share_socket
+    Config.share_group = a.share_group
+    Config.share_keep = a.share_keep
     Config.js_socket = a.js_socket
     srv = ThreadingHTTPServer((a.bind, a.port), Handler)
     srv.daemon_threads = True
@@ -2237,6 +2459,7 @@ def main(argv=None):
         ext = ThreadingHTTPServer(("127.0.0.1", a.browser_port), ExtHandler)
         ext.daemon_threads = True
         threading.Thread(target=ext.serve_forever, daemon=True).start()
+    threading.Thread(target=share_serve, args=(Config.share_socket,), daemon=True).start()
     aeragate.say("webgate %s listening on %s:%d" % (VERSION, a.bind, a.port))
     # once, at the start: which aerapens makes pens, if any
     PENS_SEEN[0] = pens_which()

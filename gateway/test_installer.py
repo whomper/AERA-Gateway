@@ -945,6 +945,12 @@ class DavFtpTest(Base):
         self.assertIn("Address:     192.168.1.50", self.out)
         self.assertIn("Port:        8280", self.out)
         self.assertTrue(self.pi.exists("/opt/aera-gateway/webgate.py"))
+        # (2 Jan 2027) the cookie socket the Gateway's broker asks: /run/webgate, the group aera-share's, no core dump
+        unit = self.unit("webgate")
+        for want in ("SupplementaryGroups=aera-share", "RuntimeDirectory=webgate", "RuntimeDirectoryMode=0755",
+                     "LimitCORE=0"):
+            self.assertEqual(unit.splitlines().count(want), 1, want)
+        self.assertIn(("groupadd", "--system", "aera-share"), self.pi.cmds)
         self.assertIn(("usermod", "-a", "-G", "aera-translate", "webgate"), self.pi.cmds)
         self.assertTrue(self.pi.exists("/opt/aera-gateway/translateclient.py"))
         self.assertNotIn(("apt-get", "install", "-y", "-qq", "python3-pil"), self.pi.cmds)  # Pillow there

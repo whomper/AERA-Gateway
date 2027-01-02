@@ -1667,6 +1667,13 @@ The first is a site's cookies, owned by EWeb (webgate), for videogate and YouTub
 - **The log** names the service and the site and what came of it, never a cookie.
 - **The group** `aera-share` is made by the web and the dash recipes, so neither needs the other.
 
+**webgate's part:** a request EWeb makes through webgate over https to a listed site (or under it) carries its
+`Cookie` header; webgate keeps the last non-empty one for that site, in memory only (replaced, never merged, never
+written or logged, dropped after 24 hours without a new request, at a restart, and on Delete). Other sites are not
+looked at. On `/run/webgate/share.sock` it answers the broker's `cookies SITE`, `held` (site, how many cookies, seconds
+ago, Atari; no value) and `forget SITE`. The cookies travel from the Atari to webgate as they always did, in plain
+HTTP on the home network; no sign-in is typed on the Pi for this.
+
 ### Refusals
 
 | Status | Body | When |
