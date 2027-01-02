@@ -1589,8 +1589,9 @@ never says (it has not restarted since its update). The Version tile names the s
 with an arrow each way, ↓ to the Atari and ↑ from it (decided 16 Dec 2026):
 from the Pi's own counts, every two seconds while the page is open, so
 nothing more goes over the network or to the Atari. Below the Network section is **Storage**
-(decided 19 Dec 2026, after a Pi's disk filled): the disk's free space with a warning from 85% full (red from
-95%), then each service's folders, what they use and whether it cleans itself (the backup store keeps the Versions number EBackup
+(decided 19 Dec 2026, after a Pi's disk filled): each disk's free space (the whole disk's, headed by its mount point
+and the folders the Gateway keeps on it, for example `/srv/data: Backup, Time Machine, Music, Library`; decided 2 Jan 2027)
+with a warning from 85% full (red from 95%), then each service's folders, what they use and whether it cleans itself (the backup store keeps the Versions number EBackup
 sets for each set, 5 by default, and stops at its `--reserve`; the Library's cache is capped at 1 GB and its trash is emptied after 90
 days; the browser's cache is capped and swept at every start; journald is capped at 200 MB by the Gateway).
 Measured with `du` at the lowest CPU and disk priority, one folder at a time, at most once an hour and only

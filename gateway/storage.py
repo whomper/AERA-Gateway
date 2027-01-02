@@ -21,6 +21,42 @@ IDLE = 7200                          # seconds without a view: the measuring sto
 LIMIT = 900                          # seconds one folder may take
 
 
+def mount_of(path, ismount=os.path.ismount):
+    """the mount point the path is on"""
+    path = os.path.abspath(path)
+    while path != "/" and not ismount(path):
+        path = os.path.dirname(path)
+    return path
+
+
+def disk_names(rows, disks, dev_of=lambda p: os.stat(p).st_dev):
+    """each disk's "names": what the Gateway keeps on it, by the table's own words, in the table's order (decided
+    2 Jan 2027: the disk's numbers are the whole disk's, so its heading says what is on it); the Gateway's code and
+    Jellyfin's folders don't count"""
+    def name(r):
+        label = r["label"]
+        for prefix in ("ftp \u00b7 media ", "ftp \u00b7 "):
+            if label.startswith(prefix):
+                label = label[len(prefix):]
+                break
+        return label[:1].upper() + label[1:]
+    by_dev = {}
+    for r in rows:
+        if r["key"] in ("rest", "other"):
+            continue
+        for p in r["paths"][:1]:
+            try:
+                by_dev.setdefault(dev_of(p), []).append(name(r))
+            except OSError:
+                pass
+    for d in disks:
+        try:
+            d["names"] = by_dev.get(dev_of(d["path"]), [])
+        except OSError:
+            d["names"] = []
+    return disks
+
+
 def disks(paths, statvfs=os.statvfs):
     """[{"mount", "total", "free", "pct"}] of the disks these paths are on (the first of each)"""
     seen, out = set(), []
@@ -35,7 +71,8 @@ def disks(paths, statvfs=os.statvfs):
         seen.add(dev)
         total, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
         if total:
-            out.append({"path": p, "total": total, "free": free, "pct": round((total - free) * 100 / total)})
+            out.append({"path": p, "mount": mount_of(p), "total": total, "free": free,
+                        "pct": round((total - free) * 100 / total)})
     return out
 
 
