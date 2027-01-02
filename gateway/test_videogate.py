@@ -204,7 +204,7 @@ if "--proxy" in a and url.startswith("http://127.0.0.1"):
     except OSError as e:
         print("ERROR: " + str(e), file=sys.stderr); sys.exit(1)
 if "--cookies" in a and url.endswith("/botcheck"):
-    print("ERROR: cookies given: " + open(a[a.index("--cookies") + 1]).read().strip(), file=sys.stderr); sys.exit(1)
+    print("ERROR: cookies given: " + open(a[a.index("--cookies") + 1]).read().splitlines()[0] + " at " + a[a.index("--cookies") + 1], file=sys.stderr); sys.exit(1)
 if url.endswith("/botcheck"):
     print("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot \u2014 use cookies", file=sys.stderr); sys.exit(1)
 if url not in known:
@@ -434,7 +434,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.15, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.16, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -856,20 +856,77 @@ def main():
             check(s == 400 and b"snd:" in b, "400 for snd=%s" % bad)
     finally:
         g.stop()
-    # --cookies (1.15): the file given to yt-dlp, and a missing file refused at the start
-    ck = os.path.join(work, "cookies.txt")
-    with open(ck, "w") as f:
-        f.write("signed-in\n")
-    g = Gate(work, ["--allow-local", "--cookies", ck])
-    try:
-        s, _, b = g.get("/play?" + q(url="http://localhost/botcheck", fmt="st4", w=320, h=200, fps=1250))
-        check(s == 502 and b"cookies given: signed-in" in b, "--cookies: yt-dlp is given the file: %r" % b.strip()[:60])
-        check(b"cookies.txt" not in open(os.path.join(work, "gate.log"), "rb").read(), "--cookies: the log never names the file")
-    finally:
-        g.stop()
-    r = subprocess.run([sys.executable, os.path.join(HERE, "videogate.py"), "--cookies", os.path.join(work, "none.txt")],
-                       capture_output=True, timeout=30)
-    check(r.returncode != 0 and b"no such file" in r.stderr, "--cookies: a missing file refused at the start")
+    # cookies from the Gateway's socket (1.16), in this process: the stand-in yt-dlp is shown the file
+    sys.path.insert(0, HERE)
+    import videogate as vg
+    check(vg.cookie_site("https://youtu.be/abc") == "youtube.com" and
+          vg.cookie_site("https://www.youtube-nocookie.com/embed/x") == "youtube.com" and
+          vg.cookie_site("https://www.vimeo.com/1") == "vimeo.com" and
+          vg.cookie_site("http://192.168.1.5/x") is None and vg.cookie_site("http://nas/x") is None,
+          "the site asked for: YouTube's names one, www. dropped, numbers and one-word hosts none")
+    sock = os.path.join(work, "shared.sock")
+    mode = ["ok"]
+    asked = []
+
+    def cookie_serve(csrv):
+        while True:
+            try:
+                c, _ = csrv.accept()
+            except OSError:
+                return
+            req = c.recv(200)
+            asked.append(req)
+            m = mode[0]
+            if m == "ok":
+                body = b"# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tsecret-value\n"
+                c.sendall(b"ok %d\n" % len(body) + body)
+            elif m == "none":
+                c.sendall(b"none\n")
+            elif m == "refused":
+                c.sendall(b"refused\n")
+            elif m == "junk":
+                c.sendall(b"ok 5\nab\x00cd")
+            elif m == "short":
+                c.sendall(b"ok 500\nabc")
+            elif m == "hang":
+                time.sleep(vg.COOKIE_WAIT + 1)
+            c.close()
+    csrv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    csrv.bind(sock)
+    csrv.listen(5)
+    threading.Thread(target=cookie_serve, args=(csrv,), daemon=True).start()
+    keep = (vg.Config.ytdlp, vg.Config.cookie_socket, vg.checked_url)
+    vg.Config.ytdlp, vg.Config.cookie_socket, vg.checked_url = yt, sock, lambda u: None
+    rundir = os.path.join(work, "run")
+    os.makedirs(rundir, exist_ok=True)
+    os.environ["RUNTIME_DIRECTORY"] = rundir
+
+    def said():
+        try:
+            vg.probe("https://www.youtube.com/botcheck")
+        except vg.Refused as e:
+            return e.words
+        return ""
+    w = said()
+    check("cookies given: # Netscape" in w and "at the cookies" in w and asked[-1] == b"cookies youtube.com\n", "the Gateway asked for youtube.com, yt-dlp was given the text: %r" % w[:60])
+    check(os.listdir(rundir) == [], "the cookie file and its folder are gone after the run")
+    for m in ("none", "refused", "junk", "short", "hang"):
+        mode[0] = m
+        t0 = time.time()
+        w = said()
+        check("Sign in to confirm you're not a bot" in w and os.listdir(rundir) == [] and time.time() - t0 < vg.COOKIE_WAIT + 3,
+              "%s: yt-dlp runs without cookies (%r)" % (m, w[:40]))
+    vg.Config.cookie_socket = os.path.join(work, "nobody.sock")
+    check("not a bot" in said(), "no socket: yt-dlp runs without cookies")
+    vg.Config.cookie_socket = None
+    n = len(asked)
+    said()
+    check(len(asked) == n, "no --cookie-socket: nothing is asked")
+    vg.Config.ytdlp, vg.Config.cookie_socket, vg.checked_url = keep
+    os.makedirs(os.path.join(rundir, "videogate-ck-old"))
+    vg.sweep_cookies()
+    check(os.listdir(rundir) == [], "a folder left by a killed run is swept at the start")
+    csrv.close()
     # the proxy yt-dlp and ffmpeg go through: every host checked, a CONNECT's too
     sys.path.insert(0, HERE)
     import videogate

@@ -2215,9 +2215,7 @@ class Video(Gateway):
     BIN = DIR + "/bin"
     SRC = os.path.join(HERE, "aeravid.c")
     UPDATER = "videogate-update"            # the user that keeps yt-dlp and Deno current
-    COOKIES = "/var/lib/videogate/cookies.txt"  # YouTube's cookies for yt-dlp, the service's own and 0600 (videogate 1.15)
-    cookies_src = None                      # --cookies FILE of this run: copied in before the start
-    cookies_drop = False                    # --no-cookies
+    SHARED = "/run/aera-gateway/shared.sock"    # where the Gateway answers "cookies SITE" (videogate 1.16, decided 2 Jan 2027)
     YTDLP = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/"
     DENO = "https://github.com/denoland/deno/releases/latest/download/"
     built = None
@@ -2230,27 +2228,18 @@ class Video(Gateway):
         ap.add_argument("--no-allow-local", dest="allow_local", action="store_false")
         ap.add_argument("-v", "--verbose", action="store_true", default=None, help="log every request")
         ap.add_argument("--no-verbose", dest="verbose", action="store_false")
-        ap.add_argument("--cookies", metavar="FILE", help="a cookies.txt (Netscape format) exported from a browser "
-                        "signed in to YouTube, for where YouTube asks to confirm it isn't a bot: kept for the "
-                        "service alone (mode 0600), never logged")
-        ap.add_argument("--no-cookies", action="store_true", help="delete the cookies again")
 
     def apply(self, ns, o):
         super().apply(ns, o)
         for k in ("port", "allow_local", "verbose"):
             if getattr(o, k) is not None:
                 setattr(ns, k, getattr(o, k))
-        self.cookies_src, self.cookies_drop = o.cookies, bool(o.no_cookies)
-        if o.cookies:
-            ns.cookies = self.COOKIES
-        elif o.no_cookies:
-            ns.cookies = None
 
     def args(self, ns):
         out = ["--port", str(ns.port)] + super().args(ns)
         out += ["--allow-local"] if ns.allow_local else []
-        out += ["--aeravid", self.BIN + "/aeravid"]
-        out += self.kept(ns, "ffmpeg", "jobs", "memory_mb", "timeout", "cookies")
+        out += ["--aeravid", self.BIN + "/aeravid", "--cookie-socket", self.SHARED]
+        out += self.kept(ns, "ffmpeg", "jobs", "memory_mb", "timeout")
         out += ["-v"] if ns.verbose else []
         return out + ns.extra
 
@@ -2260,14 +2249,6 @@ class Video(Gateway):
     def check(self, ns):
         if not os.path.isfile(self.SRC):
             raise Failed("This copy has no aeravid.c (EVideo's encoder): tools/sync-video.sh brings it.")
-        if self.cookies_src:
-            try:
-                with open(self.cookies_src, "rb") as f:
-                    data = f.read((1 << 20) + 1)
-            except OSError as e:
-                raise Failed("--cookies: can't read %s (%s)" % (os.path.basename(self.cookies_src), e.strerror))
-            if not data or len(data) > 1 << 20 or b"\0" in data:
-                raise Failed("--cookies: %s isn't a cookies.txt (a text file of up to 1 MB)" % os.path.basename(self.cookies_src))
 
     def names(self, arch):
         """(yt-dlp's file, Deno's zip or None) for a machine (uname -m)"""
@@ -2386,16 +2367,7 @@ class Video(Gateway):
             "[Install]", "WantedBy=timers.target", ""])
         return service, timer
 
-    def cookies_into(self, pi):
-        """the cookies the owner gave, for the service user alone (a login: 0600, its name and content never logged)"""
-        if self.cookies_src:
-            with open(self.cookies_src, "rb") as f:
-                pi.write(self.COOKIES, f.read(), 0o600, owner="%s:%s" % (self.name, self.name))
-        elif self.cookies_drop:
-            pi.remove(self.COOKIES)
-
     def before_start(self, pi):
-        self.cookies_into(pi)
         if not pi.ok("id", self.UPDATER):
             pi.run("useradd", "--system", "--no-create-home", "--home-dir", "/nonexistent", "--shell",
                    "/usr/sbin/nologin", self.UPDATER)
@@ -2427,10 +2399,10 @@ class Video(Gateway):
         text = super().unit(ns, keep)
         text = text.replace("StateDirectory=videogate", "StateDirectory=videogate\nEnvironment=HOME=/var/lib/videogate\n"
                             "Environment=PATH=%s:/usr/local/bin:/usr/bin:/bin" % self.BIN, 1)
-        return text.replace("Restart=always", "MemoryMax=1024M\nRestart=always", 1)
+        # (the cookies for one yt-dlp run, in a folder of the service's own on tmpfs, 1.16)
+        return text.replace("Restart=always", "MemoryMax=1024M\nRuntimeDirectory=videogate\nRuntimeDirectoryMode=0700\nRestart=always", 1)
 
     def after_remove(self, pi):
-        pi.remove(self.COOKIES)                 # (a login, not the owner's data: it goes with the service)
         pi.run("systemctl", "disable", "--now", self.UPDATER + ".timer", check=False, out="hide", errors=False)
         pi.remove(unit_path(self.UPDATER))
         pi.remove(unit_path(self.UPDATER).replace(".service", ".timer"))
