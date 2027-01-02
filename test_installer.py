@@ -1544,6 +1544,41 @@ class ClaudeTest(Base):
         self.assertFalse(self.pi.exists("/opt/videogate"))
         self.assertIn(("userdel", "videogate-update"), self.pi.cmds)
 
+    def test_video_cookies(self):
+        """videogate 1.15's --cookies FILE (YouTube's "confirm you're not a bot"): copied for the service alone (0600), passed
+        on the unit's line, kept by an update, taken back by --no-cookies, and gone with the service"""
+        self.assertEqual(self.run_ag("install", "video"), 0, self.err)
+        self.assertNotIn("--cookies", self.execstart("videogate"))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        src = os.path.join(d, "cookies.txt")
+        with open(src, "w") as f:
+            f.write("# Netscape HTTP Cookie File\n.example.test\tTRUE\t/\tTRUE\t0\tname\tvalue\n")
+        self.assertEqual(self.run_ag("install", "video", "--cookies", src), 0, self.err)
+        self.assertIn("--cookies /var/lib/videogate/cookies.txt", self.execstart("videogate"))
+        full = self.pi.path("/var/lib/videogate/cookies.txt")
+        self.assertEqual(os.stat(full).st_mode & 0o777, 0o600)
+        self.assertIn("name\tvalue", self.pi.read("/var/lib/videogate/cookies.txt"))
+        self.assertEqual(self.run_ag("install", "video", "--allow-local"), 0, self.err)         # an update keeps it
+        self.assertIn("--cookies /var/lib/videogate/cookies.txt", self.execstart("videogate"))
+        self.assertTrue(self.pi.exists("/var/lib/videogate/cookies.txt"))
+        self.assertEqual(self.run_ag("install", "video", "--no-cookies"), 0, self.err)
+        self.assertNotIn("--cookies", self.execstart("videogate"))
+        self.assertFalse(self.pi.exists("/var/lib/videogate/cookies.txt"))
+        # a missing or binary file is refused, by its file name alone, and changes nothing
+        self.assertNotEqual(self.run_ag("install", "video", "--cookies", os.path.join(d, "none.txt")), 0)
+        self.assertIn("--cookies: can't read none.txt", self.err)
+        with open(src, "wb") as f:
+            f.write(b"\0\1\2")
+        self.assertNotEqual(self.run_ag("install", "video", "--cookies", src), 0)
+        self.assertNotIn("--cookies", self.execstart("videogate"))
+        # remove takes a login with it
+        with open(src, "w") as f:
+            f.write("# Netscape HTTP Cookie File\n")
+        self.assertEqual(self.run_ag("install", "video", "--cookies", src), 0, self.err)
+        self.assertEqual(self.run_ag("remove", "video"), 0, self.err)
+        self.assertFalse(self.pi.exists("/var/lib/videogate/cookies.txt"))
+
     def test_backup(self):
         """EBackup's backupgate (decided 8 Dec 2026, port 8980): the store at
         /var/lib/backupgate or --store, its own and the only folder written;

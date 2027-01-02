@@ -203,6 +203,10 @@ if "--proxy" in a and url.startswith("http://127.0.0.1"):
             print("ERROR: Unable to download webpage: HTTP Error 403: Forbidden (the proxy)", file=sys.stderr); sys.exit(1)
     except OSError as e:
         print("ERROR: " + str(e), file=sys.stderr); sys.exit(1)
+if "--cookies" in a and url.endswith("/botcheck"):
+    print("ERROR: cookies given: " + open(a[a.index("--cookies") + 1]).read().strip(), file=sys.stderr); sys.exit(1)
+if url.endswith("/botcheck"):
+    print("ERROR: [youtube] abc: Sign in to confirm you\u2019re not a bot \u2014 use cookies", file=sys.stderr); sys.exit(1)
 if url not in known:
     print("ERROR: Unsupported URL: " + url, file=sys.stderr); sys.exit(1)
 v = known[url]
@@ -430,7 +434,7 @@ def main():
     g = Gate(work, ["--allow-local"])
     try:
         s, _, b = g.get("/version")
-        check(s == 200 and b.startswith(b"videogate 1.13, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
+        check(s == 200 and b.startswith(b"videogate 1.15, ffmpeg ") and b"yt-dlp 2099.01.01" in b, "/version: %r" % b[:60])
         s, _, b = g.get("/nothing")
         check(s == 404, "an unknown page: 404")
         # the page's address must be checked: example.org's name may not resolve in a sandbox
@@ -628,6 +632,9 @@ def main():
                          (dict(url="http://a b/", fmt="st4", w=320, h=200, fps=1250), "a space in the address")):
             s, _, b = g.get("/play?" + q(**bad))
             check(s == 400 and b.startswith(b"videogate: "), "400 for %s: %r" % (why, b.strip()[:50]))
+        s, _, b = g.get("/play?" + q(url="http://localhost/botcheck", fmt="st4", w=320, h=200, fps=1250))
+        check(s == 502 and b"you're not a bot" in b and all(c < 128 for c in b),
+              "yt-dlp's curly quote and dash reach the Atari as plain ones: %r" % b.strip()[:90])
         s, _, b = g.get("/play?" + q(url="https://videos.example.org/nourl", fmt="st4", w=320, h=200, fps=1250))
         check(s in (502, 404), "no stream in yt-dlp's answer: %d" % s)
         # the stream where yt-dlp's -J may put it: only in requested_downloads; an address it reads as a
@@ -849,6 +856,20 @@ def main():
             check(s == 400 and b"snd:" in b, "400 for snd=%s" % bad)
     finally:
         g.stop()
+    # --cookies (1.15): the file given to yt-dlp, and a missing file refused at the start
+    ck = os.path.join(work, "cookies.txt")
+    with open(ck, "w") as f:
+        f.write("signed-in\n")
+    g = Gate(work, ["--allow-local", "--cookies", ck])
+    try:
+        s, _, b = g.get("/play?" + q(url="http://localhost/botcheck", fmt="st4", w=320, h=200, fps=1250))
+        check(s == 502 and b"cookies given: signed-in" in b, "--cookies: yt-dlp is given the file: %r" % b.strip()[:60])
+        check(b"cookies.txt" not in open(os.path.join(work, "gate.log"), "rb").read(), "--cookies: the log never names the file")
+    finally:
+        g.stop()
+    r = subprocess.run([sys.executable, os.path.join(HERE, "videogate.py"), "--cookies", os.path.join(work, "none.txt")],
+                       capture_output=True, timeout=30)
+    check(r.returncode != 0 and b"no such file" in r.stderr, "--cookies: a missing file refused at the start")
     # the proxy yt-dlp and ffmpeg go through: every host checked, a CONNECT's too
     sys.path.insert(0, HERE)
     import videogate
