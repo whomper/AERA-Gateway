@@ -60,6 +60,37 @@ class DiskTest(unittest.TestCase):
         self.assertTrue(0 <= got[0]["pct"] <= 100)
 
 
+    def test_a_disks_heading_names_what_the_gateway_keeps_on_it(self):
+        """(decided 2 Jan 2027) the numbers are the whole disk's, so the heading says which folders are on it"""
+        rows = [{"key": "backup", "label": "backup", "paths": ["/srv/data/Backup"]},
+                {"key": "ftp", "label": "ftp \u00b7 Time Machine", "paths": ["/srv/data/TimeMachine"]},
+                {"key": "ftp", "label": "ftp \u00b7 media Music", "paths": ["/srv/data/Music"]},
+                {"key": "ftp", "label": "ftp \u00b7 Library", "paths": ["/srv/data/Library"]},
+                {"key": "video", "label": "video", "paths": ["/opt/videogate", "/var/lib/videogate"]},
+                {"key": "logs", "label": "logs", "paths": ["/var/log/journal"]},
+                {"key": "rest", "label": "the rest", "paths": ["/opt/aera-gateway"]},
+                {"key": "other", "label": "Jellyfin (not the Gateway's)", "paths": ["/var/lib/jellyfin"]}]
+        dev = {"/srv/data/Backup": 2, "/srv/data/TimeMachine": 2, "/srv/data/Music": 2, "/srv/data/Library": 2,
+               "/opt/videogate": 1, "/var/log/journal": 1, "/opt/aera-gateway": 1, "/var/lib/jellyfin": 1, "/": 1,
+               "/srv/data/Backup/x": 2}
+        ds = [{"path": "/", "mount": "/", "total": 10, "free": 5, "pct": 50},
+              {"path": "/srv/data/Backup", "mount": "/srv/data", "total": 6, "free": 5, "pct": 17}]
+        storage.disk_names(rows, ds, dev.__getitem__)
+        self.assertEqual(ds[1]["names"], ["Backup", "Time Machine", "Music", "Library"])
+        self.assertEqual(ds[0]["names"], ["Video", "Logs"])                  # (the code folders and Jellyfin don't count)
+        import dashgate
+        self.assertEqual(dashgate.disk_heading(ds[1]), "/srv/data: Backup, Time Machine, Music, Library")
+        self.assertEqual(dashgate.disk_heading({"path": "/x", "mount": "/x", "names": []}), "/x")
+        d = {"storage": {"banner": "", "level": "ok", "measured": 1, "disks": ds, "rows": []}, "gateway": {"now": 2}}
+        html = dashgate.part_storage(d)
+        self.assertIn("/srv/data: Backup, Time Machine, Music, Library", html)
+        self.assertNotIn("This disk", html)
+
+    def test_the_mount_point_of_a_path(self):
+        self.assertEqual(storage.mount_of("/srv/data/Backup/x", lambda p: p == "/srv/data"), "/srv/data")
+        self.assertEqual(storage.mount_of("/opt/x", lambda p: False), "/")
+
+
 class MeasureTest(unittest.TestCase):
     def test_du_reads_the_bytes_and_survives_a_failure(self):
         class R:

@@ -659,7 +659,7 @@ def storage_of(found):
         return None
     METER.look(rows)
     answered, at, busy = METER.answer(rows)
-    ds = storage.disks(["/"] + [p for r in rows for p in r["paths"]])
+    ds = storage.disk_names(rows, storage.disks(["/"] + [p for r in rows for p in r["paths"]]))
     reserve = storage.arg((found.get("backup") or {}).get("args"), "--reserve", "1024") if "backup" in found else None
     return {"disks": ds, "level": storage.level(storage.worst(ds)), "banner": storage.banner(ds, reserve),
             "rows": [{"label": r["label"], "paths": r["paths"], "note": r["note"], "bytes": n, "grows": r["grows"]}
@@ -1299,6 +1299,13 @@ def part_health(d):
             '<ul class="hls">%s</ul></section>' % (cls, items))
 
 
+def disk_heading(dk):
+    """a disk's heading (decided 2 Jan 2027): its mount point and what the Gateway keeps on it, for example
+    "/srv/data: Backup, Library, Music, Video, Time Machine"; its numbers are the whole disk's"""
+    names = dk.get("names") or []
+    return "%s: %s" % (dk.get("mount") or dk["path"], ", ".join(names)) if names else (dk.get("mount") or dk["path"])
+
+
 def part_storage(d):
     """the Storage section (19 Dec 2026): the disk's free space with a warning from 85% (red from 95%), and
     each service's folders, size, and whether it cleans itself"""
@@ -1310,7 +1317,7 @@ def part_storage(d):
         out.append('<div class="warnbar %s" role="status">%s</div>' % (st["level"], esc(st["banner"])))
     for dk in st["disks"]:
         out.append('<div class="meter-top"><span class="muted">%s</span><b>%s free of %s</b></div>%s' % (
-            esc("This disk" if len(st["disks"]) == 1 else dk["path"]), esc(size(dk["free"])), esc(size(dk["total"])),
+            esc(disk_heading(dk)), esc(size(dk["free"])), esc(size(dk["total"])),
             bar(dk["pct"])))
     total = max((dk["total"] for dk in st["disks"]), default=0)
     rows = []
