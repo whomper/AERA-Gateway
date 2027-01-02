@@ -141,6 +141,36 @@ class AutoUpdateTest(unittest.TestCase):
         self.assertEqual(ag.AUTO_HOURS[1], dashadmin.AUTO_MAX)
 
 
+class TimeMachineSizeTest(unittest.TestCase):
+    """the Time Machine share's size from the admin pages (decided 2 Jan 2027): `install ftp ... --timemachine-size N`"""
+
+    def req(self, **more):
+        d = {"id": "ab12cd34", "do": "set", "key": "ftp", "allow": ["192.168.1.60"]}
+        d.update(more)
+        return dashadmin.request(d)
+
+    def test_taken_and_run(self):
+        r = self.req(timemachine_size=2560)
+        self.assertEqual(r["timemachine_size"], 2560)
+        self.assertEqual(dashadmin.command(r, "aera-gateway"),
+                         ["aera-gateway", "install", "ftp", "--allow", "192.168.1.60", "--timemachine-size", "2560"])
+        self.assertNotIn("--timemachine-size", dashadmin.command(self.req(), "aera-gateway"))
+
+    def test_refused(self):
+        for bad in (0, -5, 1000001, "2560", "2560; reboot", 2.5, True, [1]):
+            with self.assertRaises(dashadmin.Bad, msg=repr(bad)):
+                self.req(timemachine_size=bad)
+        with self.assertRaises(dashadmin.Bad):                                  # (only ftp has one)
+            dashadmin.request({"id": "ab12cd34", "do": "set", "key": "web", "allow": ["any"], "timemachine_size": 5})
+
+    def test_the_installer_takes_it_alone_where_time_machine_is_on(self):
+        ag = installer()
+        ap = argparse.ArgumentParser()
+        ag.service("ftp").options(ap)
+        o = ap.parse_args(dashadmin.command(self.req(timemachine_size=2560), "x")[3:])
+        self.assertEqual((o.timemachine_size, o.timemachine), (2560, None))
+
+
 class ShareTest(unittest.TestCase):
     """what a service may ask the Gateway for (decided 2 Jan 2027): a site on a service's list, written by root only"""
 

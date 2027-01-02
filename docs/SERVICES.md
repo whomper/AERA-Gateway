@@ -1690,6 +1690,10 @@ automatic update (decided 9 Dec 2026): every 1 to 168 hours, or off, as
 `aera-gateway auto-update` does. The dashboard itself shows it among its
 settings. In Docker it is left out: a release there is a new image.
 
+The ftp page also has a field for the Time Machine share's size in GB (decided 2 Jan 2027), where Time
+Machine is on: saving runs `aera-gateway install ftp --timemachine-size N`, which changes nothing else, and
+raising it takes effect at once, so the size need not be typed into the whole install line again.
+
 ```
 sudo aera-gateway install dash --password [--admin-port N]
 sudo aera-gateway install dash --no-admin

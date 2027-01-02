@@ -11,7 +11,7 @@ Languages page asks for its models:
 
     /var/lib/dashgate/admin/request.json   dashgate's, 8 KB at most:
         {"id": "HEX", "do": "log" | "restart" | "set", "key": "web",
-         "allow": ["192.168.1.60"], "allow_local": false, "verbose": true}
+         "allow": ["192.168.1.60"], "allow_local": false, "verbose": true, "timemachine_size": 2560}
         or {"id": "HEX", "do": "auto", "every": 24}   (or "every": 0: off)
         or {"id": "HEX", "do": "share", "service": "video", "site": "youtube.com", "allow": true}
                                        (what one service may ask the Gateway for: sharegate's list)
@@ -24,7 +24,8 @@ What it does, and nothing else:
     guideline 7.3), so the page can't show more than the log holds;
   - restart: systemctl restart, the service's unit only;
   - set: aera-gateway install SERVICE with the options the page offers
-    (who may connect, stations at home, every request logged), through
+    (who may connect, stations at home, every request logged, and for ftp the
+    Time Machine share's size in GB, decided 2 Jan 2027), through
     the installer's own checks and what an update keeps; a gateway that
     doesn't answer afterwards has its settings before back. Ports stay as
     they are: each Atari app has its own in its settings;
@@ -67,6 +68,7 @@ UNITS = {"mail": "emailgate", "dav": "ecalgate", "ftp": "eftpgate", "web": "webg
 CHANGE = ("mail", "dav", "ftp", "web", "pdf", "translate", "radio", "update", "video",
           "backup", "net", "chat", "dash")                                  # ClaudeST's bridge: its own recipe
 LOCAL = ("dav", "ftp", "web", "radio", "update", "video")         # those with --allow-local
+TM_MAX = 1000000                              # the installer's own limit for --timemachine-size (GB)
 VERBOSE = ("dav", "ftp", "web", "pdf", "translate", "radio", "update", "video", "backup", "net",
            "chat", "dash")   # those with -v
 AUTO_MAX = 168                                # the automatic update: at most a week
@@ -147,6 +149,11 @@ def request(d):
             raise Bad("%s isn't a setting of %s" % (k, key))
         if v is not None:
             out[k] = v
+    size = d.get("timemachine_size")
+    if size is not None:
+        if key != "ftp" or isinstance(size, bool) or not isinstance(size, int) or not 1 <= size <= TM_MAX:
+            raise Bad("the Time Machine's size is a number of GB, 1 to %d, and only ftp has one" % TM_MAX)
+        out["timemachine_size"] = size
     return out
 
 
@@ -164,6 +171,8 @@ def command(req, installer=INSTALLER):
         argv.append("--allow-local" if req["allow_local"] else "--no-allow-local")
     if "verbose" in req:
         argv.append("-v" if req["verbose"] else "--no-verbose")
+    if "timemachine_size" in req:
+        argv += ["--timemachine-size", str(req["timemachine_size"])]
     return argv
 
 
